@@ -316,3 +316,47 @@ body:has(#side:not([hidden])) .pjpane{display:none}
 .newchat.newthr{margin-top:-2px}
 .newchat.newthr .plus{background:var(--soft2);color:var(--acc-t);font-weight:700}
 .ppact button.on{background:var(--soft2);border-color:var(--acc)}
+
+/* ---------- màu trạng thái luồng + chat luồng song song ở cột phải ---------- */
+:root{--c-run:#E59A00;--c-wait:#E8590C;--c-done:#139A62;--c-fail:#D6453D;--c-stop:#8FA1AB}
+@media (prefers-color-scheme:dark){:root{--c-run:#FFB020;--c-wait:#FF7A3D;--c-done:#3FCB8A;--c-fail:#F2625A;--c-stop:#6B8594}}
+.pjpane{width:380px}
+.ppstrip{display:flex;flex-wrap:wrap;gap:6px;padding:2px 4px 4px}
+.stc{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 9px;border-radius:99px;background:var(--soft)}
+.stc i{width:8px;height:8px;border-radius:50%;background:currentColor}
+.stc.st-working,.stt.st-working{color:var(--c-run)}.stc.st-working i{animation:pulse 1.2s ease-in-out infinite}
+.stc.st-waiting,.stt.st-waiting{color:var(--c-wait)}
+.stc.st-done,.stt.st-done{color:var(--c-done)}
+.stc.st-failed,.stt.st-failed{color:var(--c-fail)}
+.stt.st-stopped,.stt.st-idle{color:var(--c-stop)}
+.stt{font-style:normal;font-weight:600}
+.pplist li[class*=row-]{border-left:3px solid transparent;border-radius:0 9px 9px 0}
+.pplist li.row-working{border-left-color:var(--c-run)}
+.pplist li.row-waiting{border-left-color:var(--c-wait);background:color-mix(in srgb,var(--c-wait) 7%,transparent)}
+.pplist li.row-done{border-left-color:var(--c-done)}
+.pplist li.row-failed{border-left-color:var(--c-fail)}
+.pplist li.row-stopped,.pplist li.row-idle{border-left-color:var(--c-stop)}
+.sd-working::before{background:var(--c-run)}
+.sd-waiting::before{border-color:var(--c-wait)}
+.sd-done::before{color:var(--c-done)}
+.sd-failed::before{background:var(--c-fail)}
+.pptitle .mut{font-weight:400}
+/* chat luồng trong cột phải */
+.ppbody:has(.dockmsgs){overflow:hidden;flex:1;min-height:0;padding-bottom:10px}
+.dockhd{display:flex;align-items:center;gap:4px;padding:6px 4px 8px;border-bottom:1px solid var(--line2);border-left:3px solid transparent;padding-left:6px}
+.dockhd.row-working{border-left-color:var(--c-run)}.dockhd.row-waiting{border-left-color:var(--c-wait)}.dockhd.row-done{border-left-color:var(--c-done)}.dockhd.row-failed{border-left-color:var(--c-fail)}
+.dockhd .pt{flex:1;min-width:0;display:flex;flex-direction:column}
+.dockhd .pt b{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dockhd .pt small{font-size:11.5px;color:var(--mut)}
+.dockhd .ibtn{width:28px;height:28px;font-size:14px}
+.dockmsgs{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:10px 4px;font-size:13.5px}
+.dockmsgs .md{font-size:13.5px}
+.dockmsgs .msg-user{max-width:90%;font-size:13.5px}
+.dockmsgs .thrtask{margin:0;padding:8px 10px}
+.dockask{margin:0 0 8px;padding:10px 12px}
+.dockin{display:flex;align-items:flex-end;gap:6px;border:1px solid var(--line);border-radius:14px;padding:6px 6px 6px 10px;background:var(--page)}
+.dockin:focus-within{border-color:color-mix(in srgb,var(--acc) 55%,var(--line))}
+.dockin textarea{flex:1;border:0!important;outline:none!important;background:transparent;resize:none;font-size:13.5px;padding:4px 0;max-height:140px}
+#ppSend{width:28px;height:28px;border-radius:50%;padding:0;display:grid;place-items:center;background:var(--acc);color:#fff;border:0;flex:none}
+#ppSend svg{width:15px;height:15px}
+@media (max-width:1280px){.pjpane{width:330px}}
