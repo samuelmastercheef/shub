@@ -132,6 +132,26 @@ socin.listen(0, async () => {
     ok(!aa.isError && /Agent xong/.test(aa.text), 'chat: ask_agent theo tên');
     ok((await req('/api/ai/call', { name: 'run_flow', input: { flow: 'kiem-tra' }, mode: 'read' })).j.isError, 'chat quyền Chỉ xem không chạy flow');
 
+    // agent trong chat: tạo bằng lời, gọi, theo dõi lượt chạy
+    const ca = (await req('/api/ai/call', { name: 'create_agent', input: { description: 'agent theo dõi VPS' } })).j;
+    ok(!ca.isError && ca.agent && /Trực VPS/.test(ca.text) && /@Trực VPS/.test(ca.text), 'chat: create_agent tạo agent bằng lời (AI soạn)');
+    const cb = (await req('/api/ai/call', { name: 'create_agent', input: { name: 'Báo cáo', role: 'Tóm tắt máy', mode: 'read', tools: ['hub_status', 'khong_co'] } })).j;
+    const agl = (await req('/api/flow/agents')).j.agents; const bc = agl.find((x) => x.id === cb.agent.id);
+    ok(bc && bc.tools.join() === 'hub_status' && bc.mode === 'read', 'chat: create_agent với tên/vai trò/lệnh cho trước, bỏ lệnh lạ');
+    ok((await req('/api/ai/call', { name: 'create_agent', input: { name: 'X' }, mode: 'read' })).j.isError, 'quyền Chỉ xem không tạo được agent');
+    const wa = (await req('/api/ai/call', { name: 'ask_agent', input: { agent: 'Vận hành', task: 'triển khai giúp' } })).j;
+    ok(wa.run && wa.run.status === 'waiting' && wa.run.kind === 'agent', 'chat: ask_agent trả lượt chạy đang chờ để khung chat hiện thẻ Cho phép');
+    await req('/api/flow/run/decide', { id: wa.run.id, decision: 'no' }); const wr = await until(wa.run.id, ['done', 'error']);
+    ok(wr.status === 'done', 'chat: từ chối trong chat thì agent dừng lệnh lớn');
+    {
+      const A = require('./public/aicore.js'); const list = [{ name: 'Vận hành' }, { name: 'Vận hành máy' }];
+      const m = A.mentionAgent('@vận hành máy: xem zoom', list); ok(m && m.agent.name === 'Vận hành máy' && m.task === 'xem zoom', '@tên: khớp tên dài nhất, tách việc');
+      ok(A.mentionAgent('@ai đó làm gì', list) === null && A.mentionAgent('xin chào', list) === null, '@tên lạ hoặc không có @ thì bỏ qua');
+      ok(A.localPlan('tạo agent theo dõi vps', { toolNames: ['create_agent'] }).calls[0].input.description === 'theo dõi vps', 'không có model: "tạo agent …" → create_agent');
+      ok(/Agent có sẵn[\s\S]*Vận hành: Theo dõi/.test(A.contextText({ agents: [{ name: 'Vận hành', role: 'Theo dõi máy' }] })) && /ask_agent/.test(A.SYSTEM), 'ngữ cảnh chat có danh sách agent, luật tự giao việc');
+    }
+    const home2 = (await req('/')).t; ok(/@ để gọi agent/.test(home2), 'ô chat gợi ý gõ @ để gọi agent');
+
     // chạy theo giờ
     const d = new Date(Date.now() + 60000 * 3); const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
     const sch = (await req('/api/flow/flow/save', { flow: { name: 'Hẹn giờ', nodes: [{ id: 's', type: 'trigger', cfg: { schedule: hm, sample: 'sáng' } }, { id: 'o', type: 'output' }], edges: [{ from: 's', to: 'o' }] } })).j.flow;

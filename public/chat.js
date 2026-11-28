@@ -49,7 +49,8 @@ function md(src) {
 }
 
 // ---------- tải dữ liệu ----------
-async function loadTools() { try { S.tools = (await api('GET', '/api/ai/tools')).tools || []; } catch { S.tools = []; } try { S.agents = (await api('GET', '/api/flow/agents')).agents || []; } catch { S.agents = []; } }
+async function loadTools() { try { S.tools = (await api('GET', '/api/ai/tools')).tools || []; } catch { S.tools = []; } await loadAgents(); }
+async function loadAgents() { try { S.agents = (await api('GET', '/api/flow/agents')).agents || []; } catch { S.agents = S.agents || []; } return S.agents; }
 async function loadApps() { try { S.apps = (await api('GET', '/api/apps')).apps || []; } catch { S.apps = []; } }
 async function loadAccount() { try { S.account = await api('GET', '/api/ai/account'); } catch { S.account = { linked: false }; } renderAcct(); renderEngine(); }
 async function refreshLlm() { try { S.llm = await api('GET', '/api/ai/llm'); } catch { S.llm = null; } renderModelBtn(); return S.llm; }
@@ -240,14 +241,18 @@ function helloHtml() {
     ['Thiết kế với S Draw', 'Gọi S Draw qua MCP', 'Mở S Draw và cho mình biết đang có mô hình nào.'],
     ['Soạn bài nháp TikTok', 'Đẩy nháp lên Socin để duyệt', 'Soạn giúp một bài nháp TikTok giới thiệu Socin Studio.'],
     ['Bật Zoom worker', 'Chạy worker giữ phòng Zoom', 'Bật zoom worker.'],
+    ['Tạo agent bằng lời', 'Mô tả nhu cầu, AI soạn agent', 'Tạo agent theo dõi VPS, thấy lỗi thì báo mình.'],
   ];
+  const ags = (S.agents || []).slice(0, 8);
   return `<div class="hello"><h2>${p ? esc(p.icon + ' ' + p.name) : 'Chào bạn, hôm nay vận hành gì?'}</h2>
-    <p class="mut">${p ? `Trò chuyện trong dự án này: trợ lý đọc hướng dẫn, ${p.memory.length} điều trong trí nhớ, ${p.files.length} tệp và ${p.artifacts.length} artifact của dự án. Việc lớn sẽ được tách thành luồng chạy song song.` : 'Socin AI gọi nhanh các ứng dụng Socin trên máy, Socin trên web và các plugin MCP. Gõ / để chọn lệnh.'}</p>
+    <p class="mut">${p ? `Trò chuyện trong dự án này: trợ lý đọc hướng dẫn, ${p.memory.length} điều trong trí nhớ, ${p.files.length} tệp và ${p.artifacts.length} artifact của dự án. Việc lớn sẽ được tách thành luồng chạy song song.` : 'Socin AI gọi nhanh các ứng dụng Socin trên máy, Socin trên web và các plugin MCP. Gõ / để chọn lệnh, @ để gọi agent.'}</p>
     <div class="starters">${starters.map((s) => `<button class="starter" data-q="${esc(s[2])}"><b>${esc(s[0])}</b><span>${esc(s[1])}</span></button>`).join('')}</div>
+    ${ags.length ? `<h2 class="mut" style="font-size:13px;margin-top:6px">Gọi agent (gõ @)</h2><div class="appchips">${ags.map((a) => `<span class="chip" data-agent="${esc(a.name)}" title="${esc(a.role || '')}">${esc(a.icon)} @${esc(a.name)}</span>`).join('')}</div>` : ''}
     <h2 class="mut" style="font-size:13px;margin-top:6px">Mở nhanh ứng dụng</h2>
     <div class="appchips">${online.map((a) => `<span class="chip" data-app="${esc(a.id)}"><span class="d ${a.online ? 'on' : ''}"></span>${esc(a.icon || '')} ${esc(a.name)}</span>`).join('')}<a class="chip" href="/apps.html">🧭 Tất cả ứng dụng</a></div></div>`;
 }
 function bindHello() {
+  $('msgs').querySelectorAll('[data-agent]').forEach((b) => { b.onclick = () => { $('input').value = '@' + b.dataset.agent + ' '; autosize(); $('input').focus(); }; });
   $('msgs').querySelectorAll('.starter').forEach((b) => { b.onclick = () => { $('input').value = b.dataset.q; autosize(); $('input').focus(); }; });
   $('msgs').querySelectorAll('[data-app]').forEach((b) => { b.onclick = () => { const a = S.apps.find((x) => x.id === b.dataset.app); if (a) openApp({ id: a.id, name: a.name, type: a.type }); }; });
 }
@@ -301,8 +306,8 @@ function askPermission(def, input) {
     answer = resolve;
     const paid = def.access === 'paid';
     $('ask').hidden = false;
-    $('ask').innerHTML = `<b>Socin AI muốn ${paid ? 'chạy lệnh tốn phí' : 'thực hiện thay đổi quan trọng'}: ${esc(def.title || def.name)}</b><code>${esc(def.name)} ${esc(JSON.stringify(input))}</code>
-      <div class="row"><button class="cta sm" data-v="once">Cho phép</button>${paid ? '' : '<button class="ghost sm" data-v="always">Luôn cho phép trong cuộc này</button>'}<button class="ghost sm" data-v="deny">Từ chối</button></div>`;
+    $('ask').innerHTML = `<b>${def.noAlways ? esc(def.title) : `Socin AI muốn ${paid ? 'chạy lệnh tốn phí' : 'thực hiện thay đổi quan trọng'}: ${esc(def.title || def.name)}`}</b><code>${esc(def.name)} ${esc(typeof input === 'string' ? input : JSON.stringify(input))}</code>
+      <div class="row"><button class="cta sm" data-v="once">Cho phép</button>${paid || def.noAlways ? '' : '<button class="ghost sm" data-v="always">Luôn cho phép trong cuộc này</button>'}<button class="ghost sm" data-v="deny">Từ chối</button></div>`;
     $('ask').querySelectorAll('button').forEach((b) => { b.onclick = () => { $('ask').hidden = true; const f = answer; answer = null; f && f(b.dataset.v); }; });
   });
 }
@@ -324,7 +329,9 @@ async function runTool(chatId, name, input) {
   S.running = def.title || name; renderMsgs();
   try {
     const ch = S.chats.find((x) => x.id === chatId);
-    const r = await api('POST', '/api/ai/call', { name, input, confirmed, mode: S.mode, ctx: { projectId: (ch ? ch.projectId : S.projectId) || '', chatId } });
+    let r = await api('POST', '/api/ai/call', { name, input, confirmed, mode: S.mode, ctx: { projectId: (ch ? ch.projectId : S.projectId) || '', chatId } });
+    if (r.run && (r.run.status === 'running' || r.run.status === 'waiting')) r = await followRun(r.run);
+    if (r.agent) loadAgents();
     if (r.open) { lastOpen = r.open; if (r.open.type !== 'launch') openApp(r.open); }
     if (r.meta && r.meta.artifact) { UI.openArtifact(r.meta.artifact.projectId, r.meta.artifact.id); refreshProjects(); }
     if (r.meta && (r.meta.thread || r.meta.memory)) { pollNow(); refreshProjects(); }
@@ -332,6 +339,30 @@ async function runTool(chatId, name, input) {
   } finally { S.running = null; }
 }
 let lastOpen = null;
+/** Theo dõi lượt chạy của agent/flow ngay trong chat: lệnh lớn hiện thẻ Cho phép ở khung chat, chờ đến khi xong. */
+async function followRun(run0) {
+  const label = (run0.icon ? run0.icon + ' ' : '') + run0.title;
+  for (let i = 0; i < 1800; i++) {
+    if (abort) { await api('POST', '/api/flow/run/stop', { id: run0.id }).catch(() => {}); return { text: 'Người dùng đã dừng ' + label + '.', isError: true }; }
+    let run; try { run = (await api('GET', '/api/flow/run?id=' + encodeURIComponent(run0.id))).run; } catch (e) { return { text: e.message, isError: true }; }
+    if (!run) return { text: 'Không thấy lượt chạy', isError: true };
+    const last = run.steps[run.steps.length - 1]; const call = last && last.calls && last.calls[last.calls.length - 1];
+    S.running = `${label} ${run.kind === 'agent' ? 'đang làm' : 'đang chạy'}${call ? ': ' + (call.title || call.name) : last && run.kind === 'flow' ? ': ' + last.name : ''}`; renderMsgs();
+    if (run.status === 'waiting' && run.pending) {
+      const v = await askPermission({ name: run.pending.kind === 'tool' ? (run.pending.detail || '').split(' ')[0] : 'duyệt', title: run.pending.title, access: run.pending.paid ? 'paid' : 'files', noAlways: true }, run.pending.kind === 'tool' ? (run.pending.detail || '').replace(/^\S+\s*/, '') : (run.pending.detail || '').slice(0, 400));
+      await api('POST', '/api/flow/run/decide', { id: run.id, decision: v === 'deny' ? 'no' : 'ok' }).catch(() => {});
+      continue;
+    }
+    if (run.status !== 'running' && run.status !== 'waiting') {
+      const calls = run.steps.flatMap((s) => s.calls || []);
+      const used = calls.length ? `\n\nĐã gọi: ${calls.map((c) => (c.ok === false ? '✗ ' : '') + (c.title || c.name)).join(', ')}` : '';
+      if (run.status === 'done') return { text: `${label} xong.\n${run.result || '(trống)'}${used}` };
+      return { text: `${label} dừng: ${run.error || run.status}${used}`, isError: true };
+    }
+    await new Promise((r) => setTimeout(r, 700));
+  }
+  return { text: label + ' chạy quá lâu, xem tiếp ở menu ' + (run0.kind === 'flow' ? 'Flow' : 'Agent') + '.', isError: true };
+}
 
 // ---------- gửi ----------
 let abort = false;
@@ -340,11 +371,8 @@ async function send(text, opt = {}) {
   const images = S.images.slice();
   if (S.threadId) return sendThread(q);
   if ((!q && !images.length) || S.busy) return;
-  // Gọi thẳng agent: "@Tên agent việc cần làm" → ask_agent, không cần model điều phối.
-  const ag = q && !opt.model && q.startsWith('@') ? matchAgent(q) : null;
-  if (ag && !images.length) return callAgent(ag.agent, ag.rest || q);
   // Tự nhận diện luồng: tin nhắn nói về việc của một luồng thì chuyển vào luồng đó (chắc chắn), hoặc hỏi (chưa chắc).
-  if (q && !opt.stay && !images.length) {
+  if (q && !opt.stay && !images.length && !A.mentionAgent(q, S.agents || [])) {
     const c0 = current(); const pid = c0 ? c0.projectId : S.projectId;
     const cands = S.threads.filter((t) => (!c0 || t.parentId === c0.id || (pid && t.projectId === pid)) && t.status !== 'stopped' && Date.now() - t.updatedAt < 48 * 3600e3);
     const hit = PC.routeMessage(q, cands);
@@ -376,7 +404,7 @@ async function send(text, opt = {}) {
       return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: false, error: r.error };
     } : null;
     let onDevice = !socin;
-    const model = opt.model ? opt.model : socin || device ? async (messages) => {
+    const real = opt.model ? opt.model : socin || device ? async (messages) => {
       if (!onDevice && socin) {
         const r = await socin(messages);
         if (r.ok) { S.engine = 'socin'; renderEngine(); return r; }
@@ -386,6 +414,14 @@ async function send(text, opt = {}) {
       S.engine = 'device'; renderEngine();
       return device(messages);
     } : null;
+    // "@Tên agent việc": gọi thẳng agent, không cần model đoán; sau đó model (nếu có) tóm tắt, không có thì đưa nguyên kết quả.
+    const men = q && A.mentionAgent(q, S.agents || []);
+    let menStep = 0;
+    const model = men && visible.some((d) => d.name === 'ask_agent') ? async (messages) => {
+      if (menStep++ === 0) return { ok: true, content: [{ type: 'text', text: `Giao cho ${men.agent.icon || ''} ${men.agent.name}.` }, { type: 'tool_use', id: A.toolUseId(), name: 'ask_agent', input: { agent: men.agent.id, task: men.task || q } }] };
+      const last = messages[messages.length - 1]; const tr = last && last.content.find((b) => b.type === 'tool_result');
+      return { ok: true, content: [{ type: 'text', text: tr ? tr.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : 'Xong.' }] };
+    } : real;
     const res = await A.runTurn(current() ? current().messages : [], {
       model,
       localCtx: { toolNames: visible.map((d) => d.name), apps: S.apps, firstArg: FIRST_ARG },
@@ -406,23 +442,6 @@ async function send(text, opt = {}) {
   } catch (e) {
     const c = current(); if (c) putChat({ ...c, messages: [...c.messages, { role: 'assistant', content: [{ type: 'text', text: 'Lỗi: ' + e.message }] }] });
   } finally { S.busy = false; S.running = null; setBusy(); renderAll(); }
-}
-// ---------- gọi agent bằng @tên ----------
-function matchAgent(q) {
-  const n = A.norm(q.slice(1));
-  const hit = [...(S.agents || [])].sort((a, b) => b.name.length - a.name.length).find((g) => n.startsWith(A.norm(g.name)) || n.startsWith(A.norm(g.name).replace(/\s+/g, '')));
-  if (!hit) return null;
-  const len = n.startsWith(A.norm(hit.name)) ? hit.name.length : hit.name.replace(/\s+/g, '').length;
-  return { agent: hit, rest: q.slice(1 + len).replace(/^[\s,:]+/, '') };
-}
-async function callAgent(agent, task) {
-  let step = 0;
-  const fake = async (messages) => {
-    if (step++ === 0) return { ok: true, content: [{ type: 'text', text: `Giao cho agent ${agent.icon || '🤖'} ${agent.name}.` }, { type: 'tool_use', id: A.toolUseId(), name: 'ask_agent', input: { agent: agent.id, task } }] };
-    const last = messages[messages.length - 1]; const r = last && last.content.find((b) => b.type === 'tool_result');
-    return { ok: true, content: [{ type: 'text', text: r ? r.content.filter((x) => x.type === 'text').map((x) => x.text).join('\n') : '(xong)' }] };
-  };
-  return send(`@${agent.name} ${task}`, { stay: true, model: fake });
 }
 // ---------- luồng ----------
 function hideRouteHint() { $('routeHint').hidden = true; }
@@ -513,13 +532,7 @@ function autosize() { input.style.height = 'auto'; input.style.height = Math.min
 let slashSel = 0, slashHits = [];
 function groupOf(t) { return /^mcp_/.test(t.name) ? (t.title || '').split(':')[0] : t.plugin === 'socin' ? 'Socin' : 'S Hub'; }
 function openSlash() {
-  const at = /^@([^\s]*)$/.exec(input.value);
-  if (at && (S.agents || []).length) {
-    const k = A.norm(at[1]); slashHits = S.agents.filter((g) => !k || A.norm(g.name).replace(/\s+/g, '').includes(k)).slice(0, 12).map((g) => ({ name: '@' + g.name, title: g.role, agent: true }));
-    if (!slashHits.length) return closeSlash(); slashSel = Math.min(slashSel, slashHits.length - 1);
-    $('slash').innerHTML = '<li class="grp">Agent</li>' + slashHits.map((t, i) => `<li data-i="${i}" class="${i === slashSel ? 'on' : ''}"><code>${esc(t.name)}</code><span>${esc(t.title || '')}</span></li>`).join(''); $('slash').hidden = false;
-    $('slash').querySelectorAll('li[data-i]').forEach((li) => { li.onmousedown = (e) => { e.preventDefault(); pickSlash(+li.dataset.i); }; }); return;
-  }
+  const am = /^@([^\n]*)$/.exec(input.value); if (am && !/\s{2}|:/.test(am[1])) return openMention(am[1]);
   const m = /^\/([\w-]*)$/.exec(input.value.trim()); if (!m) return closeSlash();
   const q = A.norm(m[1]);
   slashHits = S.tools.filter((t) => !q || A.norm(t.name + ' ' + t.title).includes(q)).slice(0, 40);
@@ -530,8 +543,20 @@ function openSlash() {
   $('slash').innerHTML = html; $('slash').hidden = false;
   $('slash').querySelectorAll('li[data-i]').forEach((li) => { li.onmousedown = (e) => { e.preventDefault(); pickSlash(+li.dataset.i); }; });
 }
+function openMention(qs) {
+  const q = A.norm(qs.trim());
+  const list = (S.agents || []).filter((a) => !q || A.norm(a.name).includes(q) || q.startsWith(A.norm(a.name)));
+  if (list.some((a) => q.startsWith(A.norm(a.name) + ' '))) return closeSlash();
+  slashHits = list.map((a) => ({ agent: a })).concat([{ create: true }]).slice(0, 20);
+  slashSel = Math.min(slashSel, slashHits.length - 1);
+  $('slash').innerHTML = '<li class="grp">Agent</li>' + slashHits.map((h, i) => h.create ? `<li data-i="${i}" class="${i === slashSel ? 'on' : ''}"><code>＋</code><span>Tạo agent mới bằng lời…</span></li>` : `<li data-i="${i}" class="${i === slashSel ? 'on' : ''}"><code>${esc(h.agent.icon)} @${esc(h.agent.name)}</code><span>${esc((h.agent.role || '').slice(0, 70))}</span></li>`).join('');
+  $('slash').hidden = false;
+  $('slash').querySelectorAll('li[data-i]').forEach((li) => { li.onmousedown = (e) => { e.preventDefault(); pickSlash(+li.dataset.i); }; });
+}
 function closeSlash() { $('slash').hidden = true; slashHits = []; }
-function pickSlash(i) { const t = slashHits[i]; if (!t) return; input.value = (t.agent ? '' : '/') + t.name + ' '; closeSlash(); input.focus(); autosize(); }
+function pickSlash(i) { const t = slashHits[i]; if (!t) return;
+  if (t.create) { input.value = 'Tạo agent '; closeSlash(); input.focus(); autosize(); return; }
+  if (t.agent) { input.value = '@' + t.agent.name + ' '; closeSlash(); input.focus(); autosize(); return; } input.value = '/' + t.name + ' '; closeSlash(); input.focus(); autosize(); }
 input.addEventListener('input', () => { autosize(); slashSel = 0; openSlash(); });
 input.addEventListener('keydown', (e) => {
   if (!$('slash').hidden) {

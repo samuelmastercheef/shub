@@ -15,7 +15,7 @@ Mở S Hub là vào **Socin Studio**: trò chuyện với trợ lý **Socin AI**
 - **Dự án** có Hướng dẫn, Trí nhớ (AI tự ghi, bạn sửa được), Tệp (PDF, Word, PowerPoint, trang web; cắt đoạn cha-con, nhúng trên máy bằng Ollama, tìm kiếm lai từ khoá + ngữ nghĩa, trích nguồn), Artifacts (tài liệu, trang HTML, mã có phiên bản, xem trước, so khác biệt, khôi phục). Chat, luồng, Socin Code và Agent đều nạp ngữ cảnh gọn này (2.400 ký tự cho Qwen 4B).
 - **Luồng:** việc lớn chạy song song ở server, trạng thái đang làm / chờ bạn / xong / lỗi, kết quả báo về khung chính, tin nhắn mới tự nhận diện thuộc luồng nào.
 - **Định kỳ:** hằng ngày, hằng tuần, mỗi giờ, mỗi N phút, cron cho một yêu cầu, flow hoặc agent; mỗi lần chạy là một luồng.
-- **Agent trong chat:** `agent_create` tạo bằng lời, `@tên agent` để gọi, trợ lý tự gọi `ask_agent`.
+- **Agent trong chat:** `create_agent` tạo bằng lời, `@tên agent` để gọi, trợ lý tự gọi `ask_agent`.
 - Chi tiết thiết kế: [docs/socin-studio/ngu-canh-du-an.md](docs/socin-studio/ngu-canh-du-an.md). Test: `node projtest.js`.
 
 ## Socin Code (lập trình kiểu Claude Code)

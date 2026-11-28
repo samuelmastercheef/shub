@@ -148,12 +148,12 @@ const until = async (fn, ms = 5000) => { for (let i = 0; i < ms / 50; i++) { con
   ok(/\[hop-dong\.md §1\]/.test(r.text), 'lệnh tìm trả nguồn trích dẫn');
 
   // agent trong chat: tạo bằng lời, gọi, quyền không vượt chat
-  r = await ai.callTool('agent_create', { name: 'Trực VPS', icon: '🛡', role: 'Theo dõi VPS khách', tools: ['hub_status', 'vps_servers', 'khong_co_lenh'], mode: 'full' }, { mode: 'edit', ctx: { projectId: 'p1' } });
+  r = await ai.callTool('create_agent', { name: 'Trực VPS', icon: '🛡', role: 'Theo dõi VPS khách', tools: ['hub_status', 'vps_servers', 'khong_co_lenh'], mode: 'full' }, { mode: 'edit', ctx: { projectId: 'p1' } });
   ok(!r.isError && r.meta.agent.name === 'Trực VPS', 'trợ lý tạo agent ngay trong chat');
   const agList = JSON.parse((await ai.callTool('list_agents', {})).text);
   const made = agList.find((g) => g.name === 'Trực VPS');
   ok(made && made.mode === 'read' && made.tools.join() === 'hub_status,vps_servers', 'agent tạo từ chat: bỏ lệnh không có, quyền không vượt quyền chat');
-  ok((await ai.callTool('agent_create', { name: 'trực vps', role: 'x' }, { mode: 'edit' })).isError, 'không tạo trùng tên agent');
+  ok((await ai.callTool('create_agent', { name: 'trực vps', role: 'x' }, { mode: 'edit' })).isError, 'không tạo trùng tên agent');
   r = await ai.callTool('ask_agent', { agent: 'Trực VPS', task: 'tóm tắt tình hình' }, { mode: 'edit' });
   ok(!r.isError && /Trả lời|xong/i.test(r.text), 'gọi agent vừa tạo bằng ask_agent');
 

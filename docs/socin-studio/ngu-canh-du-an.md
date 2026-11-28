@@ -30,7 +30,7 @@ Ngân sách ngữ cảnh dự án: 3.800 ký tự (AI Socin), 2.400 ký tự (mo
 - Trợ lý đặt lịch bằng `schedule_create` (lệnh lớn, cần đồng ý). Lịch "Bắt đầu hằng ngày" trong Flow vẫn chạy như cũ và hiện ở trang Định kỳ.
 
 ## 5. Agent trong chat
-- `agent_create`: tạo agent bằng lời; chỉ giữ lệnh có thật, quyền không vượt quyền của khung chat, gắn dự án hiện tại.
+- `create_agent`: tạo agent bằng lời; chỉ giữ lệnh có thật, quyền không vượt quyền của khung chat, gắn dự án hiện tại.
 - Gọi: gõ `@tên agent việc cần làm` (gợi ý khi gõ `@`), hoặc trợ lý tự gọi `ask_agent` khi việc khớp vai trò (danh sách agent nằm trong ngữ cảnh).
 
 ## Mã và test
