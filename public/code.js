@@ -96,7 +96,11 @@ function renderHead() {
   const g = S.ctx && S.ctx.git;
   $('crumb').innerHTML = w ? `📂 ${esc(w.name)}${g ? ` · <span class="mono">⎇ ${esc(g.branch)}</span>${g.status ? ` · ${g.status.split('\n').length} file đổi` : ''}` : ' · chưa là repo git'}${S.ctx && S.ctx.memory ? ` · đọc ${esc(S.ctx.memory.file)}` : ''}` : 'Socin Code';
   const todos = c ? c.todos || [] : [];
-  $('todoN').textContent = todos.length ? `${todos.filter((t) => t.status === 'done').length}/${todos.length}` : '';
+  const doneN = todos.filter((t) => t.status === 'done').length;
+  $('todoN').textContent = todos.length ? `${doneN}/${todos.length}` : '';
+  const now = todos.find((t) => t.status === 'doing') || todos.find((t) => t.status !== 'done');
+  const pb = $('planBar');
+  if (pb) { pb.hidden = !todos.length || (!now && !S.busy); if (!pb.hidden) pb.innerHTML = `<span class="pg"><i style="width:${Math.round(doneN / todos.length * 100)}%"></i></span><span>${doneN}/${todos.length}</span><b>${now ? (now.status === 'doing' ? '▶ ' : '') + esc(now.content) : 'Xong cả kế hoạch'}</b><span>Xem</span>`; }
   const e = S.engine; const ai = S.account.ai;
   $('engine').textContent = e === 'socin' ? `AI Socin${ai ? ' · ' + (ai.provider_label || ai.provider) : ''}` : e === 'device' ? `Trên máy · ${S.llm ? S.llm.config.model : ''}` : e === 'rules' ? 'Không có model' : '';
   $('engine').hidden = !e;
@@ -138,7 +142,11 @@ function toolHtml(b, r, sess) {
     const ec = m && m.kind === 'term' ? (m.killed ? `<span class="ec bad">dừng</span>` : `<span class="ec ${m.code ? 'bad' : ''}">mã ${m.code} · ${(m.ms / 1000).toFixed(1)}s</span>`) : st === 'run' ? '<span class="ec">đang chạy…</span>' : r && r.is_error ? '<span class="ec bad">lỗi</span>' : '';
     return `<div class="term"><div class="th"><span>$</span><code>${esc(cmd)}</code>${ec}</div>${r ? `<pre>${esc(body || '(không có output)')}</pre>` : ''}</div>`;
   }
-  if (b.name === 'todo_write') return todoHtml(K.cleanTodos((b.input || {}).todos), 'Kế hoạch');
+  if (b.name === 'todo_write') {
+    const t = K.cleanTodos((b.input || {}).todos);
+    const d = t.filter((x) => x.status === 'done').length; const cur = t.find((x) => x.status === 'doing');
+    return `<div class="op planmini ok" data-plan="1" title="Xem kế hoạch"><span class="dot"></span><b>Kế hoạch</b><code>${d}/${t.length} xong${cur ? ' · đang: ' + esc(cur.content) : ''}</code></div>`;
+  }
   const [verb, arg] = opLabel(b);
   return `<details class="opx"><summary class="op ${st}"><span class="dot"></span><b>${esc(verb)}</b><code>${esc(arg)}</code></summary>${out ? `<div class="opout">${esc(out)}</div>` : ''}</details>`;
 }
@@ -151,7 +159,7 @@ function helloHtml() {
     ['/test', 'Chạy test và sửa', 'Chạy test, đọc lỗi, sửa đến khi qua'],
   ];
   return `<div class="hello"><h2>Hôm nay mình code gì trong ${esc(w.name)}?</h2>
-    <p class="mut">Socin Code đọc mã, sửa file, chạy lệnh và dùng git ngay trong thư mục này. Mỗi lần sửa có diff để xem và nút hoàn tác; sửa file, chạy lệnh đều hỏi bạn trước (đổi ở ô chế độ dưới khung nhập).</p>
+    <p class="mut">Đọc mã, sửa file, chạy lệnh và dùng git trong thư mục này. Mỗi lần sửa có diff và nút hoàn tác.</p>
     <div class="starters">${starters.map((s) => `<button class="starter" data-q="${esc(s[0])}"><b>${esc(s[1])}</b><span>${esc(s[2])}</span></button>`).join('')}</div>
     <div class="tips"><div><code>@src/app.js</code> chèn nội dung file vào câu hỏi</div><div><code>!npm test</code> chạy lệnh ngay, không cần model</div><div><b>Kế hoạch</b>: agent chỉ đọc và đề xuất, chưa sửa gì</div><div>${c && c.memory ? `Đang đọc <code>${esc(c.memory.file)}</code> làm ghi nhớ dự án` : 'Chưa có <code>SOCIN.md</code>: gõ <code>/init</code> để tạo'}</div></div></div>`;
 }
@@ -182,6 +190,7 @@ function renderMsgs() {
   if (S.busy) html += `<div class="thinking">${S.running ? esc(S.running) : 'Socin Code đang nghĩ…'}</div>`;
   box.innerHTML = html;
   box.querySelectorAll('[data-undo]').forEach((el) => { el.onclick = () => undo(el.dataset.undo); });
+  box.querySelectorAll('[data-plan]').forEach((el) => { el.onclick = () => openPanel('plan'); });
   const sc = $('scroll'); sc.scrollTop = sc.scrollHeight;
 }
 async function undo(snap) {
@@ -311,7 +320,10 @@ async function send(text) {
     const c = current(); if (c) putSess({ ...c, messages: [...c.messages, { role: 'assistant', content: [{ type: 'text', text: 'Lỗi: ' + e.message }] }] });
   } finally { S.busy = false; S.running = null; setBusy(); renderAll(); loadContext(); loadChanges().then(() => { if (S.panel) renderPanel(); }); }
 }
-function setBusy() { $('send').textContent = S.busy ? 'Dừng' : 'Gửi'; $('send').className = S.busy ? 'ghost' : 'cta'; }
+const SEND_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+const STOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>';
+function setBusy() { const b = $('send'); b.innerHTML = S.busy ? STOP_ICON : SEND_ICON; b.className = S.busy ? 'busy' : ''; b.title = S.busy ? 'Dừng (Esc)' : 'Gửi (Enter)'; b.setAttribute('aria-label', S.busy ? 'Dừng' : 'Gửi'); }
+setBusy();
 function stop() { abort = true; const c = current(); if (c) api('POST', '/api/code/kill', { session: c.id }).catch(() => {}); if (answer) { const f = answer; answer = null; $('ask').hidden = true; f({ v: 'deny', why: '' }); } }
 $('send').onclick = () => (S.busy ? stop() : send());
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.busy && $('slash').hidden) stop(); });
@@ -374,6 +386,7 @@ document.addEventListener('mousedown', (e) => { if (!e.target.closest('#modelPop
 // ---------- khung bên ----------
 document.querySelectorAll('#panelTabs button').forEach((b) => { b.onclick = () => (S.panel === b.dataset.p && !$('side').hidden ? closePanel() : openPanel(b.dataset.p)); });
 $('sideClose').onclick = () => closePanel();
+$('planBar').onclick = () => (S.panel === 'plan' && !$('side').hidden ? closePanel() : openPanel('plan'));
 $('sideRefresh').onclick = () => openPanel(S.panel);
 function closePanel() { $('side').hidden = true; S.panel = null; document.querySelectorAll('#panelTabs button').forEach((x) => x.classList.remove('on')); }
 async function openPanel(p) {

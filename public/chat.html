@@ -5,22 +5,13 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="/brand.css">
 <link rel="stylesheet" href="/chat.css">
 <link rel="stylesheet" href="/flowui.css">
+<link rel="stylesheet" href="/studio.css">
 </head><body>
 <aside class="rail">
- <div class="brand"><img class="wm" src="/brand/socin-logo-dark.svg" alt="Socin"><span><b>Studio</b><small>Trợ lý Socin AI</small></span></div>
- <button class="cta newchat" id="newChat">＋ Cuộc trò chuyện mới</button>
- <nav class="railnav">
-  <a data-view="chat" class="on"><span class="i">💬</span>Trò chuyện</a>
-  <a href="/code.html" id="toCode"><span class="i">⌨️</span>Socin Code</a>
-  <a data-view="projects"><span class="i">📁</span>Dự án</a>
-  <a data-view="flows"><span class="i">🔀</span>Flow</a>
-  <a data-view="agents"><span class="i">🤖</span>Agent</a>
-  <a data-view="schedules"><span class="i">⏰</span>Định kỳ</a>
-  <a href="/browser.html"><span class="i">🌐</span>Trình duyệt</a>
-  <a href="/station.html"><span class="i">🛰</span>Máy trạm</a>
-  <a href="/apps.html" id="toApps"><span class="i">🧭</span>Ứng dụng</a>
-  <a data-view="plugins"><span class="i">🧩</span>Plugin &amp; kết nối</a>
- </nav>
+ <div class="brand"><img class="wm" src="/brand/socin-logo-dark.svg" alt="Socin"><span><b>Studio</b></span></div>
+ <button class="newchat" id="newChat"><span class="plus">＋</span>Cuộc trò chuyện mới</button>
+ <nav class="railnav" id="railnav" data-page="chat"></nav>
+<script src="/studionav.js"></script>
  <input id="chatSearch" class="rsearch" placeholder="Tìm cuộc trò chuyện" aria-label="Tìm cuộc trò chuyện">
  <div class="rtitle" id="thrTitle" hidden>Luồng</div>
  <ul class="chatlist thrlist" id="thrList" hidden></ul>
@@ -32,7 +23,7 @@
 <main class="main">
  <header class="top">
   <div class="tt"><div class="crumb" id="crumb"></div><h1 id="title">Cuộc trò chuyện mới</h1></div>
-  <div class="topact"><span class="pill" id="thrState" hidden></span><button class="ghost sm" id="thrStop" hidden>Dừng luồng</button><button class="ghost sm" id="thrBack" hidden>↩ Khung chính</button><span class="pill" id="engine" hidden></span><button class="ghost" id="artBtn" title="Artifacts của cuộc trò chuyện" hidden>Artifacts</button><button class="ghost" id="ctxBtn" title="Ngữ cảnh của cuộc trò chuyện">Ngữ cảnh</button></div>
+  <div class="topact"><span class="pill" id="thrState" hidden></span><button class="ghost sm" id="thrStop" hidden>Dừng luồng</button><button class="ghost sm" id="thrBack" hidden>↩ Khung chính</button><span class="pill" id="engine" hidden></span><button class="ghost" id="artBtn" title="Artifacts của cuộc trò chuyện" hidden>Artifacts</button><button class="ghost" id="ctxBtn" title="Ngữ cảnh của cuộc trò chuyện">Ngữ cảnh</button><button class="ghost" id="ppBtn" title="Cột dự án: luồng, trò chuyện, kiến thức" hidden>Dự án</button></div>
  </header>
 
  <section class="view" id="v-chat">
@@ -53,7 +44,7 @@
      <select id="mode" class="sm"><option value="read">Chỉ xem</option><option value="edit">Xem và thao tác</option><option value="full">Đầy đủ</option></select>
      <button class="ghost sm" id="modelBtn">Model: Tự động</button>
      <span class="flex"></span>
-     <button id="send">Gửi</button>
+     <button id="send" aria-label="Gửi"></button>
     </div>
    </div>
    <p class="foot mut" id="foot">Lệnh chạy ngay trên máy bạn. Enter gửi, Shift+Enter xuống dòng.</p>
@@ -67,6 +58,10 @@
  <section class="view" id="v-schedules" hidden></section>
 </main>
 
+<aside class="pjpane" id="pjpane" hidden>
+ <header><a id="ppName" title="Mở trang dự án"></a><span class="flex"></span><button class="ibtn" id="ppClose" title="Ẩn cột dự án" aria-label="Ẩn cột dự án">✕</button></header>
+ <div class="ppbody" id="ppBody"></div>
+</aside>
 <aside class="side" id="side" hidden>
  <header><b id="sideTitle">Ngữ cảnh</b><span class="flex"></span><button class="ghost sm" id="sideFull" hidden>Mở toàn màn</button><button class="ghost sm" id="sideClose">✕</button></header>
  <div class="sidebody" id="sideBody"></div>

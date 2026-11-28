@@ -5,18 +5,13 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="/brand.css">
 <link rel="stylesheet" href="/chat.css">
 <link rel="stylesheet" href="/code.css">
+<link rel="stylesheet" href="/studio.css">
 </head><body>
 <aside class="rail">
- <div class="brand"><img class="wm" src="/brand/socin-logo-dark.svg" alt="Socin"><span><b>Code</b><small>Lập trình cùng Socin AI</small></span></div>
- <button class="cta newchat" id="newSess">＋ Phiên lập trình mới</button>
- <nav class="railnav">
-  <a href="/"><span class="i">💬</span>Trò chuyện</a>
-  <a class="on"><span class="i">⌨️</span>Socin Code</a>
-  <a href="/#projects"><span class="i">📁</span>Dự án</a>
-  <a href="/browser.html"><span class="i">🌐</span>Trình duyệt</a>
-  <a href="/station.html"><span class="i">🛰</span>Máy trạm</a>
-  <a href="/apps.html"><span class="i">🧭</span>Ứng dụng</a>
- </nav>
+ <div class="brand"><img class="wm" src="/brand/socin-logo-dark.svg" alt="Socin"><span><b>Code</b></span></div>
+ <button class="newchat" id="newSess"><span class="plus">＋</span>Phiên lập trình mới</button>
+ <nav class="railnav" id="railnav" data-page="code"></nav>
+<script src="/studionav.js"></script>
  <div class="rtitle">Thư mục dự án</div>
  <button class="wsbtn" id="wsBtn"><span class="wsn" id="wsName">Chưa chọn</span><span class="wsp" id="wsPath">Bấm để chọn thư mục</span></button>
  <div class="rtitle">Phiên gần đây</div>
@@ -28,7 +23,7 @@
  <header class="top">
   <div class="tt"><div class="crumb" id="crumb"></div><h1 id="title">Phiên lập trình mới</h1></div>
   <div class="topact"><span class="pill" id="engine" hidden></span>
-   <div class="seg" id="panelTabs"><button data-p="changes">Thay đổi <b id="chgN"></b></button><button data-p="plan">Kế hoạch <b id="todoN"></b></button><button data-p="files">File</button><button data-p="context">Ngữ cảnh</button></div>
+   <div class="seg" id="panelTabs"><button data-p="changes">Thay đổi<b id="chgN"></b></button><button data-p="plan">Kế hoạch<b id="todoN"></b></button><button data-p="files">File</button><button data-p="context">Ngữ cảnh</button></div>
   </div>
  </header>
 
@@ -37,6 +32,7 @@
   <div class="scroll" id="scroll"><div class="msgs" id="msgs"></div></div>
   <div class="composer-wrap">
    <div class="askcard code" id="ask" hidden></div>
+   <div class="planbar" id="planBar" hidden title="Mở kế hoạch"></div>
    <div class="composer" id="composer">
     <ul class="slash" id="slash" hidden></ul>
     <div class="pop modelpop" id="modelPop" hidden></div>
@@ -46,7 +42,7 @@
      <div class="seg mode" id="mode"><button data-m="plan" title="Chỉ đọc mã và lập kế hoạch">Kế hoạch</button><button data-m="ask" title="Sửa file và chạy lệnh đều hỏi trước">Hỏi trước</button><button data-m="edit" title="Tự sửa file (có diff, hoàn tác được), chạy lệnh vẫn hỏi">Tự sửa file</button></div>
      <button class="ghost sm" id="modelBtn">Model: Tự động</button>
      <span class="flex"></span>
-     <button id="send" class="cta">Gửi</button>
+     <button id="send" aria-label="Gửi"></button>
     </div>
    </div>
    <p class="foot mut" id="foot">Agent chỉ làm việc trong thư mục dự án đã chọn. Enter gửi · Shift+Enter xuống dòng · Esc dừng.</p>
