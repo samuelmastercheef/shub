@@ -313,3 +313,6 @@ body:has(#side:not([hidden])) .pjpane{display:none}
 .sd-stopped::before,.sd-idle::before{background:var(--line)}
 .sd-chat::before{background:none;border:1.5px solid var(--mut);border-radius:3px 3px 3px 0;width:9px;height:7px;opacity:.6}
 .top h1{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.newchat.newthr{margin-top:-2px}
+.newchat.newthr .plus{background:var(--soft2);color:var(--acc-t);font-weight:700}
+.ppact button.on{background:var(--soft2);border-color:var(--acc)}

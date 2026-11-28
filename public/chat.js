@@ -80,7 +80,7 @@ function renderPane() {
   const chs = S.chats.filter((c) => c.projectId === p.id).slice(0, 30);
   const busy = ths.filter((t) => t.status === 'working').length, wait = ths.filter((t) => t.status === 'waiting').length;
   const cur = S.threadId || null, curC = S.threadId ? null : S.currentId;
-  $('ppBody').innerHTML = `<div class="ppact"><button class="ghost sm" id="ppThread" title="Mở việc lớn thành luồng chạy song song">＋ Luồng mới</button><button class="ghost sm" id="ppChat">＋ Trò chuyện</button></div>
+  $('ppBody').innerHTML = `<div class="ppact"><button class="ghost sm${S.draftThread ? ' on' : ''}" id="ppThread" title="Mở một cuộc trò chuyện riêng chạy song song">＋ Luồng mới</button><button class="ghost sm" id="ppChat">＋ Trò chuyện</button></div>
     <div class="pptitle">Luồng${busy ? ` · <span class="st-working">${busy} đang làm</span>` : ''}${wait ? ` · <span class="st-waiting">${wait} chờ bạn</span>` : ''}</div>
     <ul class="pplist">${ths.map((t) => `<li data-t="${esc(t.id)}" class="${t.id === cur ? 'on' : ''}"><span class="sd sd-${t.status}" title="${esc(PC.THREAD_STATUS[t.status])}"></span><span class="pt"><b>${t.via === 'định kỳ' ? '⏰ ' : ''}${esc(t.title)}</b><small>${esc(PC.THREAD_STATUS[t.status])}${t.queued ? ' · xếp hàng' : ''} · ${UI.ago(t.updatedAt)}</small></span></li>`).join('') || '<li class="empty">Chưa có luồng. Việc lớn, chạy lâu thì bấm “Luồng mới” hoặc nhờ trợ lý mở luồng.</li>'}</ul>
     <div class="pptitle">Trò chuyện</div>
@@ -92,11 +92,8 @@ function renderPane() {
   q('[data-c]').forEach((li) => { li.onclick = () => { if (!S.busy || li.dataset.c === S.currentId) openChat(li.dataset.c); }; });
   $('ppKn').onclick = () => go('projects', p.id);
   $('ppChat').onclick = () => newChat(p.id);
-  $('ppThread').onclick = async () => {
-    const t = $('input').value.trim();
-    if (!t) { $('input').placeholder = `Mô tả việc cho luồng mới trong ${p.name}, rồi bấm “Luồng mới” lần nữa`; $('input').focus(); return; }
-    try { const r = await api('POST', '/api/threads/start', { title: '', task: t, projectId: p.id, mode: S.mode }); $('input').value = ''; autosize(); await pollNow(); openThread(r.thread.id); } catch (e) { alert(e.message); }
-  };
+  $('ppThread').onclick = () => newThread(p.id);
+
 }
 $('ppName').onclick = () => { const p = paneProject(); if (p) go('projects', p.id); };
 $('ppClose').onclick = () => { store.set('sc.pjpane', false); renderPane(); };
@@ -122,10 +119,19 @@ $('chatList').onclick = (e) => {
   if (S.busy && id !== S.currentId) return;
   openChat(id);
 };
-function openChat(id) { S.threadId = null; S.thread = null; S.currentId = id; const ch = current(); if (ch && ch.projectId !== undefined) S.projectId = ch.projectId || null; go('chat'); }
+function openChat(id) { S.draftThread = false; S.threadId = null; S.thread = null; S.currentId = id; const ch = current(); if (ch && ch.projectId !== undefined) S.projectId = ch.projectId || null; go('chat'); }
 $('chatSearch').oninput = (e) => { S.filter = e.target.value; renderList(); };
 $('newChat').onclick = () => newChat(S.projectId);
-function newChat(projectId) { if (S.busy) return; S.threadId = null; S.thread = null; S.currentId = null; S.projectId = projectId || null; store.set('sc.project', S.projectId); go('chat'); $('input').focus(); }
+$('newThr').onclick = () => newThread(S.projectId);
+/** Luồng mới như Claude: mở một khung trò chuyện trống riêng; tin nhắn đầu tiên tạo luồng chạy song song, nhắn tiếp ngay trong luồng. */
+function newThread(projectId) { S.threadId = null; S.thread = null; S.currentId = null; S.projectId = projectId || null; S.draftThread = true; go('chat'); $('input').focus(); }
+async function startDraftThread(q) {
+  if (!q) return;
+  $('input').value = ''; autosize(); closeSlash();
+  try { const r = await api('POST', '/api/threads/start', { title: '', task: q, projectId: S.projectId || '', mode: S.mode }); S.draftThread = false; await pollNow(); openThread(r.thread.id); }
+  catch (e) { $('input').value = q; alert(e.message); }
+}
+function newChat(projectId) { if (S.busy) return; S.draftThread = false; S.threadId = null; S.thread = null; S.currentId = null; S.projectId = projectId || null; store.set('sc.project', S.projectId); go('chat'); $('input').focus(); }
 document.querySelectorAll('.railnav a[data-view]').forEach((a) => { a.onclick = () => go(a.dataset.view); });
 
 function renderAcct() {
@@ -180,7 +186,8 @@ function go(view, openId) {
 function setHead(t, crumb) { const c = String(crumb || ''); const link = /<a[\s>]/.test(c); $('title').textContent = t; $('title').title = link ? '' : c.replace(/<[^>]+>/g, ''); $('crumb').innerHTML = link ? c : ''; }
 function renderHead() {
   ['thrState', 'thrStop', 'thrBack'].forEach((k) => { $(k).hidden = true; });
-  $('input').placeholder = S.threadId && S.view === 'chat' ? 'Nhắn thêm vào luồng này (yêu cầu tiếp, sửa, bổ sung…)' : 'Nhắn cho Socin AI, hoặc gõ / để chọn lệnh';
+  $('input').placeholder = S.threadId && S.view === 'chat' ? 'Nhắn thêm vào luồng này (yêu cầu tiếp, sửa, bổ sung…)' : S.draftThread ? 'Giao việc cho luồng mới… (chạy song song, xong sẽ báo)' : 'Nhắn cho Socin AI, hoặc gõ / để chọn lệnh';
+  if (S.draftThread && S.view === 'chat') { const dp = project(S.projectId); setHead('Luồng mới', dp ? `<a data-p="${esc(dp.id)}">${esc(dp.icon)} ${esc(dp.name)}</a>` : ''); const a1 = $('crumb').querySelector('a'); if (a1) a1.onclick = () => go('projects', a1.dataset.p); return; }
   const c = current(); const p = project(c ? c.projectId : S.projectId);
   if (S.view === 'projects') { setHead('Dự án', ''); return; }
   if (S.view === 'flows' || S.view === 'agents') return; // FlowUI tự đặt tiêu đề
@@ -289,6 +296,7 @@ function reportHtml(b) {
   return `<div class="report rp-${esc(st)}"><div class="md">${md(b.text)}</div><div class="row"><button class="ghost sm" data-thr="${esc(b.report.threadId)}">Mở luồng ↗</button>${t ? `<span class="mut sm">${esc(PC.THREAD_STATUS[t.status])}</span>` : ''}</div></div>`;
 }
 function helloHtml() {
+  if (S.draftThread) { const dp = project(S.projectId); return `<div class="hello"><h2>Luồng mới${dp ? ' · ' + esc(dp.name) : ''}</h2><p class="mut">Mỗi luồng là một cuộc trò chuyện riêng chạy song song. Giao việc ở ô dưới; luồng tự làm, cần bạn duyệt thì báo, xong thì báo về. Bạn nhắn tiếp ngay trong luồng.</p></div>`; }
   const p = project(S.projectId);
   const online = S.apps.filter((a) => a.type !== 'launch').slice(0, 10);
   const starters = [
@@ -432,6 +440,7 @@ async function send(text, opt = {}) {
   const q = String(text ?? $('input').value).trim();
   const images = S.images.slice();
   if (S.threadId) return sendThread(q);
+  if (S.draftThread) return startDraftThread(q);
   if ((!q && !images.length) || S.busy) return;
   // Tự nhận diện luồng: tin nhắn nói về việc của một luồng thì chuyển vào luồng đó (chắc chắn), hoặc hỏi (chưa chắc).
   if (q && !opt.stay && !images.length && !A.mentionAgent(q, S.agents || [])) {
@@ -524,6 +533,7 @@ async function routeTo(threadId, q, auto) {
   pollNow(); renderAll();
 }
 async function openThread(id) {
+  S.draftThread = false;
   S.threadId = id; S.thread = null; const t = threadOf(id); if (t && t.projectId) S.projectId = t.projectId;
   go('chat'); await loadThread(); $('input').focus();
 }
