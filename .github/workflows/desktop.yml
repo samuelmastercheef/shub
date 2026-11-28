@@ -1,7 +1,7 @@
 name: App Socin Studio
 
 # Build bộ cài Socin Studio cho macOS (Apple Silicon + Intel), Windows, Linux.
-# - Chạy tay: Actions > App Socin Studio > Run workflow (chỉ build, tải bản cài ở mục Artifacts).
+# - PR sửa app/server: tự build thử. Chạy tay: Actions > App Socin Studio > Run workflow (chỉ build, tải bản cài ở mục Artifacts).
 # - Phát hành: đẩy tag dạng v1.0.1 (git tag v1.0.1 && git push origin v1.0.1). Workflow tạo bản nháp Release,
 #   ba máy build tải bản cài lên, xong hết mới công khai Release. App đã cài tự thấy bản mới từ Release này.
 # Hướng dẫn: docs/socin-studio/app-may-tinh.md
@@ -15,6 +15,9 @@ on:
         default: macos-14
   push:
     tags: ['v*']
+  pull_request:
+    # PR đụng tới app hoặc server thì build thử (không phát hành), tải bản cài ở Artifacts.
+    paths: ['desktop/**', '.github/workflows/desktop.yml', 'server.js', 'station.js', 'socinai.js', 'zoom.js']
 
 permissions:
   contents: write
