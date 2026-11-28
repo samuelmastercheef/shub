@@ -370,6 +370,8 @@ const cotichHandle = require('./cotich')({ cfg, json });
 const aiHandle = require('./socinai')({ WS, cfg, json, body, ROOT });
 const flowHandle = require('./socinflow')({ WS, json, body, ai: aiHandle });
 const codeHandle = require('./socincode')({ WS, json, body });
+const rolesHandle = require('./socinroles')({ WS, json, body, ai: aiHandle });
+codeHandle.setDelegate(rolesHandle.delegate, rolesHandle.killDelegate);
 // Ngữ cảnh dự án kiểu Claude (hướng dẫn, trí nhớ, tệp, artifacts), luồng chạy song song và việc định kỳ
 const projHandle = require('./socinproject')({ WS, json, ai: aiHandle });
 aiHandle.proj = projHandle; aiHandle.projectContext = projHandle.contextFor;
@@ -401,6 +403,7 @@ const server = http.createServer(async (req, res) => {
     if (await aiHandle(req, res, u)) return;
     if (await flowHandle(req, res, u)) return;
     if (await codeHandle(req, res, u)) return;
+    if (await rolesHandle(req, res, u)) return;
     if (await stationHandle(req, res, u)) return;
     if (await browserHandle(req, res, u)) return;
     if (await projHandle(req, res, u)) return;
