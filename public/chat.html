@@ -23,7 +23,7 @@
 <main class="main">
  <header class="top">
   <div class="tt"><div class="crumb" id="crumb"></div><h1 id="title">Cuộc trò chuyện mới</h1></div>
-  <div class="topact"><span class="pill" id="thrState" hidden></span><button class="ghost sm" id="thrStop" hidden>Dừng luồng</button><button class="ghost sm" id="thrBack" hidden>↩ Khung chính</button><span class="pill" id="engine" hidden></span><button class="ghost" id="artBtn" title="Artifacts của cuộc trò chuyện" hidden>Artifacts</button><button class="ghost" id="ctxBtn" title="Ngữ cảnh của cuộc trò chuyện">Ngữ cảnh</button></div>
+  <div class="topact"><span class="pill" id="thrState" hidden></span><button class="ghost sm" id="thrStop" hidden>Dừng luồng</button><button class="ghost sm" id="thrBack" hidden>↩ Khung chính</button><span class="pill" id="engine" hidden></span><button class="ghost" id="artBtn" title="Artifacts của cuộc trò chuyện" hidden>Artifacts</button><button class="ghost" id="ctxBtn" title="Ngữ cảnh của cuộc trò chuyện">Ngữ cảnh</button><button class="ghost" id="ppBtn" title="Cột dự án: luồng, trò chuyện, kiến thức" hidden>Dự án</button></div>
  </header>
 
  <section class="view" id="v-chat">
@@ -58,6 +58,10 @@
  <section class="view" id="v-schedules" hidden></section>
 </main>
 
+<aside class="pjpane" id="pjpane" hidden>
+ <header><a id="ppName" title="Mở trang dự án"></a><span class="flex"></span><button class="ibtn" id="ppClose" title="Ẩn cột dự án" aria-label="Ẩn cột dự án">✕</button></header>
+ <div class="ppbody" id="ppBody"></div>
+</aside>
 <aside class="side" id="side" hidden>
  <header><b id="sideTitle">Ngữ cảnh</b><span class="flex"></span><button class="ghost sm" id="sideFull" hidden>Mở toàn màn</button><button class="ghost sm" id="sideClose">✕</button></header>
  <div class="sidebody" id="sideBody"></div>

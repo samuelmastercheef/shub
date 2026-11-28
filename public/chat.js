@@ -61,11 +61,46 @@ async function refreshLlm() { try { S.llm = await api('GET', '/api/ai/llm'); } c
 function renderThreads() {
   const pid = S.projectId;
   const list = S.threads.filter((t) => (t.status === 'working' || t.status === 'waiting' || Date.now() - t.updatedAt < 36 * 3600e3) && (!pid || !t.projectId || t.projectId === pid)).slice(0, 8);
+  const pp = paneProject(); if (pp && paneOn()) { for (let i = list.length - 1; i >= 0; i--) if (list[i].projectId === pp.id) list.splice(i, 1); }
   $('thrTitle').hidden = $('thrList').hidden = !list.length;
   const busy = S.threads.filter((t) => t.status === 'working').length, wait = S.threads.filter((t) => t.status === 'waiting').length;
   $('thrTitle').textContent = `Luồng${busy ? ' · ' + busy + ' đang làm' : ''}${wait ? ' · ' + wait + ' chờ bạn' : ''}`;
+  renderPane();
   $('thrList').innerHTML = list.map((t) => `<li data-t="${esc(t.id)}" class="${t.id === S.threadId && S.view === 'chat' ? 'on' : ''}"><span class="ci" title="${esc(t.title)} · ${esc(PC.THREAD_STATUS[t.status])}"><span class="st st-${t.status}">${UI.ST_ICON[t.status]}</span>${t.via === 'định kỳ' ? '⏰ ' : ''}${esc(t.title)}</span></li>`).join('');
 }
+// ---------- cột dự án bên phải (như Claude): luồng, trò chuyện, kiến thức của dự án đang mở ----------
+const paneOn = () => store.get('sc.pjpane', true);
+function paneProject() { if (S.view !== 'chat') return null; const t = S.threadId ? (S.thread || threadOf(S.threadId)) : null; const c = current(); return project(t ? t.projectId : c ? c.projectId : S.projectId); }
+function renderPane() {
+  const p = paneProject(); const pane = $('pjpane');
+  $('ppBtn').hidden = !p; $('ppBtn').classList.toggle('on', !!p && paneOn());
+  pane.hidden = !p || !paneOn(); if (pane.hidden) return;
+  $('ppName').textContent = `${p.icon} ${p.name}`;
+  const ths = S.threads.filter((t) => t.projectId === p.id).sort((a, b) => (b.status === 'working' || b.status === 'waiting') - (a.status === 'working' || a.status === 'waiting') || b.updatedAt - a.updatedAt).slice(0, 30);
+  const chs = S.chats.filter((c) => c.projectId === p.id).slice(0, 30);
+  const busy = ths.filter((t) => t.status === 'working').length, wait = ths.filter((t) => t.status === 'waiting').length;
+  const cur = S.threadId || null, curC = S.threadId ? null : S.currentId;
+  $('ppBody').innerHTML = `<div class="ppact"><button class="ghost sm" id="ppThread" title="Mở việc lớn thành luồng chạy song song">＋ Luồng mới</button><button class="ghost sm" id="ppChat">＋ Trò chuyện</button></div>
+    <div class="pptitle">Luồng${busy ? ` · <span class="st-working">${busy} đang làm</span>` : ''}${wait ? ` · <span class="st-waiting">${wait} chờ bạn</span>` : ''}</div>
+    <ul class="pplist">${ths.map((t) => `<li data-t="${esc(t.id)}" class="${t.id === cur ? 'on' : ''}"><span class="sd sd-${t.status}" title="${esc(PC.THREAD_STATUS[t.status])}"></span><span class="pt"><b>${t.via === 'định kỳ' ? '⏰ ' : ''}${esc(t.title)}</b><small>${esc(PC.THREAD_STATUS[t.status])}${t.queued ? ' · xếp hàng' : ''} · ${UI.ago(t.updatedAt)}</small></span></li>`).join('') || '<li class="empty">Chưa có luồng. Việc lớn, chạy lâu thì bấm “Luồng mới” hoặc nhờ trợ lý mở luồng.</li>'}</ul>
+    <div class="pptitle">Trò chuyện</div>
+    <ul class="pplist">${chs.map((c) => `<li data-c="${esc(c.id)}" class="${c.id === curC ? 'on' : ''}"><span class="sd sd-chat"></span><span class="pt"><b>${esc(c.title)}</b><small>${UI.ago(c.updatedAt || Date.now())}</small></span></li>`).join('') || '<li class="empty">Chưa có.</li>'}</ul>
+    <div class="pptitle">Kiến thức dự án</div>
+    <ul class="ppkn" id="ppKn"><li>Hướng dẫn<span>${p.instructions ? p.instructions.length + ' ký tự' : 'chưa có'}</span></li><li>Trí nhớ<span>${p.memory.length}</span></li><li>Tệp<span>${p.files.length}</span></li><li>Artifacts<span>${p.artifacts.length}</span></li></ul>`;
+  const q = (sel) => $('ppBody').querySelectorAll(sel);
+  q('[data-t]').forEach((li) => { li.onclick = () => openThread(li.dataset.t); });
+  q('[data-c]').forEach((li) => { li.onclick = () => { if (!S.busy || li.dataset.c === S.currentId) openChat(li.dataset.c); }; });
+  $('ppKn').onclick = () => go('projects', p.id);
+  $('ppChat').onclick = () => newChat(p.id);
+  $('ppThread').onclick = async () => {
+    const t = $('input').value.trim();
+    if (!t) { $('input').placeholder = `Mô tả việc cho luồng mới trong ${p.name}, rồi bấm “Luồng mới” lần nữa`; $('input').focus(); return; }
+    try { const r = await api('POST', '/api/threads/start', { title: '', task: t, projectId: p.id, mode: S.mode }); $('input').value = ''; autosize(); await pollNow(); openThread(r.thread.id); } catch (e) { alert(e.message); }
+  };
+}
+$('ppName').onclick = () => { const p = paneProject(); if (p) go('projects', p.id); };
+$('ppClose').onclick = () => { store.set('sc.pjpane', false); renderPane(); };
+$('ppBtn').onclick = () => { store.set('sc.pjpane', !paneOn()); renderPane(); };
 $('thrList').onclick = (e) => { const li = e.target.closest('li[data-t]'); if (li) openThread(li.dataset.t); };
 function renderList() {
   renderThreads();
@@ -153,9 +188,9 @@ function renderHead() {
   const t = S.threadId && S.view === 'chat' ? (S.thread || threadOf(S.threadId)) : null;
   if (t) {
     const tp = project(t.projectId);
-    $('title').textContent = '🧵 ' + t.title;
+    $('title').textContent = t.title;
     $('crumb').innerHTML = `${tp ? `<a data-p="${esc(tp.id)}">${esc(tp.icon)} ${esc(tp.name)}</a> · ` : ''}Luồng${t.via === 'định kỳ' ? ' định kỳ' : t.via === 'chạy thử' ? ' (chạy thử định kỳ)' : ''}`;
-    const st = $('thrState'); st.hidden = false; st.className = 'pill st-' + t.status; st.textContent = `${UI.ST_ICON[t.status]} ${PC.THREAD_STATUS[t.status]}${t.queued ? ' · xếp hàng' : ''}`;
+    const st = $('thrState'); st.hidden = false; st.className = 'pill st-' + t.status; st.textContent = `${PC.THREAD_STATUS[t.status]}${t.queued ? ' · xếp hàng' : ''}`;
     $('thrStop').hidden = !(t.status === 'working' || t.status === 'waiting');
     $('thrBack').hidden = false;
     const a0 = $('crumb').querySelector('a'); if (a0) a0.onclick = () => go('projects', a0.dataset.p);
