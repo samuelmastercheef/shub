@@ -226,11 +226,26 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
     { name: 'list_flows', title: 'Danh sách flow', access: 'read', plugin: 'flow', description: 'Các flow (quy trình tự động) đã thiết kế trong menu Flow của Socin Studio: id, tên, mô tả, số bước, lịch chạy.', inputSchema: { type: 'object', properties: {} },
       async run() { return JSON.stringify(listFlows().map(brief), null, 1).slice(0, 12000); } },
     { name: 'run_flow', title: 'Chạy flow', access: 'edit', plugin: 'flow', description: 'Chạy một flow theo id hoặc tên (xem list_flows) với dữ liệu vào. Lệnh lớn trong flow vẫn chờ người dùng duyệt ở menu Flow.', inputSchema: { type: 'object', properties: { flow: { type: 'string', description: 'id hoặc tên flow' }, input: { type: 'string', description: 'dữ liệu vào cho bước Bắt đầu' } }, required: ['flow'] },
-      async run({ flow, input }) { const f = findFlow(flow); if (!f) return { text: `Không thấy flow "${flow}". Dùng list_flows.`, isError: true }; const r = await start('flow', f, input || '', 'chat', 90000); return { text: summary(r), isError: r.status === 'error' }; } },
+      async run({ flow, input }) { const f = findFlow(flow); if (!f) return { text: `Không thấy flow "${flow}". Dùng list_flows.`, isError: true }; const r = await start('flow', f, input || '', 'chat', 90000); return { text: summary(r), isError: r.status === 'error', run: { id: r.id, status: r.status, kind: 'flow', title: r.title } }; } },
     { name: 'list_agents', title: 'Danh sách agent', access: 'read', plugin: 'flow', description: 'Các agent đã tạo trong menu Agent: id, tên, vai trò, model, quyền, lệnh được phép, flow gắn kèm.', inputSchema: { type: 'object', properties: {} },
       async run() { return JSON.stringify(agents().map((a) => ({ id: a.id, name: a.name, role: a.role, model: a.model, mode: a.mode, tools: a.tools.length ? a.tools : 'mọi lệnh hợp quyền', flows: a.flows })), null, 1).slice(0, 12000); } },
     { name: 'ask_agent', title: 'Giao việc cho agent', access: 'edit', plugin: 'flow', description: 'Giao một việc cho agent (theo id hoặc tên, xem list_agents); agent tự gọi lệnh trong phạm vi quyền của nó rồi trả kết quả.', inputSchema: { type: 'object', properties: { agent: { type: 'string', description: 'id hoặc tên agent' }, task: { type: 'string', description: 'việc cần làm' } }, required: ['agent', 'task'] },
-      async run({ agent, task }) { const a = findAgent(agent); if (!a) return { text: `Không thấy agent "${agent}". Dùng list_agents.`, isError: true }; const r = await start('agent', a, task || '', 'chat', 120000); return { text: summary(r), isError: r.status === 'error' }; } },
+      async run({ agent, task }) { const a = findAgent(agent); if (!a) return { text: `Không thấy agent "${agent}". Dùng list_agents.`, isError: true }; const r = await start('agent', a, task || '', 'chat', 120000); return { text: summary(r), isError: r.status === 'error', run: { id: r.id, status: r.status, kind: 'agent', title: r.title, icon: a.icon } }; } },
+    { name: 'create_agent', title: 'Tạo agent', access: 'edit', plugin: 'flow', description: 'Tạo agent mới ngay trong chat. Đưa "description" (nhu cầu bằng lời) để AI tự soạn vai trò, hướng dẫn và chọn lệnh; hoặc đưa thẳng name, role, instructions, mode (read|edit|full), tools (danh sách tên lệnh). Lệnh lớn của agent vẫn luôn hỏi người dùng.', inputSchema: { type: 'object', properties: { description: { type: 'string', description: 'nhu cầu bằng lời, ví dụ: agent theo dõi VPS và báo lỗi' }, name: { type: 'string' }, role: { type: 'string' }, instructions: { type: 'string' }, mode: { type: 'string', enum: ['read', 'edit', 'full'] }, tools: { type: 'array', items: { type: 'string' } } } },
+      async run(a) {
+        const tools = await toolDefs(); let ag;
+        if (a.description && !a.name) {
+          try { const out = await askText(FC.agentSuggestPrompt(a.description, tools), 'Bạn thiết kế agent tự động hoá. Chỉ trả JSON.', 'auto'); ag = FC.parseAgentSuggestion(out.text, tools); }
+          catch (e) { return { text: 'Chưa tạo được agent bằng AI: ' + e.message + '. Hãy đưa tên, vai trò và lệnh cụ thể, hoặc tạo ở menu Agent.', isError: true }; }
+        } else {
+          const names = new Set(tools.map((t) => t.name));
+          try { ag = FC.cleanAgent({ name: a.name, role: a.role || a.description || '', instructions: a.instructions || '', mode: a.mode, tools: (Array.isArray(a.tools) ? a.tools : []).filter((n) => names.has(n)) }); } catch (e) { return { text: e.message, isError: true }; }
+        }
+        if (agents().some((x) => FC.norm(x.name) === FC.norm(ag.name))) ag.name = ag.name + ' ' + (agents().length + 1);
+        const list = agents(); if (list.length >= FC.LIMITS.agents) return { text: 'Đã đủ ' + FC.LIMITS.agents + ' agent, xoá bớt ở menu Agent.', isError: true };
+        const saved = FC.cleanAgent({ ...ag, id: 'ag' + now().toString(36), updated: now() }); wj(F.agents, [saved, ...list]);
+        return { text: `Đã tạo agent ${saved.icon} ${saved.name} (id ${saved.id}).\nVai trò: ${saved.role || '(chưa có)'}\nQuyền: ${FC.MODES[saved.mode]} · Lệnh: ${saved.tools.length ? saved.tools.join(', ') : 'mọi lệnh hợp quyền'}\nGọi bằng "@${saved.name} <việc>" trong chat, hoặc sửa ở menu Agent.`, agent: { id: saved.id, name: saved.name, icon: saved.icon } };
+      } },
   ]);
 
   // ---------- HTTP ----------
