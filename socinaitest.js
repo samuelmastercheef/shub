@@ -143,6 +143,9 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
     ok((await req('/api/ai/library/toggle', { kind: 'x', id: 'a' })).s === 400, 'toggle sai loại bị từ chối');
     const ag = await req('/api/ai/socin', { messages: [{ role: 'user', content: [{ type: 'text', text: 'chào' }] }], tools: [{ name: 'hub_status', description: 'x', input_schema: { type: 'object' } }], context: 'Dự án: A' });
     ok(ag.j.ok && ag.j.content[0].text === 'Chào từ AI Socin' && agentSeen.tools[0].name === 'hub_status' && agentSeen.context === 'Dự án: A', 'AI Socin: gửi lịch sử + lệnh + ngữ cảnh, nhận khối trả lời');
+    const many = Array.from({ length: 260 }, (_, i) => ({ name: i === 200 ? 'vps_deploy' : 'mcp_x_tool' + i, description: i === 200 ? 'Triển khai repo lên VPS' : 'Lệnh MCP thử ' + i + ' ' + 'mô tả dài '.repeat(40), input_schema: { type: 'object' } }));
+    await req('/api/ai/socin', { messages: [{ role: 'user', content: [{ type: 'text', text: 'triển khai bản mới lên VPS' }] }], tools: many });
+    ok(agentSeen.tools.length <= 120 && agentSeen.tools.length > 0 && agentSeen.tools[0].name === 'vps_deploy' && JSON.stringify(agentSeen.tools).length <= 180000, 'nhiều lệnh (260): gửi tối đa 120, lệnh hợp câu hỏi đứng đầu (giới hạn 160 lệnh của Socin)');
     const pl = (await req('/api/ai/plugins')).j;
     ok(pl.source === 'socin' && pl.store[0].name === 'Gói AI' && pl.servers.some((s) => s.id === 'sdraw'), 'kho plugin từ Socin + Store, S Draw có sẵn');
 

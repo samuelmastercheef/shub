@@ -227,6 +227,22 @@ Quy tắc:
     const rest = tools.filter((t) => /^mcp_/.test(t.name));
     return [...core, ...rest].slice(0, max).map((t) => ({ ...t, description: t.description.length > 300 ? t.description.slice(0, 297) + '…' : t.description }));
   }
+  /** AI Socin nhận tối đa 160 lệnh và 200 KB mô tả. Khi nhiều hơn (nhiều plugin/MCP), giữ lệnh đã dùng trong cuộc trò chuyện
+   *  và lệnh gần với câu hỏi nhất; lệnh S Hub ưu tiên hơn lệnh MCP. */
+  function pickTools(tools, messages, max = 120, maxBytes = 180000) {
+    if (!Array.isArray(tools)) return [];
+    const size = (t) => JSON.stringify(t).length;
+    if (tools.length <= max && tools.reduce((n, t) => n + size(t), 0) <= maxBytes) return tools;
+    const used = new Set(); let q = '';
+    for (const m of Array.isArray(messages) ? messages : []) for (const c of Array.isArray(m && m.content) ? m.content : []) if (c && c.type === 'tool_use' && c.name) used.add(c.name);
+    for (let i = (messages || []).length - 1, k = 0; i >= 0 && k < 2; i--) if (messages[i] && messages[i].role === 'user') { const t = textOf(messages[i]); if (t) { q += ' ' + t; k++; } }
+    const words = new Set(norm(q).split(/[^a-z0-9]+/).filter((w) => w.length > 1));
+    const score = (t) => { const hay = norm(t.name + ' ' + (t.description || '')).split(/[^a-z0-9]+/); let n = 0; for (const w of hay) if (words.has(w)) n++; return (used.has(t.name) ? 1000 : 0) + (q && norm(q).includes(norm(t.name).replace(/_/g, ' ')) ? 50 : 0) + n * 2 + (/^mcp_/.test(t.name) ? 0 : 1); };
+    const ranked = tools.map((t, i) => ({ t, i, s: score(t) })).sort((a, b) => b.s - a.s || a.i - b.i);
+    const out = []; let bytes = 0;
+    for (const { t } of ranked) { if (out.length >= max) break; const b = size(t); if (bytes + b > maxBytes) continue; out.push(t); bytes += b; }
+    return out;
+  }
   function toOllama(messages, context, maxMessages = 24, system = SYSTEM) {
     const hist = trimHistory(messages, maxMessages, 1);
     const names = new Map();
@@ -328,6 +344,6 @@ Quy tắc:
     return parts.join('\n').slice(0, LIMITS.contextChars);
   }
 
-  return { LIMITS, SYSTEM, MODES, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn,
+  return { LIMITS, SYSTEM, MODES, pickTools, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn,
     LOCAL_MODELS, DEFAULT_LOCAL_MODEL, OLLAMA_URL, LOCAL_NUM_CTX, cleanLlmConfig, localTools, toOllama, fromOllama, ollamaBody, cleanChats, cleanProjects, contextText };
 });
