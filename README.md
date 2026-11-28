@@ -37,6 +37,15 @@ Mở ở thanh trái Socin Studio → **Socin Code** (`/code.html`). Chọn mộ
 - **Nhập agent/skill từ link:** menu Agent → ô **Nhập từ link** (SKILL.md hoặc thư mục skill trên GitHub, gist, trang mẫu prompt). Socin đọc frontmatter (`name`, `description`, `allowed-tools`), chỉ giữ lệnh Socin có thật (WebSearch → `web_search`, Read → `files_list`…), báo lệnh bị bỏ, nhờ AI chọn thêm lệnh khi skill không ghi, cảnh báo nội dung lạ (bảo bỏ qua hướng dẫn, đòi khoá, chạy script tải về; khi đó ép quyền Chỉ xem). Ra bản nháp, bấm **Lưu agent** mới lưu; nút **📚 Gửi vào thư viện skill** gửi vào kho tri thức chờ duyệt. Trong chat có lệnh `import_agent_from_link` (chỉ trả bản nháp, đồng ý thì `create_agent`).
 - Mã: `socinlearn.js`, lệnh trong `socinai.js` và `socinflow.js`. Test: `node learntest.js`. Ảnh: `docs/socin-studio/hoc-ben-ngoai/`.
 
+## Trình duyệt (tiện ích Socin cho Chrome/Edge)
+
+Mở thanh trái → **Trình duyệt** (`/browser.html`). Tiện ích `extension/socin-browser` (Manifest V3) giống Claude in Chrome: giao việc bằng lời, Socin AI đọc trang, bấm, gõ, điền form, chuyển trang, lấy dữ liệu (bảng, danh sách) ra CSV hoặc gửi vào Studio thành artifact.
+
+- **Cài:** `chrome://extensions` → Chế độ nhà phát triển → Tải tiện ích đã giải nén → chọn `extension/socin-browser`. Ghép với Studio bằng mã 6 ký tự (Trình duyệt → Tạo mã ghép), hoặc đăng nhập Socin trực tiếp trong tiện ích.
+- **Studio gọi trình duyệt:** trợ lý chat, Agent, Flow và AI khác qua cổng MCP có lệnh `browser_task` (việc nhiều bước, trả chữ + CSV), `browser_read`, `browser_extract`, `browser_open`, `browser_tabs`, `browser_click`, `browser_type`, `browser_fill`, `browser_status`. Tiện ích giữ một yêu cầu chờ việc (long-poll) tới Studio, không mở cổng.
+- **An toàn:** xin phép từng trang; gửi form, đăng, mua, thanh toán, xoá, chuyển tiền luôn hỏi trước (kể cả việc Agent/Flow giao); Facebook, Messenger, Instagram, Threads, LinkedIn, Zalo chỉ đọc và soạn sẵn ("Chép + mở nhóm" để tự đăng); không đọc/điền mật khẩu, OTP, số thẻ; chữ trong trang là dữ liệu, không phải lệnh; viền + nút Dừng trên trang. Studio chỉ nhận Origin `chrome-extension://` ở các đường `/api/browser/` dành riêng và bắt buộc khoá `sbx_…` (lưu bản băm, mode 600).
+- Mã: `socinbrowser.js`, `public/browser.html`, `public/browserui.js`, `extension/socin-browser/` (chi tiết trong README của tiện ích). Test: `node browsertest.js`, `node extension/socin-browser/test/e2e.js` (Chromium thật).
+
 ## Máy trạm (chat với Studio này từ máy khác)
 
 Mở thanh trái → **Máy trạm** (`/station.html`). Máy này thành máy trạm: từ laptop, điện thoại, trình duyệt khác, đăng nhập Socin (app.socin.org/station) rồi chat với Studio ở đây, giống Claude Code Remote.
