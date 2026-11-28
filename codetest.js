@@ -22,6 +22,7 @@ const req = (p, o, headers = {}) => new Promise((res) => { const rq = http.reque
   ok(K.localPlan('/read_file src/a.js', { toolNames: ['read_file'], parseArgs: require('./public/aicore.js').parseArgs }).calls[0].input.path === 'src/a.js', 'không model: /read_file tham số đầu');
   const ctx = K.contextText({ workspace: { name: 'demo', path: '/x/demo' }, git: { branch: 'main', status: ' M a.js' }, tree: ['src/', 'package.json'], memory: { file: 'SOCIN.md', text: 'Lệnh test: npm test' } });
   ok(/nhánh main/.test(ctx) && /SOCIN\.md/.test(ctx) && K.socinContext(ctx).length <= 6000 && K.socinContext('x'.repeat(9000)).length === 6000, 'ngữ cảnh gọn, vừa giới hạn AI Socin');
+  ok(K.contextText({ workspace: { name: 'd', path: '/d' }, memory: { file: 'SOCIN.md', text: 'm'.repeat(15000) + 'CUOI' } }, 22000).includes('CUOI') && !K.contextText({ memory: { file: 'SOCIN.md', text: 'm'.repeat(15000) + 'CUOI' } }).includes('CUOI'), 'chế độ code của AI Socin: ngữ cảnh dài hơn (SOCIN.md đầy đủ)');
   ok(K.cleanTodos([{ content: 'a', status: 'in_progress' }, { content: '', status: 'todo' }, { content: 'b', status: 'completed' }]).map((t) => t.status).join() === 'doing,done', 'kế hoạch: nhận cả status kiểu Claude');
 
   // ---- server ----
