@@ -141,7 +141,7 @@ Cách làm:
   }
 
   // ---------- ngữ cảnh ----------
-  /** o: { workspace:{name,path}, git:{branch,status}, tree:[...], memory:{file,text}, project:{name,instructions,notes}, todos } */
+  /** o: { workspace:{name,path}, git:{branch,status}, tree:[...], memory:{file,text}, projectText | project:{name,instructions,notes}, todos } */
   function contextText(o, max = 5600) {
     const parts = [];
     if (o.workspace) parts.push(`Thư mục dự án: ${o.workspace.name} (${o.workspace.path}). Mọi đường dẫn là tương đối với thư mục này.`);
@@ -149,7 +149,8 @@ Cách làm:
     if (o.git) parts.push(o.git.branch ? `Git: nhánh ${o.git.branch}${o.git.status ? `, thay đổi chưa commit:\n${o.git.status}` : ', sạch'}` : 'Không phải repo git.');
     if (o.tree && o.tree.length) parts.push(`Cấp đầu thư mục: ${o.tree.join(', ')}`);
     if (o.todos && o.todos.length) parts.push(`Kế hoạch hiện tại:\n${o.todos.map((t) => `[${t.status === 'done' ? 'x' : t.status === 'doing' ? '~' : ' '}] ${t.content}`).join('\n')}`);
-    if (o.project) {
+    if (o.projectText) parts.push(o.projectText.slice(0, 2200)); // ngữ cảnh dự án Studio (hướng dẫn, trí nhớ, đoạn tệp khớp việc) từ /api/proj/context
+    else if (o.project) {
       if (o.project.instructions) parts.push(`Hướng dẫn dự án Studio "${o.project.name}":\n${o.project.instructions}`);
       for (const n of (o.project.notes || []).slice(0, 3)) parts.push(`Tài liệu "${n.title}":\n${String(n.text).slice(0, 1200)}`);
     }

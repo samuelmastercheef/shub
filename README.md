@@ -4,12 +4,19 @@ Mở S Hub là vào **Socin Studio**: trò chuyện với trợ lý **Socin AI**
 
 ## Socin Studio
 - **Giao diện như Chat thiết kế của S Draw:** danh sách cuộc trò chuyện (tìm, ghim, đổi tên, xoá), gõ `/` chọn lệnh, nút **Lệnh** xem mọi lệnh theo nhóm, khối lệnh bấm để xem tham số và kết quả, thẻ **xin phép** cho lệnh thay đổi lớn (triển khai VPS, sao lưu, tạo bài nháp Socin, lệnh MCP phá huỷ), ô **Quyền** (Chỉ xem / Xem và thao tác / Đầy đủ), đính kèm ảnh. App mở từ chat hiện ở **khung bên** cạnh cuộc trò chuyện.
-- **Dự án (ngữ cảnh kiểu Claude):** mỗi dự án có hướng dẫn cho trợ lý và tài liệu (dán chữ hoặc chọn file .txt/.md); cuộc trò chuyện trong dự án luôn gửi kèm ngữ cảnh đó. Nút **Ngữ cảnh** trên đầu chat cho xem đúng những gì trợ lý nhận.
+- **Dự án (ngữ cảnh kiểu Claude):** hướng dẫn, trí nhớ, tệp, artifacts (xem mục Dự án, luồng, định kỳ bên dưới); cuộc trò chuyện trong dự án luôn gửi kèm ngữ cảnh đó. Nút **Ngữ cảnh** trên đầu chat cho xem đúng những gì trợ lý nhận.
 - **Model** (nút dưới khung chat): *Tự động* (AI Socin khi có mạng, mất mạng thì model trên máy), *chỉ AI Socin*, *chỉ trên máy*. AI Socin dùng nhà cung cấp admin đã cài ở Socin → Cài đặt → AI (Claude, Gemini, OpenAI), khoá nằm trong admin Socin, không dùng `.env`. Model trên máy: Ollama, mặc định **Qwen3.5 4B** (tải ~3,4 GB, ~6 GB RAM); lần đầu bấm **Cài Ollama** (Homebrew, không có thì mở trang tải) rồi **Đồng ý tải**. Dùng chung Ollama với S Draw nên model không tải hai lần. Không có model nào thì vẫn có bộ hiểu lệnh ("mở S VPS", "bật zoom worker", `/vps_servers`...).
 - **Đăng nhập tài khoản Socin hoặc offline:** đăng nhập bằng địa chỉ + khoá S Creator (dùng chung với S Creator, Zoom worker, S Remote) để có AI Socin, lệnh Socin (tài khoản MXH, bài nháp, máy từ xa) và kho plugin mới nhất. Không đăng nhập vẫn dùng được với model trên máy.
 - **Plugin & kết nối:** kho plugin Socin (S Draw, Blender, Figma, GitHub, Playwright, Context7, Thư mục, Bộ nhớ, Đọc trang web...; khi offline dùng bản có sẵn), dịch vụ Store Socin, máy chủ MCP đã kết nối (bật/tắt/thử/gỡ, thêm máy chủ HTTP hoặc stdio). S Draw có sẵn: S Hub tự dò cổng MCP của S Draw khi S Draw bật "Cho AI kết nối". Mã khoá máy chủ MCP lưu trên máy (mode 600), không trả về trình duyệt.
 - **Cổng MCP của S Hub** (mặc định tắt): cho Claude Desktop, Cursor, Claude Code, Windsurf, VS Code gọi vào các ứng dụng Socin. HTTP `http://127.0.0.1:<cổng>/mcp` + `Authorization: Bearer`, hoặc stdio qua `mcp-stdio.js` (nút **Thêm vào Claude Desktop**, file cấu hình không chứa mã khoá). Ba mức quyền; lệnh ví (S Xpub, gom tiền) không bao giờ có trong sổ lệnh.
 - Dữ liệu ở `<workspace>/socin-studio/` (cuộc trò chuyện, dự án, cấu hình model, máy chủ MCP, cổng MCP). Mã: `socinai.js` (sổ lệnh, model, cổng MCP), `mcpclient.js`, `mcp-stdio.js`, `public/aicore.js` (lõi dùng chung), `public/chat.*`. Phía Socin: PR repo social (`POST /api/integration/creator/ai/agent`, `/plugins`, `/me`). Test: `node socinaitest.js`.
+
+## Dự án, luồng, định kỳ (ngữ cảnh kiểu Claude)
+- **Dự án** có Hướng dẫn, Trí nhớ (AI tự ghi, bạn sửa được), Tệp (PDF, Word, PowerPoint, trang web; cắt đoạn cha-con, nhúng trên máy bằng Ollama, tìm kiếm lai từ khoá + ngữ nghĩa, trích nguồn), Artifacts (tài liệu, trang HTML, mã có phiên bản, xem trước, so khác biệt, khôi phục). Chat, luồng, Socin Code và Agent đều nạp ngữ cảnh gọn này (2.400 ký tự cho Qwen 4B).
+- **Luồng:** việc lớn chạy song song ở server, trạng thái đang làm / chờ bạn / xong / lỗi, kết quả báo về khung chính, tin nhắn mới tự nhận diện thuộc luồng nào.
+- **Định kỳ:** hằng ngày, hằng tuần, mỗi giờ, mỗi N phút, cron cho một yêu cầu, flow hoặc agent; mỗi lần chạy là một luồng.
+- **Agent trong chat:** `create_agent` tạo bằng lời, `@tên agent` để gọi, trợ lý tự gọi `ask_agent`.
+- Chi tiết thiết kế: [docs/socin-studio/ngu-canh-du-an.md](docs/socin-studio/ngu-canh-du-an.md). Test: `node projtest.js`.
 
 ## Socin Code (lập trình kiểu Claude Code)
 
@@ -22,6 +29,16 @@ Mở ở thanh trái Socin Studio → **Socin Code** (`/code.html`). Chọn mộ
 - Ghi nhớ dự án: tự đọc `SOCIN.md` (hoặc `AGENTS.md`, `CLAUDE.md`); `/init` để agent tạo. Lệnh nhanh: `/explain`, `/review`, `/test`, `/commit`, `/clear`, `/diff`; `@file` chèn file; `!lệnh` chạy lệnh không cần model.
 - Model: dùng chung nút Model của Studio (AI Socin hoặc Ollama trên máy, lời nhắc riêng cho lập trình). Dữ liệu ở `<workspace>/socin-studio/code*.json`, bản lưu hoàn tác ở `code-snaps/`.
 - Test: `node codetest.js`.
+
+## Máy trạm (chat với Studio này từ máy khác)
+
+Mở thanh trái → **Máy trạm** (`/station.html`). Máy này thành máy trạm: từ laptop, điện thoại, trình duyệt khác, đăng nhập Socin (app.socin.org/station) rồi chat với Studio ở đây, giống Claude Code Remote.
+
+- **Kết nối ra ngoài, không mở cổng:** Studio giữ một luồng SSE tới Socin để nhận việc và POST kết quả lên; mất mạng tự nối lại (lùi dần tới 60 giây, phát hiện treo sau 75 giây).
+- **Chạy ở máy trạm:** vòng lặp model ↔ lệnh (AI Socin hoặc Ollama ở máy này), lệnh S Hub/Socin/MCP, Flow, Agent, Socin Code (chọn thư mục dự án đã thêm trong Socin Code). File và kết quả đầy đủ ở lại máy này; Socin chỉ nhận chữ trả lời và tóm tắt lệnh.
+- **Ghép cặp một lần:** đã đăng nhập Socin thì bấm **Bật máy trạm**; chưa thì tạo mã ở Socin → Máy trạm và nhập vào đây. Khoá máy trạm (`sts_…`) lưu ở `<workspace>/socin-studio/station.json` (mode 600), tách khỏi khoá S Creator. **Gỡ ghép cặp** thu hồi khoá trên Socin.
+- **An toàn:** đặt quyền tối đa cho máy khác (Chỉ xem / Xem và thao tác / Đầy đủ), bật/tắt Socin Code cho máy khác. Lệnh `files`/`paid`, sửa file, chạy lệnh, commit luôn gửi thẻ **Cho phép** về máy đang chat (15 phút không trả lời thì từ chối). Trang Máy trạm có nhật ký việc được giao và nút Dừng.
+- Mã: `station.js`, `public/station.html`, `public/stationui.js`. Phía Socin: repo social `src/station/` (0.168.0). Test: `node stationtest.js`.
 
 ### Flow và Agent (Socin Studio)
 - Menu **Flow**: thiết kế luồng công việc kéo thả, khối tròn nối đường chấm. Bước: Bắt đầu (chạy tay hoặc hằng ngày lúc HH:MM), Hỏi AI, Agent, Lệnh / app (mọi lệnh S Hub, Socin, MCP), Điều kiện (chứa chữ hoặc hỏi AI Có/Không), Chờ duyệt, Kết quả. Bấm ＋ cạnh một bước để thêm và nối bước tiếp. Biến `{{input}}` và `{{Tên bước}}`. Có 3 mẫu và nút "AI thiết kế" từ mô tả.
