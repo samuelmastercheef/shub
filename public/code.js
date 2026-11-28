@@ -6,10 +6,10 @@
 const A = window.AICore, K = window.CodeCore;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const api = async (method, p, data) => { const r = await fetch(p, { method, headers: { 'content-type': 'application/json' }, body: data ? JSON.stringify(data) : undefined }); let j = {}; try { j = await r.json(); } catch {} if (!r.ok && !('ok' in j)) throw new Error(j.error || 'HTTP ' + r.status); return j; };
+const api = async (method, p, data, signal) => { const r = await fetch(p, { method, signal, headers: { 'content-type': 'application/json' }, body: data ? JSON.stringify(data) : undefined }); let j = {}; try { j = await r.json(); } catch {} if (!r.ok && !('ok' in j)) throw new Error(j.error || 'HTTP ' + r.status); return j; };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
-const S = { sessions: [], currentId: null, workspaces: [], wsId: store.get('scode.ws', ''), projects: [], tools: [], mode: K.cleanMode(store.get('scode.mode', 'ask')), llm: null, account: { linked: false }, busy: false, engine: null, panel: null, mentions: [], ctx: null, changes: null };
+const S = { sessions: [], currentId: null, workspaces: [], wsId: store.get('scode.ws', ''), projects: [], tools: [], mode: K.cleanMode(store.get('scode.mode', 'ask')), llm: null, account: { linked: false }, busy: false, queue: [], pending: null, phase: null, turn: null, engine: null, panel: null, mentions: [], ctx: null, changes: null };
 const MODE_LABEL = { auto: 'Tự động', socin: 'AI Socin', local: 'Trên máy' };
 const ws = () => S.workspaces.find((w) => w.id === S.wsId) || null;
 const current = () => S.sessions.find((c) => c.id === S.currentId) || null;
@@ -100,7 +100,7 @@ function renderHead() {
   $('todoN').textContent = todos.length ? `${doneN}/${todos.length}` : '';
   const now = todos.find((t) => t.status === 'doing') || todos.find((t) => t.status !== 'done');
   const pb = $('planBar');
-  if (pb) { pb.hidden = !todos.length || (!now && !S.busy); if (!pb.hidden) pb.innerHTML = `<span class="pg"><i style="width:${Math.round(doneN / todos.length * 100)}%"></i></span><span>${doneN}/${todos.length}</span><b>${now ? (now.status === 'doing' ? '▶ ' : '') + esc(now.content) : 'Xong cả kế hoạch'}</b><span>Xem</span>`; }
+  if (pb) { pb.hidden = !todos.length || !now || S.busy; if (!pb.hidden) pb.innerHTML = `<span class="pg"><i style="width:${Math.round(doneN / todos.length * 100)}%"></i></span><span>${doneN}/${todos.length}</span><b>${now ? (now.status === 'doing' ? '▶ ' : '') + esc(now.content) : 'Xong cả kế hoạch'}</b><span>Xem</span>`; }
   const e = S.engine; const ai = S.account.ai;
   $('engine').textContent = e === 'socin' ? `AI Socin${ai ? ' · ' + (ai.provider_label || ai.provider) : ''}` : e === 'device' ? `Trên máy · ${S.llm ? S.llm.config.model : ''}` : e === 'rules' ? 'Không có model' : '';
   $('engine').hidden = !e;
@@ -112,8 +112,9 @@ function renderAll() {
   document.querySelectorAll('#mode button').forEach((b) => b.classList.toggle('on', b.dataset.m === S.mode));
 }
 
-// ---------- tin nhắn ----------
+// ---------- tin nhắn: dòng thời gian kiểu Claude Code ----------
 const toolDef = (n) => S.tools.find((t) => t.name === n);
+const SPIN = '<span class="spin" aria-hidden="true"></span>';
 function opLabel(b) {
   const i = b.input || {};
   switch (b.name) {
@@ -125,30 +126,81 @@ function opLabel(b) {
     case 'git_log': return ['Git', 'log'];
     case 'edit_file': return ['Sửa', i.path];
     case 'write_file': return ['Ghi', i.path];
+    case 'run_command': return ['Chạy', i.command];
+    case 'git_commit': return ['Commit', `"${i.message || ''}"`];
+    case 'todo_write': return ['Kế hoạch', ''];
     default: return [(toolDef(b.name) || {}).title || b.name, JSON.stringify(i)];
   }
 }
-function toolHtml(b, r, sess) {
-  const st = !r ? (S.busy ? 'run' : '') : r.is_error ? 'err' : 'ok';
-  const out = r ? r.content.filter((x) => x.type === 'text').map((x) => x.text).join('\n') : '';
-  const m = r && r.meta;
-  if ((b.name === 'edit_file' || b.name === 'write_file') && m && m.kind === 'diff') {
-    const rev = (sess.reverted || []).includes(m.snap);
-    return fileCard({ ...m, reverted: rev }, rev ? '<span class="tag">Đã hoàn tác</span>' : `<button class="ghost sm" data-undo="${esc(m.snap)}" title="Trả file về như trước lần sửa này (và các lần sửa sau)">Hoàn tác</button>`);
-  }
-  if (b.name === 'run_command' || b.name === 'git_commit') {
-    const cmd = b.name === 'run_command' ? (b.input || {}).command : `git commit -m "${(b.input || {}).message || ''}"`;
-    const body = out.replace(/^\$ [^\n]*\n/, '').replace(/\n\[(mã thoát|dừng)[^\]]*\]$/, '');
-    const ec = m && m.kind === 'term' ? (m.killed ? `<span class="ec bad">dừng</span>` : `<span class="ec ${m.code ? 'bad' : ''}">mã ${m.code} · ${(m.ms / 1000).toFixed(1)}s</span>`) : st === 'run' ? '<span class="ec">đang chạy…</span>' : r && r.is_error ? '<span class="ec bad">lỗi</span>' : '';
-    return `<div class="term"><div class="th"><span>$</span><code>${esc(cmd)}</code>${ec}</div>${r ? `<pre>${esc(body || '(không có output)')}</pre>` : ''}</div>`;
-  }
+// trạng thái mở/đóng do người dùng bấm, giữ qua các lần vẽ lại
+const openMap = new Map();
+const isOpen = (k, def) => (openMap.has(k) ? openMap.get(k) : def);
+function stepHtml({ key, st, verb, arg, sum, sumHtml, body, peek, open, extra = '', cls = '' }) {
+  const canOpen = !!body;
+  return `<div class="step ${st} ${cls} ${canOpen && open ? 'open' : ''}" data-k="${esc(key)}">
+    <div class="sr" ${canOpen ? 'data-tog' : ''}><span class="dot"></span><b>${esc(verb)}</b>${arg ? `<code title="${esc(arg)}">${esc(arg)}</code>` : ''}${sumHtml || sum ? `<span class="sum">${sumHtml || esc(sum)}</span>` : ''}${extra}${canOpen ? '<span class="chev" aria-hidden="true"></span>' : ''}</div>
+    ${peek ? `<div class="peek">${peek}</div>` : ''}${canOpen ? `<div class="sb">${body}</div>` : ''}</div>`;
+}
+const outText = (r) => (r ? r.content.filter((x) => x.type === 'text').map((x) => x.text).join('\n') : '');
+function stepState(b, r) {
+  if (r) return r.is_error ? 'err' : 'ok';
+  if (S.pending && S.pending.id === b.id) return 'wait';
+  return S.busy ? 'run' : 'skip';
+}
+function toolStep(it, sess) {
+  const b = it.use, r = it.result; const st = stepState(b, r);
+  const [verb, arg] = opLabel(b); const m = r && r.meta;
+  let sum = K.toolSummary(b.name, b.input, r); let sumHtml = '';
+  const pend = S.pending && S.pending.id === b.id ? askHtml(S.pending) : '';
+  if (st === 'run') sumHtml = b.name === 'run_command' ? `đang chạy… <i class="el" data-t0="${S.stepT0 || Date.now()}"></i>` : 'đang làm…';
+  if (st === 'skip') sum = 'chưa chạy';
+  const key = b.id;
   if (b.name === 'todo_write') {
     const t = K.cleanTodos((b.input || {}).todos);
-    const d = t.filter((x) => x.status === 'done').length; const cur = t.find((x) => x.status === 'doing');
-    return `<div class="op planmini ok" data-plan="1" title="Xem kế hoạch"><span class="dot"></span><b>Kế hoạch</b><code>${d}/${t.length} xong${cur ? ' · đang: ' + esc(cur.content) : ''}</code></div>`;
+    return stepHtml({ key, st, verb: it.latest ? 'Kế hoạch' : 'Cập nhật kế hoạch', sum, body: todoHtml(t), open: isOpen(key, !!it.latest && !S.busy), cls: 'todo' });
   }
-  const [verb, arg] = opLabel(b);
-  return `<details class="opx"><summary class="op ${st}"><span class="dot"></span><b>${esc(verb)}</b><code>${esc(arg)}</code></summary>${out ? `<div class="opout">${esc(out)}</div>` : ''}</details>`;
+  if ((b.name === 'edit_file' || b.name === 'write_file')) {
+    if (m && m.kind === 'diff') {
+      const rev = (sess.reverted || []).includes(m.snap);
+      const undoBtn = rev ? '<span class="tag">Đã hoàn tác</span>' : `<button class="ghost sm" data-undo="${esc(m.snap)}" title="Trả file về như trước lần sửa này (và các lần sửa sau)">Hoàn tác</button>`;
+      return stepHtml({ key, st, verb: m.isNew ? 'Tạo' : verb, arg, sum: '', extra: `<span class="add">+${m.added}</span><span class="del">−${m.removed}</span>${undoBtn}`, body: diffHtml(m.diff), open: isOpen(key, true), cls: rev ? 'reverted' : '' });
+    }
+    return stepHtml({ key, st, verb, arg, sum, sumHtml, body: pend || (r ? `<div class="opout">${esc(outText(r))}</div>` : ''), open: !!pend || isOpen(key, st === 'err') });
+  }
+  if (b.name === 'run_command' || b.name === 'git_commit') {
+    const out = outText(r).replace(/^\$ [^\n]*\n/, '').replace(/\n\[(mã thoát|dừng)[^\]]*\]$/, '');
+    const lines = out.split('\n').filter((l) => l.trim());
+    const peek = r && !pend ? `<pre>${esc(lines.slice(-3).join('\n') || '(không có output)')}${lines.length > 3 ? `\n<span class="more">… ${lines.length - 3} dòng nữa, bấm để xem</span>` : ''}</pre>` : '';
+    const body = pend || (r ? `<pre class="tout">${esc(out || '(không có output)')}</pre>` : '');
+    return stepHtml({ key, st, verb, arg, sum, sumHtml, body, peek, open: !!pend || isOpen(key, false), cls: 'cmd' });
+  }
+  const out = outText(r);
+  return stepHtml({ key, st, verb, arg, sum, sumHtml, body: pend || (out ? `<div class="opout">${esc(out)}</div>` : ''), open: !!pend || isOpen(key, false) });
+}
+function groupStep(g) {
+  const key = 'g' + g.steps[0].use.id;
+  const running = g.steps.some((s) => !s.result) && S.busy;
+  const err = g.steps.some((s) => s.result && s.result.is_error);
+  const inner = g.steps.map((s) => toolStep({ use: s.use, result: s.result }, current() || {})).join('');
+  return stepHtml({ key, st: running ? 'run' : err ? 'err' : 'ok', verb: running ? 'Đang xem mã' : 'Đã xem mã', arg: '', sum: K.groupSummary(g.steps), body: `<div class="sub">${inner}</div>`, open: isOpen(key, false), cls: 'grp' });
+}
+function askHtml(p) {
+  const pv = p.pv; let what = '', body = '', always = '';
+  if (pv.kind === 'diff') { what = pv.isNew ? `Tạo file ${pv.file}?` : `Sửa ${pv.file}?`; body = fileCard(pv); always = 'Có, và tự sửa file trong phiên này'; }
+  else if (pv.kind === 'term') { what = 'Chạy lệnh này?'; body = `<div class="term"><div class="th"><span>$</span><code>${esc(pv.command)}</code></div></div>`; always = `Có, và không hỏi lại với <code>${esc(K.commandKey(pv.command))}</code>`; }
+  else if (pv.kind === 'commit') { what = 'Tạo commit này?'; body = `<div class="term"><div class="th"><span>$</span><code>git commit -m "${esc(pv.message)}"</code></div>${pv.status ? `<pre>${esc(pv.status)}</pre>` : ''}</div>`; }
+  else what = `${p.def.title || p.def.name}?`;
+  const opts = [['once', 'Có'], ...(always ? [['always', always]] : []), ['deny', 'Không, bảo Socin Code làm khác']];
+  return `<div class="ask2" id="ask2"><div class="aq">${esc(what)}</div>${body}
+    <div class="aopts">${opts.map(([v, l], i) => `<button class="aopt ${i === 0 ? 'first' : ''}" data-v="${v}"><kbd>${i + 1}</kbd><span>${l}</span></button>`).join('')}</div>
+    <input id="askWhy" placeholder="Muốn làm khác thế nào? (Enter để gửi, bỏ trống = chỉ từ chối)">
+    <div class="ahint">Phím ${opts.map((_, i) => i + 1).join(' / ')} để chọn · Esc từ chối</div></div>`;
+}
+function markHtml(k, copyText) {
+  const sec = k.ms >= 60000 ? `${Math.floor(k.ms / 60000)} phút ${Math.round((k.ms % 60000) / 1000)}s` : `${Math.max(1, Math.round(k.ms / 1000))}s`;
+  const files = k.files && k.files.length ? ` · sửa ${k.files.length > 2 ? k.files.length + ' file' : k.files.map(esc).join(', ')}` : '';
+  const head = k.stopped ? '<span class="stopx">■ Đã dừng theo yêu cầu</span>' : k.error ? '<span class="errx">Lượt bị lỗi</span>' : 'Xong';
+  return `<div class="mark">${head} · ${sec}${k.tools ? ` · ${k.tools} lệnh` : ''}${files}${copyText ? `<button class="ghost sm" data-copy="${esc(copyText)}" title="Chép câu trả lời cuối">Chép</button>` : ''}</div>`;
 }
 function helloHtml() {
   const w = ws(); const c = S.ctx;
@@ -159,73 +211,101 @@ function helloHtml() {
     ['/test', 'Chạy test và sửa', 'Chạy test, đọc lỗi, sửa đến khi qua'],
   ];
   return `<div class="hello"><h2>Hôm nay mình code gì trong ${esc(w.name)}?</h2>
-    <p class="mut">Đọc mã, sửa file, chạy lệnh và dùng git trong thư mục này. Mỗi lần sửa có diff và nút hoàn tác.</p>
+    <p class="mut">Giao việc như cho một lập trình viên: Socin Code tự đọc mã, sửa file, chạy lệnh và báo từng bước. Sửa file hay chạy lệnh đều hỏi bạn trước (trừ khi bạn cho phép).</p>
     <div class="starters">${starters.map((s) => `<button class="starter" data-q="${esc(s[0])}"><b>${esc(s[1])}</b><span>${esc(s[2])}</span></button>`).join('')}</div>
-    <div class="tips"><div><code>@src/app.js</code> chèn nội dung file vào câu hỏi</div><div><code>!npm test</code> chạy lệnh ngay, không cần model</div><div><b>Kế hoạch</b>: agent chỉ đọc và đề xuất, chưa sửa gì</div><div>${c && c.memory ? `Đang đọc <code>${esc(c.memory.file)}</code> làm ghi nhớ dự án` : 'Chưa có <code>SOCIN.md</code>: gõ <code>/init</code> để tạo'}</div></div></div>`;
+    <div class="tips"><div><code>@src/app.js</code> chèn nội dung file vào câu hỏi</div><div><code>!npm test</code> chạy lệnh ngay, không cần model</div><div><kbd>Shift</kbd>+<kbd>Tab</kbd> đổi chế độ: Hỏi trước · Tự sửa file · Kế hoạch</div><div>Đang chạy vẫn gõ tiếp được: tin nhắn được chuyển cho agent ở bước sau. <kbd>Esc</kbd> để dừng.</div><div>${c && c.memory ? `Đang đọc <code>${esc(c.memory.file)}</code> làm ghi nhớ dự án` : 'Chưa có <code>SOCIN.md</code>: gõ <code>/init</code> để tạo'}</div></div></div>`;
 }
-function renderMsgs() {
+function statusHtml() {
+  if (!S.busy) return '';
+  const c = current(); const todos = c ? c.todos || [] : [];
+  const verb = S.pending ? 'Chờ bạn cho phép' : S.phase || 'Đang nghĩ';
+  return `<div class="status" id="status"><div class="sl">${S.pending ? '<span class="dot wait"></span>' : SPIN}<b>${esc(verb)}…</b><span class="el" data-t0="${S.turn ? S.turn.t0 : Date.now()}"></span><span class="mut">· Esc để dừng</span></div>
+    ${todos.length && todos.some((t) => t.status !== 'done') ? todoHtml(todos) : ''}
+    ${S.queue.length ? `<div class="queued">${S.queue.map((x, i) => `<div><span class="mut">Sẽ gửi ở bước sau:</span> ${esc(x.text)}<b data-unq="${i}" title="Bỏ">✕</b></div>`).join('')}</div>` : ''}</div>`;
+}
+const nearBottom = () => { const sc = $('scroll'); return sc.scrollHeight - sc.scrollTop - sc.clientHeight < 120; };
+function renderMsgs(force) {
   const c = current(); const box = $('msgs');
   if (!c || !c.messages.length) {
     box.innerHTML = helloHtml();
     box.querySelectorAll('.starter').forEach((b) => { b.onclick = () => send(b.dataset.q); });
     return;
   }
-  const results = new Map();
-  for (const m of c.messages) if (m.role === 'user') for (const b of m.content) if (b.type === 'tool_result') results.set(b.tool_use_id, b);
-  let html = '';
-  for (const m of c.messages) {
-    if (m.role === 'user') {
-      const parts = m.content.filter((b) => b.type === 'text');
-      if (!parts.length) continue;
-      html += `<div class="msg-user">${parts.map((b) => esc(b.shown || b.text)).join('\n')}</div>`;
-      continue;
-    }
-    html += '<div class="msg-ai">';
-    for (const b of m.content) {
-      if (b.type === 'text') html += `<div class="md">${md(b.text)}</div>`;
-      else if (b.type === 'tool_use') html += toolHtml(b, results.get(b.id), c);
-    }
-    html += '</div>';
-  }
-  if (S.busy) html += `<div class="thinking">${S.running ? esc(S.running) : 'Socin Code đang nghĩ…'}</div>`;
+  const stick = force || nearBottom();
+  const items = K.timeline(c.messages, c.marks);
+  let html = ''; let inAi = false; let lastText = '';
+  const openAi = () => { if (!inAi) { html += '<div class="msg-ai">'; inAi = true; } };
+  const closeAi = () => { if (inAi) { html += '</div>'; inAi = false; } };
+  items.forEach((it) => {
+    if (it.kind === 'user') {
+      closeAi(); lastText = '';
+      html += it.note ? `<div class="unote">${esc(it.text)}</div>` : `<div class="urow"><div class="msg-user">${esc(it.text)}</div>${S.busy ? '' : `<button class="ghost sm uact" data-rw="${it.idx}" title="Quay lại đây: bỏ phần hội thoại sau, đưa câu này vào ô nhập để sửa (file đã sửa giữ nguyên, dùng Hoàn tác nếu cần)">Sửa</button>`}</div>`;
+    } else if (it.kind === 'text') { openAi(); lastText = it.text; html += `<div class="md">${md(it.text)}</div>`; }
+    else if (it.kind === 'tool') { openAi(); html += toolStep(it, c); }
+    else if (it.kind === 'group') { openAi(); html += groupStep(it); }
+    else if (it.kind === 'mark') { openAi(); html += markHtml(it, lastText); closeAi(); }
+  });
+  closeAi();
+  html += statusHtml();
   box.innerHTML = html;
-  box.querySelectorAll('[data-undo]').forEach((el) => { el.onclick = () => undo(el.dataset.undo); });
-  box.querySelectorAll('[data-plan]').forEach((el) => { el.onclick = () => openPanel('plan'); });
-  const sc = $('scroll'); sc.scrollTop = sc.scrollHeight;
+  tick();
+  const sc = $('scroll'); if (stick) sc.scrollTop = sc.scrollHeight;
+  $('jump').hidden = stick || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 120;
+  if (S.pending) bindAsk();
 }
+// bấm vào dòng lệnh để mở/đóng, hoàn tác, chép, quay lại
+$('msgs').addEventListener('click', (e) => {
+  const u = e.target.closest('[data-undo]'); if (u) { e.stopPropagation(); return undo(u.dataset.undo); }
+  const cp = e.target.closest('[data-copy]'); if (cp) { navigator.clipboard && navigator.clipboard.writeText(cp.dataset.copy).then(() => { cp.textContent = 'Đã chép'; setTimeout(() => { cp.textContent = 'Chép'; }, 1200); }).catch(() => {}); return; }
+  const rw = e.target.closest('[data-rw]'); if (rw) return rewind(+rw.dataset.rw);
+  const uq = e.target.closest('[data-unq]'); if (uq) { S.queue.splice(+uq.dataset.unq, 1); renderMsgs(); return; }
+  if (e.target.closest('.aopt,#askWhy,button,a,input')) return;
+  const row = e.target.closest('.sr[data-tog], .peek'); if (!row) return;
+  const st = row.closest('.step'); const k = st.dataset.k; const v = !st.classList.contains('open');
+  st.classList.toggle('open', v); openMap.set(k, v);
+});
+$('scroll').addEventListener('scroll', () => { $('jump').hidden = nearBottom(); });
+$('jump').onclick = () => { const sc = $('scroll'); sc.scrollTop = sc.scrollHeight; $('jump').hidden = true; };
+// đồng hồ: chỉ cập nhật các ô thời gian, không vẽ lại
+function tick() { document.querySelectorAll('#msgs .el[data-t0]').forEach((el) => { const s = Math.floor((Date.now() - +el.dataset.t0) / 1000); el.textContent = s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s}s`; }); }
+setInterval(() => { if (S.busy) tick(); }, 1000);
+
 async function undo(snap) {
   const c = current(); if (!c || S.busy) return;
   try {
     const r = await api('POST', '/api/code/undo', { session: c.id, snap });
     c.reverted = [...new Set([...(c.reverted || []), ...(r.reverted || [])])];
-    c.messages = [...c.messages, { role: 'user', content: [{ type: 'text', text: `[Người dùng đã hoàn tác thay đổi ở: ${r.files.join(', ')}. Nội dung các file này đã trở về như trước.]`, shown: `↩ Đã hoàn tác: ${r.files.join(', ')}` }] }];
+    c.messages = A.appendUser(c.messages, [{ type: 'text', text: `[Người dùng đã hoàn tác thay đổi ở: ${r.files.join(', ')}. Nội dung các file này đã trở về như trước.]`, shown: `↩ Đã hoàn tác: ${r.files.join(', ')}` }]);
     putSess({ ...c }); renderMsgs(); loadChanges().then(() => { if (S.panel === 'changes') renderPanel(); });
   } catch (e) { alert(e.message); }
 }
+function rewind(idx) {
+  const c = current(); if (!c || S.busy) return;
+  const r = K.rewindTo(c.messages, idx, c.marks);
+  putSess({ ...c, messages: r.messages, marks: r.marks, updatedAt: Date.now() });
+  $('input').value = r.text; autosize(); $('input').focus(); renderMsgs(true);
+}
 
-// ---------- quyền ----------
+// ---------- quyền (hỏi ngay tại dòng lệnh, phím 1/2/3) ----------
 const always = new Map(); // phiên → Set('edit' | 'cmd:npm test' | 'git_commit')
-let answer = null;
-async function askPermission(def, input) {
+function answerAsk(v) {
+  const p = S.pending; if (!p) return;
+  const why = ($('askWhy') || {}).value || '';
+  S.pending = null; p.resolve({ v, why });
+}
+function bindAsk() {
+  const box = $('ask2'); if (!box) return;
+  box.querySelectorAll('.aopt').forEach((b) => { b.onclick = () => answerAsk(b.dataset.v); });
+  const w = $('askWhy'); w.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); answerAsk('deny'); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); answerAsk('deny'); } };
+  if (!box.dataset.f && document.activeElement !== w && !(document.activeElement === $('input') && $('input').value)) { box.querySelector('.aopt').focus({ preventScroll: true }); }
+  box.dataset.f = '1';
+}
+async function askPermission(def, input, id) {
   const pv = await api('POST', '/api/code/preview', { name: def.name, input, ws: S.wsId }).catch((e) => ({ ok: false, error: e.message }));
   if (pv && pv.ok === false) return { v: 'error', error: pv.error };
-  return new Promise((resolve) => {
-    answer = resolve;
-    let what = '', body = '', alwaysBtn = '';
-    if (pv.kind === 'diff') { what = pv.isNew ? `tạo file ${pv.file}` : `sửa ${pv.file}`; body = fileCard(pv); alwaysBtn = '<button class="ghost sm" data-v="always">Cho phép, tự sửa file trong phiên này</button>'; }
-    else if (pv.kind === 'term') { what = 'chạy lệnh'; body = `<div class="term"><div class="th"><span>$</span><code>${esc(pv.command)}</code></div></div>`; alwaysBtn = `<button class="ghost sm" data-v="always">Luôn cho phép <code>${esc(K.commandKey(pv.command))}</code></button>`; }
-    else if (pv.kind === 'commit') { what = 'tạo commit'; body = `<div class="term"><div class="th"><span>$</span><code>git commit -m "${esc(pv.message)}"</code></div>${pv.status ? `<pre>${esc(pv.status)}</pre>` : ''}</div>`; }
-    else { what = def.title || def.name; }
-    $('ask').hidden = false;
-    $('ask').innerHTML = `<b>Socin Code muốn ${esc(what)}</b>${body}
-      <div class="row"><button class="cta sm" data-v="once">Cho phép</button>${alwaysBtn}<button class="ghost sm" data-v="deny">Từ chối</button><input id="askWhy" placeholder="hoặc bảo agent làm khác…" style="flex:1;min-width:160px;padding:5px 8px;font-size:12.5px"></div>`;
-    const done = (v) => { $('ask').hidden = true; const f = answer; answer = null; f && f({ v, why: ($('askWhy') || {}).value || '' }); };
-    $('ask').querySelectorAll('button[data-v]').forEach((b) => { b.onclick = () => done(b.dataset.v); });
-    $('askWhy').onkeydown = (e) => { if (e.key === 'Enter') done('deny'); };
-    $('ask').scrollTop = 0;
-  });
+  return new Promise((resolve) => { S.pending = { id, def, input, pv, resolve }; renderMsgs(true); });
 }
-async function runTool(sessId, name, input) {
+async function runTool(sessId, name, input, id) {
   const def = toolDef(name);
   if (!def) return { text: `Không có lệnh "${name}"`, isError: true };
   if (!K.allowed(S.mode, def.access)) return { text: `Đang ở chế độ "Kế hoạch": chỉ đọc mã. Trình bày kế hoạch để người dùng duyệt (họ sẽ chuyển sang "Hỏi trước" hoặc "Tự sửa file").`, isError: true };
@@ -236,24 +316,24 @@ async function runTool(sessId, name, input) {
     const key = def.access === 'edit' ? 'edit' : name === 'run_command' ? 'cmd:' + K.commandKey(input.command) : name;
     if (set.has(key)) confirmed = true;
     else {
-      const a = await askPermission(def, input);
+      S.phase = 'Chờ bạn cho phép';
+      const a = await askPermission(def, input, id);
       if (a.v === 'error') return { text: a.error, isError: true };
       if (a.v === 'deny') return { text: 'Người dùng đã từ chối.' + (a.why ? ` Họ nói: "${a.why}"` : ' Dừng lại và hỏi người dùng muốn làm thế nào.'), isError: true };
       if (a.v === 'always' && name !== 'git_commit') { set.add(key); always.set(sessId, set); }
       confirmed = true;
     }
   }
-  S.running = name === 'run_command' ? `Đang chạy: ${input.command}` : `${def.title}…`; renderMsgs();
-  try {
-    const r = await api('POST', '/api/code/call', { name, input, ws: S.wsId, session: sessId, mode: S.mode, confirmed });
-    if (def.access !== 'read') loadChanges().then(() => { if (S.panel === 'changes') renderPanel(); });
-    return r;
-  } finally { S.running = null; }
+  S.phase = name === 'run_command' ? `Đang chạy ${input.command}` : def.access === 'edit' ? `Đang sửa ${input.path || ''}` : name === 'todo_write' ? 'Đang cập nhật kế hoạch' : 'Đang xem mã';
+  S.stepT0 = Date.now(); renderMsgs();
+  const r = await api('POST', '/api/code/call', { name, input, ws: S.wsId, session: sessId, mode: S.mode, confirmed });
+  if (def.access !== 'read') loadChanges().then(() => { if (S.panel === 'changes') renderPanel(); });
+  return r;
 }
 
-// ---------- gửi ----------
-let abort = false;
-const strip = (messages) => messages.map((m) => ({ role: m.role, content: m.content.map((b) => { if (b.type === 'tool_result') { const { meta, ...x } = b; return x; } if (b.type === 'text' && b.shown) return { type: 'text', text: b.text }; return b; }) }));
+// ---------- vòng lặp agent ----------
+let abort = false, ctl = null;
+const MAX_STEPS = 100;
 async function expandMentions(q) {
   const names = [...new Set([...S.mentions, ...[...q.matchAll(/(?:^|\s)@([\w./-]+)/g)].map((m) => m[1])])];
   const blocks = [];
@@ -262,9 +342,45 @@ async function expandMentions(q) {
   }
   return blocks.join('\n');
 }
+const sessOf = (id) => S.sessions.find((x) => x.id === id);
+function setMsgs(sessId, messages) {
+  const c = sessOf(sessId); if (!c) return;
+  S.sessions = [{ ...c, updatedAt: Date.now(), messages }, ...S.sessions.filter((x) => x.id !== sessId)];
+  persist(); if (S.currentId === sessId) renderMsgs();
+}
+/** Một lượt: hỏi model → chạy từng lệnh (hiện ngay khi xong) → lặp đến khi model trả lời không gọi lệnh. Tin nhắn gõ thêm khi đang chạy được nối vào bước sau. */
+async function agentLoop(sessId, model) {
+  for (let step = 0; step < MAX_STEPS; step++) {
+    if (abort) return 'stopped';
+    if (S.queue.length) { const qs = S.queue.splice(0); setMsgs(sessId, A.appendUser(sessOf(sessId).messages, qs.map((x) => ({ type: 'text', text: x.text })))); }
+    S.phase = 'Đang nghĩ'; renderMsgs();
+    const r = await model(sessOf(sessId).messages);
+    if (abort) return 'stopped';
+    if (!r.ok) { setMsgs(sessId, [...sessOf(sessId).messages, { role: 'assistant', content: [{ type: 'text', text: `Không hỏi được model: ${r.error}` }] }]); return 'error'; }
+    const content = r.content && r.content.length ? r.content : [{ type: 'text', text: '(không có trả lời)' }];
+    const base = [...sessOf(sessId).messages, { role: 'assistant', content }];
+    setMsgs(sessId, base);
+    const calls = content.filter((b) => b.type === 'tool_use');
+    if (!calls.length) { if (S.queue.length) continue; return 'done'; }
+    const results = [];
+    for (const c of calls) {
+      let res;
+      if (abort) res = { text: 'Người dùng đã dừng trước khi chạy lệnh này.', isError: true };
+      else { S.turn.tools++; try { res = await runTool(sessId, c.name, c.input || {}, c.id); } catch (e) { res = { text: String((e && e.message) || e), isError: true }; } }
+      if (res.meta && res.meta.kind === 'diff' && res.meta.file) S.turn.files.add(res.meta.file);
+      results.push({ type: 'tool_result', tool_use_id: c.id, content: [{ type: 'text', text: String(res.text || '').slice(0, 20000) || '(xong)' }], ...(res.isError ? { is_error: true } : {}), ...(res.meta ? { meta: res.meta } : {}) });
+      setMsgs(sessId, [...base, { role: 'user', content: [...results] }]);
+    }
+  }
+  setMsgs(sessId, [...sessOf(sessId).messages, { role: 'assistant', content: [{ type: 'text', text: `Đã làm ${MAX_STEPS} bước liên tiếp nên tạm dừng. Gõ "tiếp tục" nếu muốn làm tiếp.` }] }]);
+  return 'done';
+}
 async function send(text) {
   let q = String(text ?? $('input').value).trim();
-  if (!q || S.busy || !ws()) return;
+  if (!q || !ws()) return;
+  if (S.busy) { // như Claude Code: đang chạy vẫn gõ được, tin nhắn chuyển cho agent ở bước sau
+    S.queue.push({ text: q }); $('input').value = ''; autosize(); closeSlash(); renderMsgs(true); return;
+  }
   const slash = /^\/(\w+)\s*([\s\S]*)$/.exec(q); const sc = slash && K.SLASH.find((s) => s.name === slash[1]);
   if (sc && sc.name === 'clear') { $('input').value = ''; $('newSess').onclick(); return; }
   if (sc && sc.name === 'diff') { $('input').value = ''; openPanel('changes'); return; }
@@ -272,13 +388,14 @@ async function send(text) {
   if (sc && sc.prompt) q = sc.prompt + (slash[2] ? `\nYêu cầu thêm: ${slash[2]}` : '');
   const files = await expandMentions(q);
   $('input').value = ''; S.mentions = []; renderMentions(); autosize(); closeSlash();
-  abort = false;
+  abort = false; ctl = new AbortController(); const signal = ctl.signal;
   let sess = current();
   if (!sess) { sess = { id: 'k' + Date.now().toString(36), title: A.titleFrom(sc ? sc.title : shown), updatedAt: Date.now(), workspaceId: S.wsId, todos: [], messages: [] }; S.currentId = sess.id; }
   const content = [{ type: 'text', text: files ? `${q}\n\n${files}` : q, ...(files || sc ? { shown } : {}) }];
   const sessId = sess.id; const base = sess;
-  putSess({ ...sess, updatedAt: Date.now(), messages: A.appendUser(sess.messages, content) });
-  S.busy = true; setBusy(); renderAll();
+  putSess({ ...sess, updatedAt: Date.now(), messages: A.appendUser(K.repairHistory(sess.messages), content) });
+  S.busy = true; S.phase = 'Đang nghĩ'; S.turn = { t0: Date.now(), tools: 0, files: new Set() }; setBusy(); renderAll(); renderMsgs(true);
+  let outcome = 'done', err = '';
   try {
     await loadTools();
     const visible = S.tools.filter((d) => K.allowed(S.mode, d.access));
@@ -289,14 +406,15 @@ async function send(text) {
     const projectText = p ? await api('GET', `/api/proj/context?project=${encodeURIComponent(p.id)}&budget=small&q=${encodeURIComponent(q.slice(0, 300))}`).then((r) => r.text || '').catch(() => '') : '';
     // Máy chủ Socin mới có chế độ "code" (lời nhắc lập trình, ngữ cảnh 24k); máy chủ cũ thì nhét luật Socin Code vào 6000 ký tự ngữ cảnh
     const codeProfile = !!(S.account.ai && Array.isArray(S.account.ai.profiles) && S.account.ai.profiles.includes('code'));
-    const ctxText = (max) => K.contextText({ ...(ctxRaw || {}), project: p, projectText, todos: (S.sessions.find((x) => x.id === sessId) || {}).todos }, max) + (S.mode === 'plan' ? '\nCHẾ ĐỘ KẾ HOẠCH: chỉ đọc mã, cuối cùng trình bày kế hoạch từng bước để người dùng duyệt; chưa sửa file, chưa chạy lệnh.' : '');
+    const ctxText = (max) => K.contextText({ ...(ctxRaw || {}), project: p, projectText, todos: (sessOf(sessId) || {}).todos }, max) + (S.mode === 'plan' ? '\nCHẾ ĐỘ KẾ HOẠCH: chỉ đọc mã, cuối cùng trình bày kế hoạch từng bước để người dùng duyệt; chưa sửa file, chưa chạy lệnh.' : '');
     const llm = await refreshLlm(); const pref = llm ? llm.config.mode : 'auto';
     const socin = S.account.linked && pref !== 'local' ? async (messages) => {
-      const r = await api('POST', '/api/ai/socin', codeProfile ? { messages: A.trimHistory(strip(messages)), tools: apiTools, context: ctxText(22000), profile: 'code' } : { messages: A.trimHistory(strip(messages)), tools: apiTools, context: K.socinContext(ctxText()) });
+      const msgs = A.trimHistory(K.forModel(messages));
+      const r = await api('POST', '/api/ai/socin', codeProfile ? { messages: msgs, tools: apiTools, context: ctxText(22000), profile: 'code' } : { messages: msgs, tools: apiTools, context: K.socinContext(ctxText()) }, signal);
       return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: !!r.fallback, error: r.error || 'lỗi' };
     } : null;
     const device = llm && llm.ready && pref !== 'socin' ? async (messages) => {
-      const r = await api('POST', '/api/ai/llm/chat', { messages: strip(messages), tools: apiTools, context: ctxText(), profile: 'code' });
+      const r = await api('POST', '/api/ai/llm/chat', { messages: K.forModel(messages), tools: apiTools, context: ctxText(), profile: 'code' }, signal);
       return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: false, error: r.error };
     } : null;
     let onDevice = !socin;
@@ -304,29 +422,66 @@ async function send(text) {
       if (!onDevice && socin) { const r = await socin(messages); if (r.ok) { S.engine = 'socin'; renderHead(); return r; } if (!r.fallback || !device) return r; onDevice = true; }
       S.engine = 'device'; renderHead(); return device(messages);
     } : null;
-    const isLocal = !model || q.startsWith('!');
-    const res = await A.runTurn(current() ? current().messages : [], {
-      model: q.startsWith('!') ? null : model, maxSteps: 40,
-      localCtx: { toolNames: visible.map((d) => d.name), parseArgs: A.parseArgs },
-      runTool: (name, input) => runTool(sessId, name, input),
-      onUpdate: (messages) => { const c = S.sessions.find((x) => x.id === sessId) || base; S.sessions = [{ ...c, updatedAt: Date.now(), messages }, ...S.sessions.filter((x) => x.id !== sessId)]; persist(); if (S.currentId === sessId) renderMsgs(); },
-      aborted: () => abort,
-    });
-    if (res.source === 'local' && isLocal) S.engine = 'rules';
-    // bộ hiểu lệnh tự thêm "Xong." sau "!lệnh": bỏ đi cho gọn
-    const c = S.sessions.find((x) => x.id === sessId);
-    if (res.source === 'local' && c) { const last = c.messages[c.messages.length - 1]; if (last && last.role === 'assistant' && last.content.length === 1 && /^(Xong\.|Có \d+ lệnh)/.test(last.content[0].text || '')) { c.messages = c.messages.slice(0, -1); persist(); } }
+    if (!model || q.startsWith('!')) {
+      // không có model hoặc "!lệnh": bộ hiểu lệnh cục bộ
+      const res = await A.runTurn(sessOf(sessId).messages, {
+        model: null, localCtx: { toolNames: visible.map((d) => d.name), parseArgs: A.parseArgs },
+        runTool: (name, input) => { S.turn.tools++; return runTool(sessId, name, input, (sessOf(sessId).messages.slice(-1)[0].content.find((b) => b.type === 'tool_use' && b.name === name) || {}).id); },
+        onUpdate: (messages) => { setMsgs(sessId, messages); },
+        aborted: () => abort,
+      });
+      if (!model) S.engine = 'rules';
+      // bộ hiểu lệnh tự thêm "Xong." sau "!lệnh": bỏ đi cho gọn
+      const c = sessOf(sessId);
+      if (res.source === 'local' && c) { const last = c.messages[c.messages.length - 1]; if (last && last.role === 'assistant' && last.content.length === 1 && /^(Xong\.|Có \d+ lệnh)/.test(last.content[0].text || '')) { c.messages = c.messages.slice(0, -1); persist(); } }
+      if (abort) outcome = 'stopped';
+    } else outcome = await agentLoop(sessId, model);
   } catch (e) {
-    const c = current(); if (c) putSess({ ...c, messages: [...c.messages, { role: 'assistant', content: [{ type: 'text', text: 'Lỗi: ' + e.message }] }] });
-  } finally { S.busy = false; S.running = null; setBusy(); renderAll(); loadContext(); loadChanges().then(() => { if (S.panel) renderPanel(); }); }
+    if (abort || (e && e.name === 'AbortError')) outcome = 'stopped';
+    else { outcome = 'error'; err = e.message; const c = sessOf(sessId) || base; setMsgs(sessId, [...K.repairHistory(c.messages), { role: 'assistant', content: [{ type: 'text', text: 'Lỗi: ' + e.message }] }]); }
+  } finally {
+    const c = sessOf(sessId);
+    if (c) {
+      if (outcome === 'stopped') c.messages = K.repairHistory(c.messages);
+      c.marks = [...(c.marks || []).filter((k) => k.at < c.messages.length), { at: c.messages.length, ms: Date.now() - S.turn.t0, tools: S.turn.tools, files: [...S.turn.files], ...(outcome === 'stopped' ? { stopped: true } : {}), ...(outcome === 'error' ? { error: err || 'lỗi' } : {}) }];
+      persist();
+    }
+    S.busy = false; S.phase = null; S.pending = null; ctl = null; setBusy(); renderAll(); renderMsgs(true); loadContext(); loadChanges().then(() => { if (S.panel) renderPanel(); });
+    // tin nhắn gõ khi lượt vừa kết thúc: gửi luôn
+    if (S.queue.length && outcome !== 'stopped') { const qs = S.queue.splice(0); send(qs.map((x) => x.text).join('\n\n')); }
+    else if (outcome === 'stopped' && S.queue.length) { $('input').value = S.queue.splice(0).map((x) => x.text).join('\n\n'); autosize(); }
+  }
 }
 const SEND_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
 const STOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>';
-function setBusy() { const b = $('send'); b.innerHTML = S.busy ? STOP_ICON : SEND_ICON; b.className = S.busy ? 'busy' : ''; b.title = S.busy ? 'Dừng (Esc)' : 'Gửi (Enter)'; b.setAttribute('aria-label', S.busy ? 'Dừng' : 'Gửi'); }
+function setBusy() {
+  const b = $('send'); const typing = S.busy && $('input').value.trim();
+  b.innerHTML = S.busy && !typing ? STOP_ICON : SEND_ICON; b.className = S.busy && !typing ? 'busy' : '';
+  b.title = S.busy ? (typing ? 'Gửi thêm cho agent (Enter)' : 'Dừng (Esc)') : 'Gửi (Enter)'; b.setAttribute('aria-label', S.busy && !typing ? 'Dừng' : 'Gửi');
+  $('input').placeholder = S.busy ? 'Gõ thêm để chỉnh hướng, agent đọc ở bước sau… (Esc dừng)' : 'Giao việc cho Socin Code… (/ lệnh nhanh, @ chèn file, ! chạy lệnh)';
+}
 setBusy();
-function stop() { abort = true; const c = current(); if (c) api('POST', '/api/code/kill', { session: c.id }).catch(() => {}); if (answer) { const f = answer; answer = null; $('ask').hidden = true; f({ v: 'deny', why: '' }); } }
-$('send').onclick = () => (S.busy ? stop() : send());
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.busy && $('slash').hidden) stop(); });
+function stop() {
+  abort = true; if (ctl) ctl.abort();
+  const c = current(); if (c) api('POST', '/api/code/kill', { session: c.id }).catch(() => {});
+  if (S.pending) answerAsk('deny');
+}
+$('send').onclick = () => (S.busy && !$('input').value.trim() ? stop() : send());
+const MODE_ORDER = ['ask', 'edit', 'plan'];
+function cycleMode() { S.mode = MODE_ORDER[(MODE_ORDER.indexOf(S.mode) + 1) % MODE_ORDER.length]; store.set('scode.mode', S.mode); renderAll(); }
+document.addEventListener('keydown', (e) => {
+  if (S.pending) {
+    const inWhy = document.activeElement === $('askWhy');
+    const typing = document.activeElement === $('input') && $('input').value;
+    if (!inWhy && !typing && /^[123]$/.test(e.key)) {
+      const opts = [...document.querySelectorAll('#ask2 .aopt')]; const b = opts[+e.key - 1];
+      if (b) { e.preventDefault(); if (b.dataset.v === 'deny') $('askWhy').focus(); else answerAsk(b.dataset.v); }
+      return;
+    }
+    if (e.key === 'Escape' && !inWhy && $('slash').hidden) { e.preventDefault(); answerAsk('deny'); return; }
+  }
+  if (e.key === 'Escape' && S.busy && $('slash').hidden && !document.querySelector('dialog[open]')) stop();
+});
 
 // ---------- ô nhập: "/", "@" ----------
 const input = $('input');
@@ -356,7 +511,7 @@ function pick(i) {
   closeSlash(); input.focus(); autosize();
 }
 function renderMentions() { $('mentions').innerHTML = S.mentions.map((f, i) => `<span>@${esc(f)}<b data-i="${i}">✕</b></span>`).join(''); $('mentions').querySelectorAll('b').forEach((b) => { b.onclick = () => { S.mentions.splice(+b.dataset.i, 1); renderMentions(); }; }); }
-input.addEventListener('input', () => { autosize(); slashSel = 0; openSlash(); });
+input.addEventListener('input', () => { autosize(); slashSel = 0; openSlash(); if (S.busy) setBusy(); });
 input.addEventListener('keydown', (e) => {
   if (!$('slash').hidden) {
     if (e.key === 'ArrowDown') { slashSel = Math.min(slashSel + 1, hits.length - 1); openSlash(); e.preventDefault(); return; }
@@ -364,6 +519,7 @@ input.addEventListener('keydown', (e) => {
     if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { pick(slashSel); e.preventDefault(); return; }
     if (e.key === 'Escape') { closeSlash(); e.stopPropagation(); return; }
   }
+  if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); cycleMode(); return; }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
 document.querySelectorAll('#mode button').forEach((b) => { b.onclick = () => { S.mode = b.dataset.m; store.set('scode.mode', S.mode); renderAll(); }; });

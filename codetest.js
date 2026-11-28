@@ -25,6 +25,29 @@ const req = (p, o, headers = {}) => new Promise((res) => { const rq = http.reque
   ok(K.contextText({ workspace: { name: 'd', path: '/d' }, memory: { file: 'SOCIN.md', text: 'm'.repeat(15000) + 'CUOI' } }, 22000).includes('CUOI') && !K.contextText({ memory: { file: 'SOCIN.md', text: 'm'.repeat(15000) + 'CUOI' } }).includes('CUOI'), 'chế độ code của AI Socin: ngữ cảnh dài hơn (SOCIN.md đầy đủ)');
   ok(K.cleanTodos([{ content: 'a', status: 'in_progress' }, { content: '', status: 'todo' }, { content: 'b', status: 'completed' }]).map((t) => t.status).join() === 'doing,done', 'kế hoạch: nhận cả status kiểu Claude');
 
+  // ---- hội thoại kiểu Claude Code ----
+  const tr = (id, text, meta, err) => ({ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }], ...(meta ? { meta } : {}), ...(err ? { is_error: true } : {}) });
+  const conv = [
+    { role: 'user', content: [{ type: 'text', text: 'sửa add' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Xem mã.' }, { type: 'tool_use', id: 'r1', name: 'read_file', input: { path: 'a.js' } }, { type: 'tool_use', id: 's1', name: 'search', input: { pattern: 'add' } }] },
+    { role: 'user', content: [tr('r1', '    1→a\n    2→b'), tr('s1', 'a.js:1:a\nb.js:3:add')] },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'l1', name: 'list_files', input: {} }, { type: 'tool_use', id: 'e1', name: 'edit_file', input: { path: 'a.js' } }, { type: 'tool_use', id: 'c1', name: 'run_command', input: { command: 'npm test' } }] },
+    { role: 'user', content: [tr('l1', 'a.js\nb.js'), tr('e1', 'ok', { kind: 'diff', added: 1, removed: 2, file: 'a.js' }), tr('c1', '$ npm test\nlỗi\n[mã thoát 1 · 0.2 giây]', { kind: 'term', code: 1, ms: 200 }, true), { type: 'text', text: 'thêm test nữa' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Xong.' }] },
+  ];
+  const tl = K.timeline(conv, [{ at: 6, ms: 1000, tools: 5, files: ['a.js'] }]);
+  ok(tl.map((x) => x.kind).join() === 'user,text,group,tool,tool,user,text,mark' && tl[2].steps.length === 3, 'dòng thời gian: gom lệnh đọc liền nhau (kể cả qua nhiều bước), tách sửa/chạy, tổng kết lượt');
+  ok(K.groupSummary(tl[2].steps) === 'đọc 1 file, tìm 1 lần, liệt kê 1 thư mục', 'tóm tắt nhóm lệnh đọc');
+  ok(K.toolSummary('read_file', {}, conv[2].content[0]) === '2 dòng' && K.toolSummary('search', {}, conv[2].content[1]) === '2 chỗ · 2 file' && K.toolSummary('edit_file', {}, conv[4].content[1]) === '+1 −2' && /lỗi/.test(K.toolSummary('run_command', {}, conv[4].content[2])), 'tóm tắt kết quả từng lệnh');
+  const rw = K.rewindTo(conv, 4, [{ at: 6, ms: 1 }]);
+  ok(rw.text === 'thêm test nữa' && rw.messages.length === 5 && rw.messages[4].content.every((b) => b.type === 'tool_result') && rw.marks.length === 0, 'quay lại: bỏ phần sau, giữ kết quả lệnh, trả câu để sửa');
+  const half = [conv[0], conv[3], { role: 'user', content: [tr('l1', 'a.js')] }];
+  const fixed = K.repairHistory(half);
+  ok(fixed[2].content.filter((b) => b.type === 'tool_result').length === 3 && half[2].content.length === 1, 'dừng giữa chừng: thêm kết quả "chưa chạy" cho lệnh còn thiếu, không sửa mảng gốc');
+  ok(K.repairHistory([conv[0], conv[1]]).length === 3, 'dừng giữa chừng khi chưa có kết quả nào');
+  ok(K.forModel(conv)[4].content.every((b) => !b.meta), 'gửi model: bỏ meta hiển thị');
+  ok(K.cleanSessions([{ id: 'a', title: 't', messages: [], marks: [{ at: 2, ms: 5, tools: 1, files: ['x'], stopped: true }, { bad: 1 }] }])[0].marks.length === 1, 'lưu tổng kết lượt (marks)');
+
   // ---- server ----
   fs.mkdirSync(path.join(REPO, 'src'), { recursive: true });
   fs.writeFileSync(path.join(REPO, 'package.json'), JSON.stringify({ name: 'demo', scripts: { test: 'node test.js' } }));

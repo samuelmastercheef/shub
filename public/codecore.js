@@ -164,6 +164,96 @@ Cách làm:
   /** Gói gửi AI Socin: máy chủ chỉ nhận context ≤ 6000 ký tự nên đặt luật Socin Code ở đầu context. */
   const socinContext = (ctx) => `${CODE_SYSTEM}\n\n${ctx}`.slice(0, 6000);
 
+  // ---------- dòng thời gian kiểu Claude Code ----------
+  /** Lệnh chỉ đọc liền nhau được gom thành một dòng "Đã xem …". */
+  const EXPLORE = new Set(['read_file', 'list_files', 'search', 'git_status', 'git_diff', 'git_log']);
+  const textOfResult = (r) => (r && Array.isArray(r.content) ? r.content.filter((x) => x && x.type === 'text').map((x) => x.text).join('\n') : '');
+  /** Tóm tắt kết quả một lệnh trong vài chữ (hiện bên phải dòng lệnh). */
+  function toolSummary(name, input, result) {
+    if (!result) return '';
+    const t = textOfResult(result); const i = input || {}; const m = result.meta || {};
+    if (result.is_error) return (t.split('\n').find((l) => l.trim() && !/^\$ /.test(l)) || 'lỗi').replace(/^\[|\]$/g, '').slice(0, 90);
+    switch (name) {
+      case 'read_file': { const n = (t.match(/^\s*\d+→/gm) || []).length; return n ? `${n} dòng` : ''; }
+      case 'list_files': { if (/^Không có/.test(t)) return 'không có'; const more = /… và (\d+) mục/.exec(t); return `${t.split('\n').filter((l) => l && !l.startsWith('…')).length + (more ? +more[1] : 0)} mục`; }
+      case 'search': { if (/^Không tìm thấy/.test(t)) return 'không thấy'; const more = /… và (\d+) dòng/.exec(t); const lines = t.split('\n').filter((l) => /:\d+:/.test(l)); const files = new Set(lines.map((l) => l.split(':')[0])); return `${lines.length + (more ? +more[1] : 0)} chỗ · ${files.size} file`; }
+      case 'git_status': return t.split('\n').length > 1 ? `${t.split('\n').length - 1} file đổi` : 'sạch';
+      case 'git_diff': return /^Không có thay đổi/.test(t) ? 'không có' : `${(t.match(/^diff --git/gm) || []).length || 1} file`;
+      case 'git_log': return `${t.split('\n').filter(Boolean).length} commit`;
+      case 'edit_file': case 'write_file': return m.kind === 'diff' ? `+${m.added} −${m.removed}` : '';
+      case 'run_command': return m.kind === 'term' ? (m.killed ? 'đã dừng' : `mã ${m.code} · ${(m.ms / 1000).toFixed(1)}s`) : '';
+      case 'todo_write': { const td = cleanTodos(i.todos); return `${td.filter((x) => x.status === 'done').length}/${td.length} xong`; }
+      default: return t.split('\n')[0].slice(0, 60);
+    }
+  }
+  /** Từ lịch sử tin nhắn dựng các mục để vẽ: user · text · tool · group (nhiều lệnh đọc liền nhau) · mark (tổng kết lượt).
+   *  marks: [{ at: số tin nhắn lúc kết thúc lượt, ms, tools, files, stopped }] */
+  function timeline(messages, marks) {
+    const res = new Map();
+    for (const m of messages || []) if (m.role === 'user') for (const b of m.content || []) if (b.type === 'tool_result') res.set(b.tool_use_id, b);
+    const items = []; let group = null; let lastTodo = null;
+    const flush = () => { if (group) { items.push(group.steps.length > 1 ? group : { kind: 'tool', ...group.steps[0] }); group = null; } };
+    const markAt = new Map(); for (const k of Array.isArray(marks) ? marks : []) if (k && Number.isFinite(k.at)) markAt.set(k.at, k);
+    (messages || []).forEach((m, idx) => {
+      if (m.role === 'user') {
+        const texts = (m.content || []).filter((b) => b.type === 'text');
+        if (texts.length) { flush(); items.push({ kind: 'user', idx, text: texts.map((b) => b.shown || b.text).join('\n'), note: texts.every((b) => /^↩ /.test(b.shown || '')) }); }
+      } else {
+        for (const b of m.content || []) {
+          if (b.type === 'text') { if (String(b.text || '').trim()) { flush(); items.push({ kind: 'text', text: b.text }); } }
+          else if (b.type === 'tool_use') {
+            const step = { use: b, result: res.get(b.id) || null };
+            if (EXPLORE.has(b.name)) { if (!group) group = { kind: 'group', steps: [] }; group.steps.push(step); }
+            else { flush(); const it = { kind: 'tool', ...step }; if (b.name === 'todo_write') lastTodo = it; items.push(it); }
+          }
+        }
+      }
+      if (markAt.has(idx + 1)) { flush(); items.push({ kind: 'mark', ...markAt.get(idx + 1) }); }
+    });
+    flush();
+    if (lastTodo) lastTodo.latest = true;
+    return items;
+  }
+  /** Tóm tắt một nhóm lệnh đọc: "đọc 2 file, tìm 1 lần". */
+  function groupSummary(steps) {
+    const n = (f) => steps.filter((s) => f(s.use.name)).length;
+    const parts = [];
+    const r = n((x) => x === 'read_file'), l = n((x) => x === 'list_files'), s = n((x) => x === 'search'), g = n((x) => /^git_/.test(x));
+    if (r) parts.push(`đọc ${r} file`); if (s) parts.push(`tìm ${s} lần`); if (l) parts.push(`liệt kê ${l} thư mục`); if (g) parts.push(`xem git ${g} lần`);
+    return parts.join(', ');
+  }
+  /** Quay lại trước tin nhắn người dùng thứ idx: bỏ phần sau, giữ kết quả lệnh (để cặp tool_use/tool_result còn đủ). */
+  function rewindTo(messages, idx, marks) {
+    const m = messages[idx]; if (!m || m.role !== 'user') return { messages, marks: marks || [], text: '' };
+    const keep = (m.content || []).filter((b) => b.type === 'tool_result');
+    const texts = (m.content || []).filter((b) => b.type === 'text');
+    const out = messages.slice(0, idx).concat(keep.length ? [{ role: 'user', content: keep }] : []);
+    return { messages: out, marks: (marks || []).filter((k) => k.at <= out.length), text: texts.map((b) => b.shown || b.text).join('\n') };
+  }
+  /** Bỏ phần chỉ để hiển thị trước khi gửi model. */
+  const forModel = (messages) => (messages || []).map((m) => ({ role: m.role, content: (m.content || []).map((b) => { if (b.type === 'tool_result') { const { meta, ...x } = b; return x; } if (b.type === 'text' && b.shown) return { type: 'text', text: b.text }; return b; }) }));
+  /** Lượt bị dừng giữa chừng (đóng app, bấm Dừng) có thể để lại tool_use chưa có kết quả: thêm kết quả "chưa chạy" để model không báo lỗi. */
+  function repairHistory(messages) {
+    const out = []; const list = [...(messages || [])];
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i]; out.push(m);
+      if (m.role !== 'assistant') continue;
+      const ids = (m.content || []).filter((b) => b.type === 'tool_use').map((b) => b.id);
+      if (!ids.length) continue;
+      const next = list[i + 1];
+      const have = new Set(next && next.role === 'user' ? (next.content || []).filter((b) => b.type === 'tool_result').map((b) => b.tool_use_id) : []);
+      const miss = ids.filter((id) => !have.has(id)).map((id) => ({ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'Lệnh này chưa chạy (người dùng đã dừng).' }], is_error: true }));
+      if (!miss.length) continue;
+      if (next && next.role === 'user') { list[i + 1] = { role: 'user', content: [...(next.content || []).filter((b) => b.type === 'tool_result'), ...miss, ...(next.content || []).filter((b) => b.type !== 'tool_result')] }; }
+      else out.push({ role: 'user', content: miss });
+    }
+    return out;
+  }
+  function cleanMarks(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((k) => isObj(k) && Number.isFinite(k.at)).slice(-200).map((k) => ({ at: Math.max(0, Math.floor(k.at)), ms: Math.max(0, Number(k.ms) || 0), tools: Math.max(0, Math.floor(Number(k.tools) || 0)), files: Array.isArray(k.files) ? k.files.filter((f) => typeof f === 'string').slice(0, 30).map((f) => f.slice(0, 200)) : [], ...(k.stopped ? { stopped: true } : {}), ...(k.error ? { error: String(k.error).slice(0, 200) } : {}) }));
+  }
+
   // ---------- lưu trữ ----------
   const MAX_SESSIONS = 150;
   function cleanTodos(raw) {
@@ -179,10 +269,11 @@ Cách làm:
         workspaceId: typeof c.workspaceId === 'string' ? c.workspaceId.slice(0, 40) : '',
         ...(c.projectId ? { projectId: String(c.projectId).slice(0, 40) } : {}),
         todos: cleanTodos(c.todos),
+        ...(Array.isArray(c.marks) && c.marks.length ? { marks: cleanMarks(c.marks) } : {}),
         ...(Array.isArray(c.reverted) ? { reverted: c.reverted.filter((x) => typeof x === 'string').slice(-200) } : {}),
         messages: c.messages.slice(-400).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: (Array.isArray(m.content) ? m.content : []).filter((b) => isObj(b) && b.type !== 'image').map((b) => (b.type === 'tool_result' ? { ...b, content: (b.content || []).filter((x) => x.type === 'text').map((x) => ({ type: 'text', text: String(x.text).slice(0, 30000) })) } : b)) })),
       }));
   }
 
-  return { CODE_SYSTEM, MODES, isSecretPath, cleanMode, allowed, needsAsk, isSafeCommand, commandKey, splitLines, diffOps, diffHunks, unified, SLASH, localPlan, contextText, socinContext, cleanTodos, cleanSessions };
+  return { CODE_SYSTEM, MODES, isSecretPath, cleanMode, allowed, needsAsk, isSafeCommand, commandKey, splitLines, diffOps, diffHunks, unified, SLASH, localPlan, contextText, socinContext, cleanTodos, cleanSessions, EXPLORE, toolSummary, timeline, groupSummary, rewindTo, forModel, cleanMarks, repairHistory };
 });
