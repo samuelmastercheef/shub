@@ -22,12 +22,12 @@ function zipEntries(buf) {
   }
   return out;
 }
-function zipRead(buf, e) {
+function zipRead(buf, e, max = 50e6) {
   if (!e) return null;
-  if (e.usize > 50e6) throw new Error('Tệp trong zip quá lớn');
+  if (e.usize > max) throw new Error('Tệp trong zip quá lớn');
   const nl = buf.readUInt16LE(e.off + 26), el = buf.readUInt16LE(e.off + 28);
   const data = buf.subarray(e.off + 30 + nl + el, e.off + 30 + nl + el + e.csize);
-  return (e.method === 8 ? zlib.inflateRawSync(data, { maxOutputLength: 60e6 }) : data).toString('utf8');
+  return (e.method === 8 ? zlib.inflateRawSync(data, { maxOutputLength: max + 10e6 }) : data).toString('utf8');
 }
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 const decode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => (e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENT[e.toLowerCase()] ?? m));

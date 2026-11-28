@@ -3,6 +3,7 @@
 Mở S Hub là vào **Socin Studio**: trò chuyện với trợ lý **Socin AI** để vận hành cả hệ sinh thái Socin (mở app, kiểm thử repo, triển khai VPS, Zoom worker, S Remote, S Draw, Socin trên web, plugin MCP). Trang **Ứng dụng** (`/apps.html`) vẫn là S Hub như cũ để mở từng công cụ: S Build Hub, S Test Hub, S VPS và các app khác (S Chat, S VPN, S Clean, Terminal Socin).
 
 ## Socin Studio
+- **Bố cục gọn (học cách bố trí của Claude / Claude Code):** thanh trái tối giản dùng chung cho Trò chuyện, Socin Code, Trình duyệt, Máy trạm (3 mục chính Trò chuyện / Dự án / Socin Code, các công cụ ít dùng gom vào nhóm **Công cụ**, nút thu gọn thanh trái); khung chat ở giữa, ô nhập ở dưới với nút gửi tròn, chế độ và model; lệnh hiện thành một dòng gọn; thẻ xin phép nằm ngay trên ô nhập; bảng **Ngữ cảnh** tóm tắt trước, văn bản đầy đủ gập lại. Trò chuyện trong dự án có **cột dự án bên phải** như Claude: luồng của dự án kèm trạng thái (đang làm, chờ bạn, xong, lỗi), các cuộc trò chuyện, tóm tắt kiến thức; bấm để mở, ẩn/hiện bằng nút **Dự án** trên đầu. Socin Code có thanh kế hoạch trên ô nhập (như danh sách việc của Claude Code). Mã: `public/studionav.js`, `public/studio.css`. Ảnh trước/sau: `docs/socin-studio/giao-dien-gon/`.
 - **Giao diện như Chat thiết kế của S Draw:** danh sách cuộc trò chuyện (tìm, ghim, đổi tên, xoá), gõ `/` chọn lệnh, nút **Lệnh** xem mọi lệnh theo nhóm, khối lệnh bấm để xem tham số và kết quả, thẻ **xin phép** cho lệnh thay đổi lớn (triển khai VPS, sao lưu, tạo bài nháp Socin, lệnh MCP phá huỷ), ô **Quyền** (Chỉ xem / Xem và thao tác / Đầy đủ), đính kèm ảnh. App mở từ chat hiện ở **khung bên** cạnh cuộc trò chuyện.
 - **Dự án (ngữ cảnh kiểu Claude):** hướng dẫn, trí nhớ, tệp, artifacts (xem mục Dự án, luồng, định kỳ bên dưới); cuộc trò chuyện trong dự án luôn gửi kèm ngữ cảnh đó. Nút **Ngữ cảnh** trên đầu chat cho xem đúng những gì trợ lý nhận.
 - **Model** (nút dưới khung chat): *Tự động* (AI Socin khi có mạng, mất mạng thì model trên máy), *chỉ AI Socin*, *chỉ trên máy*. AI Socin dùng nhà cung cấp admin đã cài ở Socin → Cài đặt → AI (Claude, Gemini, OpenAI), khoá nằm trong admin Socin, không dùng `.env`. Model trên máy: Ollama, mặc định **Qwen3.5 4B** (tải ~3,4 GB, ~6 GB RAM); lần đầu bấm **Cài Ollama** (Homebrew, không có thì mở trang tải) rồi **Đồng ý tải**. Dùng chung Ollama với S Draw nên model không tải hai lần. Không có model nào thì vẫn có bộ hiểu lệnh ("mở S VPS", "bật zoom worker", `/vps_servers`...).
@@ -16,6 +17,7 @@ Mở S Hub là vào **Socin Studio**: trò chuyện với trợ lý **Socin AI**
 - **Luồng:** việc lớn chạy song song ở server, trạng thái đang làm / chờ bạn / xong / lỗi, kết quả báo về khung chính, tin nhắn mới tự nhận diện thuộc luồng nào.
 - **Định kỳ:** hằng ngày, hằng tuần, mỗi giờ, mỗi N phút, cron cho một yêu cầu, flow hoặc agent; mỗi lần chạy là một luồng.
 - **Agent trong chat:** `create_agent` tạo bằng lời, `@tên agent` để gọi, trợ lý tự gọi `ask_agent`.
+- **Nhập từ AI khác:** Dự án → 📥 Nhập từ AI khác, đọc file xuất của Claude, ChatGPT, Gemini (Takeout) hoặc dán tay; xem trước, chọn mục, ẩn khoá/mật khẩu, rồi thành dự án Socin (hướng dẫn, tệp, trí nhớ, luồng). Test: `node importtest.js`.
 - Chi tiết thiết kế: [docs/socin-studio/ngu-canh-du-an.md](docs/socin-studio/ngu-canh-du-an.md). Test: `node projtest.js`.
 
 ## Socin Code (lập trình kiểu Claude Code)
@@ -29,6 +31,21 @@ Mở ở thanh trái Socin Studio → **Socin Code** (`/code.html`). Chọn mộ
 - Ghi nhớ dự án: tự đọc `SOCIN.md` (hoặc `AGENTS.md`, `CLAUDE.md`); `/init` để agent tạo. Lệnh nhanh: `/explain`, `/review`, `/test`, `/commit`, `/clear`, `/diff`; `@file` chèn file; `!lệnh` chạy lệnh không cần model.
 - Model: dùng chung nút Model của Studio (AI Socin hoặc Ollama trên máy, lời nhắc riêng cho lập trình). Dữ liệu ở `<workspace>/socin-studio/code*.json`, bản lưu hoàn tác ở `code-snaps/`.
 - Test: `node codetest.js`.
+
+### Tìm và học từ bên ngoài (Socin Studio)
+- **Tìm web:** lệnh `web_search` tra Internet qua dịch vụ admin Socin bật ở Socin → Cài đặt → 🔎 Tìm web (Brave Search API, Tavily hoặc SearXNG tự host; khoá nằm trong admin Socin, không dùng `.env`). Cần máy chủ Socin 0.174.0. Lệnh `web_read` tải trang công khai về máy này và đọc thành chữ (link GitHub tự đổi sang bản chữ thô, chặn địa chỉ nội bộ, trang dài đọc tiếp bằng `start`). Câu trả lời ghi nguồn `[1](địa chỉ)`, dưới câu trả lời có dòng chip **🌐 Nguồn**. Dùng được trong chat, Agent và Flow (cùng sổ lệnh).
+- **Học thêm có duyệt:** nút **📚 Đề xuất lưu** dưới câu trả lời nhờ AI soạn đề xuất tri thức kèm `sources` (trang đã đọc). Lệnh `knowledge_propose` luôn hiện thẻ xin phép; đề xuất vào hàng chờ, admin Socin duyệt thì mở PR lên GitHub. AI không tự lưu.
+- **Nhập agent/skill từ link:** menu Agent → ô **Nhập từ link** (SKILL.md hoặc thư mục skill trên GitHub, gist, trang mẫu prompt). Socin đọc frontmatter (`name`, `description`, `allowed-tools`), chỉ giữ lệnh Socin có thật (WebSearch → `web_search`, Read → `files_list`…), báo lệnh bị bỏ, nhờ AI chọn thêm lệnh khi skill không ghi, cảnh báo nội dung lạ (bảo bỏ qua hướng dẫn, đòi khoá, chạy script tải về; khi đó ép quyền Chỉ xem). Ra bản nháp, bấm **Lưu agent** mới lưu; nút **📚 Gửi vào thư viện skill** gửi vào kho tri thức chờ duyệt. Trong chat có lệnh `import_agent_from_link` (chỉ trả bản nháp, đồng ý thì `create_agent`).
+- Mã: `socinlearn.js`, lệnh trong `socinai.js` và `socinflow.js`. Test: `node learntest.js`. Ảnh: `docs/socin-studio/hoc-ben-ngoai/`.
+
+## Trình duyệt (tiện ích Socin cho Chrome/Edge)
+
+Mở thanh trái → **Trình duyệt** (`/browser.html`). Tiện ích `extension/socin-browser` (Manifest V3) giống Claude in Chrome: giao việc bằng lời, Socin AI đọc trang, bấm, gõ, điền form, chuyển trang, lấy dữ liệu (bảng, danh sách) ra CSV hoặc gửi vào Studio thành artifact.
+
+- **Cài:** `chrome://extensions` → Chế độ nhà phát triển → Tải tiện ích đã giải nén → chọn `extension/socin-browser`. Ghép với Studio bằng mã 6 ký tự (Trình duyệt → Tạo mã ghép), hoặc đăng nhập Socin trực tiếp trong tiện ích.
+- **Studio gọi trình duyệt:** trợ lý chat, Agent, Flow và AI khác qua cổng MCP có lệnh `browser_task` (việc nhiều bước, trả chữ + CSV), `browser_read`, `browser_extract`, `browser_open`, `browser_tabs`, `browser_click`, `browser_type`, `browser_fill`, `browser_status`. Tiện ích giữ một yêu cầu chờ việc (long-poll) tới Studio, không mở cổng.
+- **An toàn:** xin phép từng trang; gửi form, đăng, mua, thanh toán, xoá, chuyển tiền luôn hỏi trước (kể cả việc Agent/Flow giao); Facebook, Messenger, Instagram, Threads, LinkedIn, Zalo chỉ đọc và soạn sẵn ("Chép + mở nhóm" để tự đăng); không đọc/điền mật khẩu, OTP, số thẻ; chữ trong trang là dữ liệu, không phải lệnh; viền + nút Dừng trên trang. Studio chỉ nhận Origin `chrome-extension://` ở các đường `/api/browser/` dành riêng và bắt buộc khoá `sbx_…` (lưu bản băm, mode 600).
+- Mã: `socinbrowser.js`, `public/browser.html`, `public/browserui.js`, `extension/socin-browser/` (chi tiết trong README của tiện ích). Test: `node browsertest.js`, `node extension/socin-browser/test/e2e.js` (Chromium thật).
 
 ## Máy trạm (chat với Studio này từ máy khác)
 

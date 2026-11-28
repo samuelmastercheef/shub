@@ -84,6 +84,7 @@
       flows: Array.isArray(a.flows) ? [...new Set(a.flows.map(String).filter((t) => ID.test(t)))].slice(0, 20) : [],
       projectId: a.projectId && ID.test(String(a.projectId)) ? String(a.projectId) : '',
       maxSteps: Math.min(LIMITS.agentSteps, Math.max(1, Math.round(Number(a.maxSteps) || 8))),
+      source: /^https?:\/\/\S+$/.test(String(a.source || '')) ? S(a.source, 300) : '', // agent nhập từ link (SKILL.md, mẫu prompt)
       updated: Number(a.updated) || Date.now(),
     };
   }
