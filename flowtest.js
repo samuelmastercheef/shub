@@ -57,7 +57,8 @@ socin.listen(0, async () => {
   for (let i = 0; i < 40; i++) { await sleep(200); if ((await req('/api/env').catch(() => ({}))).s === 200) break; }
   try {
     const home = (await req('/')).t;
-    ok(/data-view="flows"/.test(home) && /data-view="agents"/.test(home) && /flowui\.js/.test(home), 'Socin Studio có menu Flow và Agent');
+    const nav = (await req('/studionav.js')).t; // menu dựng chung ở studionav.js (thanh trái gọn)
+    ok(/studionav\.js/.test(home) && /'flows', 'Flow', 'flows'/.test(nav) && /'agents', 'Agent', 'agents'/.test(nav) && /flowui\.js/.test(home), 'Socin Studio có menu Flow và Agent');
     const tools0 = (await req('/api/ai/tools')).j.tools.map((t) => t.name);
     ok(['list_flows', 'run_flow', 'list_agents', 'ask_agent'].every((n) => tools0.includes(n)), 'sổ lệnh chat có lệnh flow và agent');
 

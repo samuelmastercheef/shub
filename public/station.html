@@ -4,6 +4,7 @@
 <link rel="icon" href="/brand/socin-icon.svg">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="/brand.css">
 <link rel="stylesheet" href="/chat.css">
+<link rel="stylesheet" href="/studio.css">
 <style>
 .stbig{display:flex;gap:16px;align-items:center}.stbig .ic{font-size:40px}.stbig b{font-size:17px}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#9aa9b2;margin-right:6px;vertical-align:middle}.dot.on{background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,.2)}
@@ -14,15 +15,10 @@
 </style>
 </head><body>
 <aside class="rail">
- <div class="brand"><img class="wm" src="/brand/socin-logo-dark.svg" alt="Socin"><span><b>Studio</b><small>Trợ lý Socin AI</small></span></div>
- <nav class="railnav">
-  <a href="/"><span class="i">💬</span>Trò chuyện</a>
-  <a href="/code.html"><span class="i">⌨️</span>Socin Code</a>
-  <a href="/#projects"><span class="i">📁</span>Dự án</a>
-  <a href="/browser.html"><span class="i">🌐</span>Trình duyệt</a>
-  <a class="on"><span class="i">🛰</span>Máy trạm</a>
-  <a href="/apps.html"><span class="i">🧭</span>Ứng dụng</a>
- </nav>
+ <div class="brand"><img class="wm" src="/brand/socin-logo-dark.svg" alt="Socin"><span><b>Studio</b></span></div>
+ <a class="newchat" href="/"><span class="plus">＋</span>Cuộc trò chuyện mới</a>
+ <nav class="railnav" id="railnav" data-page="station"></nav>
+<script src="/studionav.js"></script>
 </aside>
 <main class="main">
  <header class="top"><div class="tt"><div class="crumb">Socin Studio</div><h1>Máy trạm</h1></div><div class="topact"><span class="pill" id="pill">…</span></div></header>

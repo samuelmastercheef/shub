@@ -13,10 +13,15 @@ let H = null;
 // ---------- danh sách dự án ----------
 function renderList(el) {
   const { S, esc } = H;
+  const last = (p) => Math.max(p.updatedAt || 0, p.createdAt || 0, ...S.chats.filter((c) => c.projectId === p.id).map((c) => c.updatedAt || 0), ...S.threads.filter((x) => x.projectId === p.id).map((x) => x.updatedAt || 0));
+  const list = [...S.projects].sort((a, b) => last(b) - last(a));
   el.innerHTML = `<div class="page"><div class="pagein">
-    <div class="row"><p class="mut" style="margin:0;flex:1">Mỗi dự án là một không gian làm việc riêng: <b>hướng dẫn</b> cố định, <b>trí nhớ</b> trợ lý tự ghi (bạn xem và sửa được), <b>tệp</b> để tra cứu, <b>artifacts</b> trợ lý tạo ra, cùng các cuộc trò chuyện, luồng và việc định kỳ. Chat, Socin Code và Agent trong dự án đều đọc ngữ cảnh này.</p><button class="ghost" id="pjImport" title="Nhập dự án, tài liệu và cuộc trò chuyện từ Claude, ChatGPT, Gemini">📥 Nhập từ AI khác</button><button class="cta" id="pjNew">＋ Dự án mới</button></div>
-    <div class="cards">${S.projects.map((p) => { const n = S.chats.filter((c) => c.projectId === p.id).length; const t = S.threads.filter((x) => x.projectId === p.id).length; return `<div class="pcard" data-p="${esc(p.id)}" style="cursor:pointer"><div class="hd"><span class="ic">${esc(p.icon)}</span><b>${esc(p.name)}</b></div><p>${esc((p.description || p.instructions || 'Chưa có hướng dẫn').slice(0, 140))}</p><div class="ft"><span class="tag">${n} trò chuyện</span>${t ? `<span class="tag">${t} luồng</span>` : ''}<span class="tag">${p.memory.length} trí nhớ</span><span class="tag">${p.files.length} tệp</span><span class="tag">${p.artifacts.length} artifact</span></div></div>`; }).join('') || '<p class="mut">Chưa có dự án nào.</p>'}</div>
+    <div class="pjhead"><h2>Dự án</h2><button class="ghost" id="pjImport" title="Nhập dự án, tài liệu và cuộc trò chuyện từ Claude, ChatGPT, Gemini">Nhập từ AI khác</button><button class="cta" id="pjNew">＋ Dự án mới</button></div>
+    <p class="mut" style="margin:0">Mỗi dự án có hướng dẫn, trí nhớ, tệp và artifacts riêng. Chat, Socin Code và Agent trong dự án đều đọc ngữ cảnh này.</p>
+    ${list.length > 6 ? '<input class="pjsearch" id="pjFind" placeholder="Tìm dự án…">' : ''}
+    <div class="pjcards">${list.map((p) => { const n = S.chats.filter((c) => c.projectId === p.id).length + S.threads.filter((x) => x.projectId === p.id).length; const t = last(p); return `<div class="pjcard" data-p="${esc(p.id)}" data-q="${esc(P.norm(p.name + ' ' + (p.description || '')))}"><b>${esc(p.icon)} ${esc(p.name)}</b><p>${esc((p.description || p.instructions || 'Chưa có mô tả').slice(0, 160))}</p><small>${n ? n + ' cuộc trò chuyện · ' : ''}${t ? 'cập nhật ' + ago(t) : 'mới tạo'}</small></div>`; }).join('') || '<p class="mut">Chưa có dự án nào. Bấm “Dự án mới” để bắt đầu.</p>'}</div>
   </div></div>`;
+  if ($('pjFind')) $('pjFind').oninput = () => { const q = P.norm($('pjFind').value); el.querySelectorAll('.pjcard').forEach((c) => { c.hidden = !!q && !c.dataset.q.includes(q); }); };
   $('pjNew').onclick = async () => { const p = P.cleanProject({ id: 'p' + Date.now().toString(36), name: 'Dự án mới', icon: '📁' }); S.projects.unshift(p); await H.saveProjects(); openProject(el, p.id); };
   $('pjImport').onclick = () => renderImport(el);
   el.querySelectorAll('[data-p]').forEach((c) => { c.onclick = () => openProject(el, c.dataset.p); });
@@ -120,6 +125,8 @@ async function openProject(el, id) {
   const items = [...chats.map((c) => ({ kind: 'chat', id: c.id, title: c.title, at: c.updatedAt })), ...ths.map((t) => ({ kind: 'thread', id: t.id, title: t.title, at: t.updatedAt, status: t.status, via: t.via }))].sort((a, b) => b.at - a.at);
   el.innerHTML = `<div class="page"><div class="pjgrid">
     <div class="pjmain">
+      <div class="pjtitle"><input id="pjIcon" value="${esc(p.icon)}" maxlength="4" title="Biểu tượng"><input id="pjName" value="${esc(p.name)}" title="Tên dự án"></div>
+      <input id="pjDesc" value="${esc(p.description)}" placeholder="Thêm mô tả ngắn…">
       <div class="box pjstart"><textarea id="pjAsk" rows="2" placeholder="Bắt đầu trò chuyện trong ${esc(p.name)}… (Enter gửi)"></textarea>
         <div class="row"><span class="mut sm">Trợ lý đọc hướng dẫn, trí nhớ và tệp của dự án.</span><span class="flex"></span><button class="ghost sm" id="pjThread" title="Mở thành luồng riêng chạy song song">🧵 Mở luồng</button><button class="cta sm" id="pjGo">Gửi</button></div></div>
       <h2>Trò chuyện và luồng</h2>
@@ -130,28 +137,28 @@ async function openProject(el, id) {
       <div class="pjlist">${scheds.map((s) => `<div class="pjrow" data-s="${esc(s.id)}"><span class="ic">⏰</span><b>${esc(s.name)}</b><span class="tag">${esc(s.desc)}</span><span class="mut sm">${s.enabled && s.next ? 'lần tới ' + new Date(s.next).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : 'đang tắt'}</span></div>`).join('') || '<p class="mut sm">Chưa có. Nói với trợ lý "mỗi sáng 8h tổng hợp…" hoặc đặt ở menu Định kỳ.</p>'}</div>
     </div>
     <aside class="pjside">
-      <div class="box"><div class="row" style="flex-wrap:nowrap"><input id="pjIcon" value="${esc(p.icon)}" maxlength="4" style="width:52px;text-align:center"><input id="pjName" value="${esc(p.name)}" style="flex:1;font-weight:600"></div>
-        <input id="pjDesc" value="${esc(p.description)}" placeholder="Mô tả ngắn (tuỳ chọn)" style="margin-top:6px"></div>
-      <div class="box sect"><div class="sh"><b>📌 Hướng dẫn</b><span class="mut sm" id="pjSaved"></span></div>
+      <div class="kn">
+      <div class="box sect"><div class="sh"><b>Hướng dẫn</b><span class="mut sm" id="pjSaved"></span></div>
         <textarea id="pjIns" rows="6" placeholder="Giọng văn, quy tắc, mục tiêu, ứng dụng hay dùng… Ví dụ: Dự án vận hành VPS khách hàng. Luôn kiểm tra vps_status trước khi triển khai, báo kết quả gạch đầu dòng.">${esc(p.instructions)}</textarea>
         <div class="mut sm">${p.instructions.length}/${P.LIMITS.instructions} ký tự · luôn gửi kèm mỗi lượt</div></div>
-      <div class="box sect"><div class="sh"><b>🧠 Trí nhớ</b><span class="tag">${p.memory.length}</span><span class="flex"></span><label class="sm sw"><input type="checkbox" id="memAuto" ${p.memoryAuto ? 'checked' : ''}> Trợ lý tự ghi</label></div>
+      <div class="box sect"><div class="sh"><b>Trí nhớ</b><span class="tag">${p.memory.length}</span><span class="flex"></span><label class="sm sw"><input type="checkbox" id="memAuto" ${p.memoryAuto ? 'checked' : ''}> Trợ lý tự ghi</label></div>
         <ul class="memlist">${mem.map((m) => `<li data-m="${esc(m.id)}"><span class="mt">${m.pinned ? '📌 ' : ''}${esc(m.text)}</span><span class="mb">${m.by === 'ai' ? 'AI ghi' : 'Bạn'} · ${ago(m.at)}</span><span class="ma"><button data-ma="pin" title="Ghim">📌</button><button data-ma="edit" title="Sửa">✎</button><button data-ma="remove" title="Xoá">✕</button></span></li>`).join('') || '<li class="mut sm">Trống. Trợ lý ghi lại điều quan trọng khi trò chuyện (sở thích, quyết định, thông tin cố định).</li>'}</ul>
         <div class="row" style="flex-wrap:nowrap"><input id="memNew" placeholder="Thêm điều cần nhớ…"><button class="ghost sm" id="memAdd">Thêm</button></div></div>
-      <div class="box sect"><div class="sh"><b>📎 Tệp</b><span class="tag">${p.files.length}/${P.LIMITS.files}</span><span class="flex"></span><label class="ghost sm filebtn">＋ Thêm tệp<input type="file" id="fAdd" multiple accept=".pdf,.docx,.pptx,.odt,.txt,.md,.markdown,.csv,.json,.html,.htm,.xml,.yaml,.yml,.js,.ts,.py,.sql,.log,.ini,.toml,text/*" hidden></label></div>
-        <div class="drop" id="fDrop">Kéo thả PDF, Word, PowerPoint hoặc tệp chữ vào đây. Socin cắt đoạn, nhúng trên máy và tự tìm đoạn liên quan (kèm nguồn) khi trả lời.</div>
+      <div class="box sect"><div class="sh"><b>Tệp</b><span class="tag">${p.files.length}/${P.LIMITS.files}</span><span class="flex"></span><label class="ghost sm filebtn">＋ Thêm tệp<input type="file" id="fAdd" multiple accept=".pdf,.docx,.pptx,.odt,.txt,.md,.markdown,.csv,.json,.html,.htm,.xml,.yaml,.yml,.js,.ts,.py,.sql,.log,.ini,.toml,text/*" hidden></label></div>
+        <div class="drop" id="fDrop">Kéo thả PDF, Word, PowerPoint hoặc tệp chữ vào đây. Trợ lý tự tìm đoạn liên quan và ghi nguồn.</div>
         <div class="row" style="flex-wrap:nowrap"><input id="fUrl" placeholder="Nạp trang web: https://…"><button class="ghost sm" id="fUrlGo">Nạp</button></div>
         <div class="mut sm" id="fMsg"></div>
         <ul class="flist">${p.files.map((f) => `<li data-f="${esc(f.id)}"><span class="ic">${({ pdf: '📕', docx: '📘', pptx: '📙', odt: '📘', web: '🌐' })[f.kind] || '📄'}</span><span class="fn" title="${esc(f.summary || '')}">${esc(f.name)}</span><span class="mut sm">${kb(f.size)}</span><button data-fa="rm" title="Gỡ">✕</button></li>`).join('')}</ul>
         <details class="sm"><summary>Dán chữ thành tệp</summary><input id="fName" placeholder="Tên tệp, ví dụ quy-trinh.md"><textarea id="fText" rows="3" placeholder="Dán nội dung"></textarea><button class="ghost sm" id="fPaste">Lưu thành tệp</button></details>
-        ${rag ? `<div class="ragbox"><div class="row"><b class="sm">Tìm kiếm ${rag.mode === 'lai' ? 'lai: từ khoá + ngữ nghĩa' : 'theo từ khoá'}</b><span class="flex"></span><span class="tag ${rag.embedded && rag.embedded === rag.chunks ? 'ok' : ''}">${rag.embedded}/${rag.chunks} đoạn đã nhúng</span></div>
+        ${rag ? `<details class="adv"><summary>Tìm kiếm trong tệp · ${rag.embedded}/${rag.chunks} đoạn đã nhúng</summary><div class="ragbox"><div class="row"><b class="sm">Tìm kiếm ${rag.mode === 'lai' ? 'lai: từ khoá + ngữ nghĩa' : 'theo từ khoá'}</b><span class="flex"></span><span class="tag ${rag.embedded && rag.embedded === rag.chunks ? 'ok' : ''}">${rag.embedded}/${rag.chunks} đoạn đã nhúng</span></div>
           <div class="mut sm">${rag.parents} đoạn cha · ${rag.chunks} đoạn con · model nhúng ${esc(rag.config.embedModel)} (Ollama trên máy)${rag.job && rag.job.running ? ` · đang nhúng ${rag.job.done}/${rag.job.total}` : ''}${rag.job && rag.job.error ? ` · <span class="err">${esc(rag.job.error)}</span>` : ''}</div>
           <div class="row"><label class="sm" style="flex:1">Ngữ nghĩa ${Math.round(rag.config.semantic * 100)}% · từ khoá ${100 - Math.round(rag.config.semantic * 100)}%<input type="range" id="ragW" min="0" max="100" step="10" value="${Math.round(rag.config.semantic * 100)}"></label></div>
           <div class="row">${rag.chunks && rag.embedded < rag.chunks ? '<button class="ghost sm" id="ragEmbed">Nhúng ngay</button>' : ''}${rag.job && /model/.test(rag.job.error || '') ? `<button class="cta sm" id="ragPull">Tải model nhúng ${esc(rag.config.embedModel)} (~1,2 GB)</button>` : ''}<select id="ragModel" class="sm" style="width:auto">${['bge-m3', 'qwen3-embedding:0.6b', 'nomic-embed-text'].map((m) => `<option ${m === rag.config.embedModel ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
-          <div class="row" style="flex-wrap:nowrap"><input id="ragQ" placeholder="Thử tìm: câu hỏi về tài liệu…"><button class="ghost sm" id="ragTry">Thử</button></div><div id="ragHits"></div></div>` : ''}</div>
-      <div class="box sect"><div class="sh"><b>🔎 Ngữ cảnh mỗi lượt</b><span class="mut sm">${ctx.text.length}/${max} ký tự</span></div>
+          <div class="row" style="flex-wrap:nowrap"><input id="ragQ" placeholder="Thử tìm: câu hỏi về tài liệu…"><button class="ghost sm" id="ragTry">Thử</button></div><div id="ragHits"></div></div></details>` : ''}</div>
+      </div>
+      <div class="ctxline"><div class="row"><span>Gửi kèm mỗi lượt</span><span class="flex"></span><span>${ctx.text.length.toLocaleString('vi-VN')} / ${max.toLocaleString('vi-VN')} ký tự</span></div>
         <div class="bar"><i style="width:${Math.min(100, Math.round(ctx.text.length / max * 100))}%"></i></div>
-        <div class="mut sm">${(ctx.parts || []).map((x) => `${esc(x.name)} ${x.chars}`).join(' · ') || 'Chưa có gì'}. Đoạn tệp được chọn theo từng câu hỏi; model trên máy nhận bản gọn ${P.LIMITS.budget.small} ký tự.</div></div>
+        <span>${(ctx.parts || []).map((x) => `${esc(x.name)} ${x.chars}`).join(' · ') || 'Chưa có gì'}. Đoạn tệp chọn theo từng câu hỏi; model trên máy nhận bản gọn ${P.LIMITS.budget.small} ký tự.</span></div>
       <button class="ghost sm danger" id="pjDel">Xoá dự án</button>
     </aside></div></div>`;
   const q = (s) => el.querySelectorAll(s);
