@@ -22,6 +22,7 @@ const DEFAULT_APPS = [
   { id: 'zoom', name: 'S Zoom worker', icon: '🎥', type: 'internal', path: '/zoom.html', desc: 'Chạy zoom-worker cho Zoom giữ phòng của Socin ngay trên máy này' },
   { id: 'remote', name: 'S Remote', icon: '🖱', type: 'internal', path: '/remote.html', desc: 'Điều khiển máy Windows của bạn từ Mac này: bấm Kết nối là vào (RustDesk qua Tailscale)' },
   { id: 'sgame', name: 'S Game', icon: '🎮', type: 'internal', path: '/sgame.html', desc: 'Kiểm tra máy đủ công cụ làm game, dựng nhân vật 3D, video 3D chibi vinyl chưa; thiếu thì bấm là cài' },
+  { id: 'skills', name: 'Skill & MCP', icon: '🧩', type: 'internal', path: '/skills.html', desc: 'Thư viện skill và lệnh MCP theo từng sản phẩm Socin: xem, tìm, bật tắt' },
   { id: 'xpub', name: 'S Xpub', icon: '🔑', type: 'internal', path: '/xpub.html', desc: 'Tạo cụm 12 từ, xpub và địa chỉ nạp USDT BEP20/TRC20 cho S Prime (offline), QR, in, gom tiền BEP20' },
   { id: 'chat', name: 'S Chat', icon: '💬', type: 'launch', command: 'open -a "S Chat"', desc: 'Chat Telegram đa tài khoản' },
   { id: 'vpn', name: 'S VPN', icon: '🔒', type: 'launch', command: 'open -a "S VPN"', desc: 'VPN riêng WireGuard' },
@@ -30,7 +31,7 @@ const DEFAULT_APPS = [
 ];
 const APPS = Array.isArray(cfg.apps) && cfg.apps.length ? [...cfg.apps] : [...DEFAULT_APPS];
 if (!APPS.some((a) => a.id === 'vps')) APPS.splice(2, 0, DEFAULT_APPS.find((a) => a.id === 'vps'));
-for (const id of ['github', 'files', 'claude', 'creator', 'xpub', 'zoom', 'remote', 'sgame']) if (!APPS.some((a) => a.id === id)) { const i = APPS.findIndex((a) => a.id === 'vps'); APPS.splice(i >= 0 ? i + 1 : APPS.length, 0, DEFAULT_APPS.find((a) => a.id === id)); }
+for (const id of ['github', 'files', 'claude', 'creator', 'xpub', 'zoom', 'remote', 'sgame', 'skills']) if (!APPS.some((a) => a.id === id)) { const i = APPS.findIndex((a) => a.id === 'vps'); APPS.splice(i >= 0 ? i + 1 : APPS.length, 0, DEFAULT_APPS.find((a) => a.id === id)); }
 const appById = (id) => APPS.find((a) => a.id === id);
 const WS = expand(cfg.workspace);
 const REPOS = path.join(WS, 'repos');
@@ -363,6 +364,10 @@ const cotichHandle = require('./cotich')({ cfg, json });
 const aiHandle = require('./socinai')({ WS, cfg, json, body, ROOT });
 const flowHandle = require('./socinflow')({ WS, json, body, ai: aiHandle });
 const codeHandle = require('./socincode')({ WS, json, body });
+// Ngữ cảnh dự án kiểu Claude (hướng dẫn, trí nhớ, tệp, artifacts), luồng chạy song song và việc định kỳ
+const projHandle = require('./socinproject')({ WS, json, ai: aiHandle });
+aiHandle.proj = projHandle; aiHandle.projectContext = projHandle.contextFor;
+const threadHandle = require('./socinthreads')({ WS, json, body, ai: aiHandle, proj: projHandle, flow: flowHandle });
 const stationHandle = require('./station')({ WS, cfg, json, body, ai: aiHandle, code: codeHandle });
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -385,6 +390,8 @@ const server = http.createServer(async (req, res) => {
     if (await flowHandle(req, res, u)) return;
     if (await codeHandle(req, res, u)) return;
     if (await stationHandle(req, res, u)) return;
+    if (await projHandle(req, res, u)) return;
+    if (await threadHandle(req, res, u)) return;
     if (u.pathname === '/api/apps') {
       const out = await Promise.all(APPS.map(async (a) => ({ id: a.id, name: a.name, icon: a.icon, type: a.type, desc: a.desc, canStart: !!startCmdOf(a), ...(await appStatus(a)) })));
       return json(res, 200, { apps: out });
