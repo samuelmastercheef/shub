@@ -329,6 +329,6 @@ module.exports = function socinCode({ WS, json, body }) {
       return json(res, 404, { error: 'not found' }), true;
     } catch (e) { return json(res, e.code === 413 ? 413 : e.code === 404 ? 404 : 400, { error: String(e.message || e) }), true; }
   };
-  handler.callTool = callTool; handler.addWorkspace = addWorkspace; handler.preview = preview; handler.undo = undo; handler.context = context; handler.TOOLS = TOOLS;
+  handler.callTool = callTool; handler.workspaces = workspaces; handler.addWorkspace = addWorkspace; handler.preview = preview; handler.undo = undo; handler.context = context; handler.TOOLS = TOOLS;
   return handler;
 };

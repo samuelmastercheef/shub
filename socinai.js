@@ -259,12 +259,12 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
 
   /** Hỏi model cho Flow và Agent (chạy ở server): AI Socin hoặc model trên máy theo pref (auto | socin | local).
    *  Trả { ok, content, engine } hoặc { ok:false, error, noModel }. */
-  async function ask({ messages, tools = [], context = '', pref = 'auto' }) {
+  async function ask({ messages, tools = [], context = '', pref = 'auto', profile = '' }) {
     const p = pref === 'socin' || pref === 'local' ? pref : llmCfg().mode;
     let why = '';
     if (p !== 'local' && socinLink()) {
       try {
-        const x = await socin('POST', '/api/integration/creator/ai/agent', { messages: AI.trimHistory(messages), tools, context: String(context).slice(0, AI.LIMITS.contextChars) }, 150000);
+        const x = await socin('POST', '/api/integration/creator/ai/agent', { messages: AI.trimHistory(messages), tools, context: profile === 'code' ? CodeCore.socinContext(String(context)) : String(context).slice(0, AI.LIMITS.contextChars) }, 150000);
         if (x.status === 200 && x.data && Array.isArray(x.data.content)) return { ok: true, content: x.data.content, engine: 'socin' };
         why = 'AI Socin: ' + ((x.data && (x.data.message || x.data.error)) || 'HTTP ' + x.status);
         if (!(x.data && x.data.fallback) && x.status !== 404 && x.status !== 501) return { ok: false, error: why };
@@ -272,7 +272,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     } else if (p === 'socin') return { ok: false, noModel: true, error: 'Chưa đăng nhập Socin nên chưa dùng được AI Socin.' };
     if (p !== 'socin') {
       if ((await listModels()) === null && !ollamaBin()) return { ok: false, noModel: true, error: (why ? why + '. ' : '') + 'Chưa có model: đăng nhập Socin hoặc cài model trên máy (nút Model ở khung chat).' };
-      const r = await llmChat(messages, tools, context);
+      const r = await llmChat(messages, tools, context, profile === 'code' ? 'code' : '');
       return r.ok ? { ...r, engine: 'device' } : { ...r, noModel: true };
     }
     return { ok: false, error: why || 'Không hỏi được AI Socin' };
@@ -445,7 +445,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   handler.onListen = (port) => { try { wj(F.run, { url: `http://127.0.0.1:${port}/mcp`, pid: process.pid }, 0o600); } catch {} };
   /** Ngân sách ngữ cảnh dự án: model nhỏ trên máy (chế độ Trên máy, hoặc chưa đăng nhập Socin) thì gọn hơn. */
   handler.budget = () => (llmCfg().mode === 'local' || !socinLink() ? 'small' : 'large');
-  handler.callTool = callTool; handler.allTools = allTools; handler.ask = ask; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
+  handler.callTool = callTool; handler.allTools = allTools; handler.ask = ask; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
   return handler;
 };
 module.exports.PLUGINS_OFFLINE = PLUGINS_OFFLINE;
