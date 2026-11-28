@@ -14,11 +14,95 @@ let H = null;
 function renderList(el) {
   const { S, esc } = H;
   el.innerHTML = `<div class="page"><div class="pagein">
-    <div class="row"><p class="mut" style="margin:0;flex:1">Mỗi dự án là một không gian làm việc riêng: <b>hướng dẫn</b> cố định, <b>trí nhớ</b> trợ lý tự ghi (bạn xem và sửa được), <b>tệp</b> để tra cứu, <b>artifacts</b> trợ lý tạo ra, cùng các cuộc trò chuyện, luồng và việc định kỳ. Chat, Socin Code và Agent trong dự án đều đọc ngữ cảnh này.</p><button class="cta" id="pjNew">＋ Dự án mới</button></div>
+    <div class="row"><p class="mut" style="margin:0;flex:1">Mỗi dự án là một không gian làm việc riêng: <b>hướng dẫn</b> cố định, <b>trí nhớ</b> trợ lý tự ghi (bạn xem và sửa được), <b>tệp</b> để tra cứu, <b>artifacts</b> trợ lý tạo ra, cùng các cuộc trò chuyện, luồng và việc định kỳ. Chat, Socin Code và Agent trong dự án đều đọc ngữ cảnh này.</p><button class="ghost" id="pjImport" title="Nhập dự án, tài liệu và cuộc trò chuyện từ Claude, ChatGPT, Gemini">📥 Nhập từ AI khác</button><button class="cta" id="pjNew">＋ Dự án mới</button></div>
     <div class="cards">${S.projects.map((p) => { const n = S.chats.filter((c) => c.projectId === p.id).length; const t = S.threads.filter((x) => x.projectId === p.id).length; return `<div class="pcard" data-p="${esc(p.id)}" style="cursor:pointer"><div class="hd"><span class="ic">${esc(p.icon)}</span><b>${esc(p.name)}</b></div><p>${esc((p.description || p.instructions || 'Chưa có hướng dẫn').slice(0, 140))}</p><div class="ft"><span class="tag">${n} trò chuyện</span>${t ? `<span class="tag">${t} luồng</span>` : ''}<span class="tag">${p.memory.length} trí nhớ</span><span class="tag">${p.files.length} tệp</span><span class="tag">${p.artifacts.length} artifact</span></div></div>`; }).join('') || '<p class="mut">Chưa có dự án nào.</p>'}</div>
   </div></div>`;
   $('pjNew').onclick = async () => { const p = P.cleanProject({ id: 'p' + Date.now().toString(36), name: 'Dự án mới', icon: '📁' }); S.projects.unshift(p); await H.saveProjects(); openProject(el, p.id); };
+  $('pjImport').onclick = () => renderImport(el);
   el.querySelectorAll('[data-p]').forEach((c) => { c.onclick = () => openProject(el, c.dataset.p); });
+}
+
+// ---------- nhập từ AI khác ----------
+const IMPORT_SRC = [
+  { id: 'claude', icon: '🟠', name: 'Claude', how: 'claude.ai → Cài đặt → Quyền riêng tư → <b>Xuất dữ liệu</b>. Thư gửi link tải ZIP (có cuộc trò chuyện, dự án gồm hướng dẫn và tài liệu, trí nhớ). Chọn nguyên file ZIP.' },
+  { id: 'chatgpt', icon: '🟢', name: 'ChatGPT', how: 'chatgpt.com → Cài đặt → Kiểm soát dữ liệu → <b>Xuất dữ liệu</b>. Chọn file ZIP nhận qua thư (cuộc trò chuyện trong Project được gom theo dự án, hướng dẫn tuỳ chỉnh đi kèm).' },
+  { id: 'gemini', icon: '🔵', name: 'Gemini', how: 'takeout.google.com → chỉ chọn <b>Hoạt động của tôi</b> → Ứng dụng Gemini, định dạng <b>JSON</b>. Chọn file ZIP Takeout hoặc MyActivity.json (các lượt gần nhau được gom thành một cuộc).' },
+  { id: 'paste', icon: '📋', name: 'Dán tay', how: 'AI khác không có file xuất (Gems, GPTs, Perplexity, Copilot…): chép hướng dẫn và tài liệu của dự án rồi dán vào đây.' },
+];
+const b64 = (file) => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1] || ''); r.onerror = () => reject(new Error('Không đọc được file')); r.readAsDataURL(file); });
+function renderImport(el, pv) {
+  const { esc, api, S } = H;
+  H.head('📥 Nhập từ AI khác', '<a id="imBack">Dự án</a>'); $('imBack').onclick = () => H.go('projects');
+  if (!pv) {
+    el.innerHTML = `<div class="page"><div class="pagein">
+      <p class="mut" style="margin:0">Mang dự án đang làm ở AI khác sang Socin: hướng dẫn thành <b>Hướng dẫn</b>, tài liệu thành <b>Tệp</b>, trí nhớ thành <b>Trí nhớ</b>, cuộc trò chuyện thành tệp tra cứu được và (tuỳ chọn) <b>luồng</b> để nhắn tiếp. Bạn xem trước và chọn mục trước khi nhập. File chỉ đọc trên máy này; khoá và mật khẩu lọt trong nội dung được thay bằng [đã ẩn].</p>
+      <div class="cards">${IMPORT_SRC.map((x) => `<div class="pcard imsrc" data-src="${x.id}"><div class="hd"><span class="ic">${x.icon}</span><b>${x.name}</b></div><p>${x.how}</p><div class="ft">${x.id === 'paste' ? '<button class="cta sm" data-paste="1">Dán nội dung</button>' : `<label class="cta sm filebtn">Chọn file ZIP/JSON<input type="file" accept=".zip,.json,application/zip,application/json" hidden data-file="${x.id}"></label>`}</div></div>`).join('')}</div>
+      <div class="box" id="imPaste" hidden><b>Dán dự án</b>
+        <input id="ipName" placeholder="Tên dự án" style="margin-top:8px;width:100%">
+        <textarea id="ipIns" rows="5" placeholder="Hướng dẫn / chỉ dẫn hệ thống của dự án (custom instructions, Gem, GPT…)" style="width:100%;margin-top:6px"></textarea>
+        <textarea id="ipMem" rows="3" placeholder="Điều AI cũ đã nhớ về bạn (mỗi dòng một điều, tuỳ chọn)" style="width:100%;margin-top:6px"></textarea>
+        <textarea id="ipDoc" rows="6" placeholder="Tài liệu (markdown hoặc chữ). Nhiều tài liệu: tách bằng dòng --- và dòng đầu mỗi phần là tên tài liệu." style="width:100%;margin-top:6px"></textarea>
+        <div class="row" style="margin-top:6px"><span class="flex"></span><button class="cta sm" id="ipGo">Xem trước</button></div></div>
+      <div class="mut sm" id="imMsg"></div>
+    </div></div>`;
+    const msg = (t, bad) => { $('imMsg').innerHTML = bad ? `<span style="color:var(--bad)">${esc(t)}</span>` : esc(t); };
+    el.querySelectorAll('[data-file]').forEach((inp) => { inp.onchange = async () => {
+      const f = inp.files[0]; if (!f) return;
+      if (f.size > 110e6) return msg('File quá lớn (tối đa khoảng 110 MB). Với Gemini hãy chỉ chọn Ứng dụng Gemini trong Takeout.', true);
+      msg(`Đang đọc ${f.name} (${kb(f.size)})…`);
+      try { renderImport(el, await api('POST', '/api/import/preview', { name: f.name, b64: await b64(f) })); } catch (e) { msg(e.message, true); }
+    }; });
+    el.querySelector('[data-paste]').onclick = () => { $('imPaste').hidden = false; $('ipName').focus(); };
+    $('ipGo').onclick = async () => {
+      const docs = $('ipDoc').value.split(/\n-{3,}\n/).map((part, i) => { const lines = part.trim().split('\n'); const multi = $('ipDoc').value.includes('\n---'); return multi && lines.length > 1 ? { name: lines[0].replace(/^#+\s*/, '').slice(0, 80) + '.md', text: lines.slice(1).join('\n') } : { name: `Tài liệu ${i + 1}.md`, text: part }; }).filter((d) => d.text.trim());
+      try { renderImport(el, await api('POST', '/api/import/preview', { paste: { name: $('ipName').value, instructions: $('ipIns').value, memory: $('ipMem').value, docs } })); } catch (e) { msg(e.message, true); }
+    };
+    return;
+  }
+  // xem trước và chọn
+  const projKeys = new Set(pv.projects.map((p) => p.key));
+  const loose = pv.conversations.filter((c) => !c.projectKey || !projKeys.has(c.projectKey));
+  const day = (t) => (t ? new Date(t).toLocaleDateString('vi-VN') : '');
+  const convRow = (c) => `<label class="pjrow imconv" data-q="${esc(P.norm(c.title))}"><input type="checkbox" data-conv="${esc(c.id)}" checked><b>${esc(c.title)}</b><span class="tag">${c.messages} tin</span><span class="mut sm">${day(c.createdAt)}</span></label>`;
+  el.innerHTML = `<div class="page"><div class="pagein">
+    <div class="box"><b>${esc(pv.sourceName)}</b>: đọc được ${pv.projects.length} dự án, ${pv.conversations.length} cuộc trò chuyện${pv.hidden ? ` · <span class="tag warn">đã ẩn ${pv.hidden} khoá/mật khẩu</span>` : ''}. Bỏ chọn những gì không muốn mang sang.</div>
+    ${pv.projects.length ? `<h2>Dự án</h2>${pv.projects.map((p) => `<div class="box improj"><label class="row" style="flex-wrap:nowrap"><input type="checkbox" data-proj="${esc(p.key)}" checked><input data-pname="${esc(p.key)}" value="${esc(p.name)}" style="flex:1;font-weight:600"></label>
+      <div class="ft row" style="margin-top:6px">${p.instructionsChars ? `<span class="tag">📌 hướng dẫn ${p.instructionsChars} ký tự</span>` : '<span class="tag">không có hướng dẫn</span>'}<span class="tag">📎 ${p.docs.length} tài liệu</span>${p.memory.length ? `<span class="tag">🧠 ${p.memory.length} trí nhớ</span>` : ''}<span class="tag">💬 ${p.conversations} trò chuyện</span></div>
+      ${p.instructions ? `<pre>${esc(p.instructions)}${p.instructionsChars > p.instructions.length ? '…' : ''}</pre>` : ''}
+      ${p.docs.length ? `<div class="mut sm" style="margin-top:4px">${p.docs.slice(0, 12).map((d) => esc(d.name)).join(' · ')}${p.docs.length > 12 ? ' …' : ''}</div>` : ''}
+      ${p.conversations ? `<details style="margin-top:6px"><summary class="sm">Chọn cuộc trò chuyện (${p.conversations})</summary><div class="pjlist">${pv.conversations.filter((c) => c.projectKey === p.key).map(convRow).join('')}</div></details>` : ''}</div>`).join('')}` : ''}
+    ${loose.length ? `<h2>Cuộc trò chuyện ${pv.projects.length ? 'ngoài dự án' : ''} (${loose.length})</h2>
+      <div class="box"><div class="row"><input id="imFind" placeholder="Lọc theo tiêu đề…" style="flex:1"><button class="ghost sm" id="imAll">Chọn tất cả</button><button class="ghost sm" id="imNone">Bỏ chọn</button></div>
+        <div class="pjlist imlist" style="max-height:320px;overflow:auto;margin-top:8px">${loose.map(convRow).join('')}</div>
+        <div class="row" style="margin-top:8px"><span class="sm">Đưa vào</span><select id="imTarget"><option value="new">Dự án mới…</option>${pv.projects.map((p, i) => `<option value="proj:${esc(p.key)}" ${i === 0 ? 'selected' : ''}>${esc(p.name)} (đang nhập)</option>`).join('')}${S.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.icon + ' ' + p.name)}</option>`).join('')}</select><input id="imNewName" value="Trò chuyện từ ${esc(pv.sourceName)}" style="flex:1" ${pv.projects.length ? 'hidden' : ''}></div></div>` : ''}
+    <div class="box"><b>Tuỳ chọn</b>
+      <label class="row sm" style="margin-top:6px"><input type="checkbox" id="imTr" checked> Lưu bản ghi trò chuyện vào Tệp (trợ lý tra cứu và trích nguồn được)</label>
+      <label class="row sm"><input type="checkbox" id="imTh" checked> Mở tối đa 20 cuộc gần nhất thành luồng để nhắn tiếp</label>
+      <label class="row sm"><input type="checkbox" id="imSum"> AI tóm tắt thành trí nhớ dự án (dùng AI Socin hoặc model trên máy)</label>
+      <div class="row" style="margin-top:10px"><span class="mut sm" id="imMsg"></span><span class="flex"></span><button class="ghost" id="imCancel">Huỷ</button><button class="cta" id="imGo">📥 Nhập vào Socin</button></div></div>
+  </div></div>`;
+  const tg = $('imTarget'); if (tg) tg.onchange = () => { $('imNewName').hidden = tg.value !== 'new'; };
+  if ($('imFind')) {
+    $('imFind').oninput = () => { const q = P.norm($('imFind').value); el.querySelectorAll('.imlist .imconv').forEach((r) => { r.hidden = !!q && !r.dataset.q.includes(q); }); };
+    const setAll = (v) => el.querySelectorAll('.imlist .imconv').forEach((r) => { if (!r.hidden) r.querySelector('input').checked = v; });
+    $('imAll').onclick = () => setAll(true); $('imNone').onclick = () => setAll(false);
+  }
+  $('imCancel').onclick = () => renderImport(el);
+  $('imGo').onclick = async () => {
+    const projects = [...el.querySelectorAll('[data-proj]')].filter((x) => x.checked).map((x) => x.dataset.proj);
+    const names = {}; el.querySelectorAll('[data-pname]').forEach((x) => { names[x.dataset.pname] = x.value; });
+    const conversations = [...el.querySelectorAll('[data-conv]')].filter((x) => x.checked).map((x) => x.dataset.conv);
+    $('imGo').disabled = true; $('imMsg').textContent = $('imSum').checked ? 'Đang nhập và nhờ AI tóm tắt…' : 'Đang nhập…';
+    try {
+      const r = await api('POST', '/api/import/commit', { importId: pv.importId, projects, names, conversations, looseTarget: tg ? tg.value : 'new', looseName: $('imNewName') ? $('imNewName').value : '', transcripts: $('imTr').checked, threads: $('imTh').checked, summarize: $('imSum').checked });
+      S.projects = r.projects; if (H.pollNow) H.pollNow();
+      el.innerHTML = `<div class="page"><div class="pagein"><div class="box"><b>✓ Đã nhập từ ${esc(pv.sourceName)}</b></div>
+        <div class="cards">${r.results.map((x) => `<div class="pcard" data-p="${esc(x.projectId)}" style="cursor:pointer"><div class="hd"><span class="ic">📥</span><b>${esc(x.name)}</b></div><div class="ft"><span class="tag">${x.files} tệp</span><span class="tag">${x.memory} trí nhớ</span><span class="tag">${x.threads} luồng</span></div>${x.notes.length ? `<p class="sm">${x.notes.map(esc).join('<br>')}</p>` : ''}</div>`).join('')}</div>
+        <div class="row"><button class="ghost" id="imMore">Nhập tiếp</button></div></div></div>`;
+      el.querySelectorAll('[data-p]').forEach((c) => { c.onclick = () => openProject(el, c.dataset.p); });
+      $('imMore').onclick = () => renderImport(el);
+    } catch (e) { $('imGo').disabled = false; $('imMsg').innerHTML = `<span style="color:var(--bad)">${esc(e.message)}</span>`; }
+  };
 }
 
 // ---------- một dự án ----------
@@ -39,7 +123,7 @@ async function openProject(el, id) {
       <div class="box pjstart"><textarea id="pjAsk" rows="2" placeholder="Bắt đầu trò chuyện trong ${esc(p.name)}… (Enter gửi)"></textarea>
         <div class="row"><span class="mut sm">Trợ lý đọc hướng dẫn, trí nhớ và tệp của dự án.</span><span class="flex"></span><button class="ghost sm" id="pjThread" title="Mở thành luồng riêng chạy song song">🧵 Mở luồng</button><button class="cta sm" id="pjGo">Gửi</button></div></div>
       <h2>Trò chuyện và luồng</h2>
-      <div class="pjlist">${items.map((x) => x.kind === 'chat' ? `<div class="pjrow" data-c="${esc(x.id)}"><span class="ic">💬</span><b>${esc(x.title)}</b><span class="mut sm">${ago(x.at)}</span></div>` : `<div class="pjrow" data-t="${esc(x.id)}"><span class="st st-${x.status}" title="${esc(P.THREAD_STATUS[x.status])}">${ST_ICON[x.status]}</span><b>${esc(x.title)}</b><span class="tag">${x.via === 'định kỳ' ? '⏰ định kỳ' : 'luồng'} · ${esc(P.THREAD_STATUS[x.status])}</span><span class="mut sm">${ago(x.at)}</span></div>`).join('') || '<p class="mut">Chưa có cuộc trò chuyện nào.</p>'}</div>
+      <div class="pjlist">${items.map((x) => x.kind === 'chat' ? `<div class="pjrow" data-c="${esc(x.id)}"><span class="ic">💬</span><b>${esc(x.title)}</b><span class="mut sm">${ago(x.at)}</span></div>` : `<div class="pjrow" data-t="${esc(x.id)}"><span class="st st-${x.status}" title="${esc(P.THREAD_STATUS[x.status])}">${ST_ICON[x.status]}</span><b>${esc(x.title)}</b><span class="tag">${x.via === 'định kỳ' ? '⏰ định kỳ' : x.via === 'import' ? '📥 đã nhập' : 'luồng'} · ${esc(P.THREAD_STATUS[x.status])}</span><span class="mut sm">${ago(x.at)}</span></div>`).join('') || '<p class="mut">Chưa có cuộc trò chuyện nào.</p>'}</div>
       <h2>Artifacts</h2>
       <div class="cards">${p.artifacts.map((a) => `<div class="pcard art" data-a="${esc(a.id)}"><div class="hd"><span class="ic">${KIND_ICON[a.kind] || '📄'}</span><b>${esc(a.title)}</b></div><div class="ft"><span class="tag">${esc(P.ART_KINDS[a.kind])}</span><span class="tag">v${a.version}</span><span class="mut sm">${a.by === 'ai' ? 'AI' : 'Bạn'} · ${ago(a.at)}</span></div></div>`).join('') || '<p class="mut sm">Chưa có. Nhờ trợ lý "viết thành tài liệu", "làm trang giới thiệu"… sản phẩm sẽ nằm ở đây, có phiên bản.</p>'}</div>
       <h2>Việc định kỳ</h2>
@@ -244,5 +328,5 @@ async function renderSchedules(el, editId) {
   };
 }
 
-window.ProjUI = { init(h) { H = h; }, renderList, openProject, openArtifact, renderSchedules, ST_ICON, KIND_ICON, ago };
+window.ProjUI = { init(h) { H = h; }, renderList, renderImport, openProject, openArtifact, renderSchedules, ST_ICON, KIND_ICON, ago };
 })();

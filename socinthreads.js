@@ -120,6 +120,16 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
     while (threads.size > P.LIMITS.threads && extra.length) { const x = extra.shift(); if (x.status !== 'working' && x.status !== 'waiting') threads.delete(x.id); else break; }
     persist(); return th;
   }
+  /** Luồng đã xong, nạp sẵn tin nhắn (cuộc trò chuyện nhập từ AI khác) để nhắn tiếp. */
+  function adopt(o) {
+    const msgs = Array.isArray(o.messages) ? o.messages : [];
+    const lastA = [...msgs].reverse().find((m) => m.role === 'assistant');
+    const th = P.cleanThread({ id: P.rid('t'), title: o.title, projectId: o.projectId, task: o.task || o.title, via: o.via || 'import', status: 'done', messages: msgs, result: lastA ? AI.textOf(lastA).slice(0, 6000) : '', summary: String(o.summary || '').slice(0, 400), createdAt: o.createdAt || now(), updatedAt: o.updatedAt || now() });
+    threads.set(th.id, th);
+    const extra = [...threads.values()].sort((a, b) => a.updatedAt - b.updatedAt);
+    while (threads.size > P.LIMITS.threads && extra.length) { const x = extra.shift(); if (x.status !== 'working' && x.status !== 'waiting' && x.id !== th.id) threads.delete(x.id); }
+    persist(); return th;
+  }
   function start(o) { const th = create(o); if (o.flowRun) th.flowRun = o.flowRun; turn(th, o.flowRun ? '' : th.task).catch(() => {}); return th; }
   const getT = (id) => threads.get(String(id || '')) || bad('Không thấy luồng', 404);
   function message(id, text, mode) {
@@ -241,6 +251,6 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
       return json(res, 404, { error: 'not found' }), true;
     } catch (e) { return json(res, e.code === 404 ? 404 : 400, { error: String(e.message || e) }), true; }
   };
-  Object.assign(handler, { tick, start, message, decide, stop, threads, reports: () => reports, schedules, saveSchedule, runSchedule, brief });
+  Object.assign(handler, { tick, start, adopt, message, decide, stop, threads, reports: () => reports, schedules, saveSchedule, runSchedule, brief });
   return handler;
 };

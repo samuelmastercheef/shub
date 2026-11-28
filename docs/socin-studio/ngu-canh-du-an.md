@@ -33,5 +33,24 @@ Ngân sách ngữ cảnh dự án: 3.800 ký tự (AI Socin), 2.400 ký tự (mo
 - `create_agent`: tạo agent bằng lời; chỉ giữ lệnh có thật, quyền không vượt quyền của khung chat, gắn dự án hiện tại.
 - Gọi: gõ `@tên agent việc cần làm` (gợi ý khi gõ `@`), hoặc trợ lý tự gọi `ask_agent` khi việc khớp vai trò (danh sách agent nằm trong ngữ cảnh).
 
+## 6. Nhập dự án từ AI khác
+Dự án → **📥 Nhập từ AI khác**. Chỉ đọc file xuất dữ liệu chính thức người dùng tự tải về (không đăng nhập hộ, không gọi API của nền tảng khác):
+
+| Nguồn | Cách lấy file | Socin đọc được |
+|---|---|---|
+| Claude | Cài đặt → Quyền riêng tư → Xuất dữ liệu (ZIP) | `projects.json` (hướng dẫn `prompt_template`, tài liệu), `conversations.json` (kèm nội dung tệp đính kèm), `memories.json` (trí nhớ chung và theo dự án) |
+| ChatGPT | Cài đặt → Kiểm soát dữ liệu → Xuất dữ liệu (ZIP) | `conversations.json`: đi đúng nhánh đang hiện, cuộc trong Project (`gizmo_id` "g-p-…") gom thành dự án, hướng dẫn tuỳ chỉnh đi kèm |
+| Gemini | Google Takeout → Hoạt động của tôi → Ứng dụng Gemini (JSON) | `MyActivity.json`: lời hỏi + câu trả lời, các lượt cách nhau dưới 30 phút gom thành một cuộc |
+| Dán tay | Gems, GPTs, Perplexity, Copilot… | tên, hướng dẫn, trí nhớ, tài liệu |
+
+- Xem trước: số dự án, cuộc trò chuyện, số khoá/mật khẩu đã ẩn; chọn dự án (đổi tên được), chọn cuộc trò chuyện (lọc, chọn tất cả), chọn dự án đích cho trò chuyện lẻ.
+- Nhập: hướng dẫn → Hướng dẫn (dài quá 4.000 ký tự thì bản đủ vào Tệp), tài liệu → Tệp, trí nhớ → Trí nhớ, bản ghi trò chuyện → Tệp (tra cứu và trích nguồn được), tối đa 20 cuộc gần nhất → luồng đã xong để nhắn tiếp. Tuỳ chọn AI tóm tắt thành trí nhớ.
+- An toàn: khoá API (OpenAI, Anthropic, AWS, GitHub, Google, Slack, Telegram), JWT, private key, "mật khẩu: …" được thay bằng `[đã ẩn]` ngay khi đọc, trước khi xem trước, lưu hay gửi cho model tóm tắt. Bản đọc chỉ giữ trong bộ nhớ 30 phút.
+- Mã: `importcore.js` (đọc từng định dạng), `socinimport.js` (`/api/import/preview`, `/api/import/commit`), giao diện trong `public/projui.js`. Test: `node importtest.js`.
+
+![Chọn nguồn](nhap/1-nguon.png)
+![Xem trước và chọn](nhap/2-xem-truoc.png)
+![Dự án sau khi nhập](nhap/4-du-an-da-nhap.png)
+
 ## Mã và test
 `public/projcore.js` (lõi thuần, dùng ở trình duyệt và server), `socinproject.js`, `socinthreads.js`, `docextract.js`, `public/projui.js`, phần luồng trong `public/chat.js`. Test: `node projtest.js` (77 mục, không cần mạng, có Ollama giả).
