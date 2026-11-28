@@ -363,6 +363,10 @@ const cotichHandle = require('./cotich')({ cfg, json });
 const aiHandle = require('./socinai')({ WS, cfg, json, body, ROOT });
 const flowHandle = require('./socinflow')({ WS, json, body, ai: aiHandle });
 const codeHandle = require('./socincode')({ WS, json, body });
+// Ngữ cảnh dự án kiểu Claude (hướng dẫn, trí nhớ, tệp, artifacts), luồng chạy song song và việc định kỳ
+const projHandle = require('./socinproject')({ WS, json, ai: aiHandle });
+aiHandle.proj = projHandle; aiHandle.projectContext = projHandle.contextFor;
+const threadHandle = require('./socinthreads')({ WS, json, body, ai: aiHandle, proj: projHandle, flow: flowHandle });
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   // Chặn truy cập từ trang web lạ / DNS rebinding: chỉ nhận Host và Origin là local
@@ -383,6 +387,8 @@ const server = http.createServer(async (req, res) => {
     if (await aiHandle(req, res, u)) return;
     if (await flowHandle(req, res, u)) return;
     if (await codeHandle(req, res, u)) return;
+    if (await projHandle(req, res, u)) return;
+    if (await threadHandle(req, res, u)) return;
     if (u.pathname === '/api/apps') {
       const out = await Promise.all(APPS.map(async (a) => ({ id: a.id, name: a.name, icon: a.icon, type: a.type, desc: a.desc, canStart: !!startCmdOf(a), ...(await appStatus(a)) })));
       return json(res, 200, { apps: out });

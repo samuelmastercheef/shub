@@ -9,6 +9,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const AI = require('./public/aicore.js');
+const ProjCore = require('./public/projcore.js');
 const CodeCore = require('./public/codecore.js');
 const { socinBase } = require('./socinurl.js');
 const mcpClients = require('./mcpclient.js');
@@ -118,7 +119,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
     const own = TOOLS.filter((t) => t.plugin !== 'socin' || socinLink()).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, access: t.access, plugin: t.plugin }));
     return withMcp ? [...own, ...(await mcp.allTools()).map((t) => ({ ...t, plugin: 'mcp:' + t.server }))] : own;
   }
-  async function callTool(name, args, { confirmed, mode = 'edit', via = 'chat' } = {}) {
+  async function callTool(name, args, { confirmed, mode = 'edit', via = 'chat', ctx = {} } = {}) {
     const t = BY.get(name);
     if (!t && /^mcp_/.test(name) && via === 'chat') {
       const def = (await mcp.allTools()).find((x) => x.name === name);
@@ -131,7 +132,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
     if (!AI.allowedBy(mode, t.access)) return { text: `Quyền hiện tại chưa cho phép lệnh ${name}.`, isError: true };
     if (AI.needsAsk(t.access) && !confirmed) return { text: 'Lệnh này cần người dùng đồng ý trước.', isError: true };
     try {
-      const r = await t.run(args && typeof args === 'object' ? args : {});
+      const r = await t.run(args && typeof args === 'object' ? args : {}, { ...(ctx && typeof ctx === 'object' ? ctx : {}), mode, via });
       return typeof r === 'string' ? { text: r } : r;
     } catch (e) { return { text: String(e.message || e), isError: true }; }
   }
@@ -298,7 +299,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
 
   // ---------- lưu trữ ----------
   const chats = () => AI.cleanChats(rj(F.chats, []));
-  const projects = () => AI.cleanProjects(rj(F.projects, []));
+  const projects = () => ProjCore.cleanProjects(rj(F.projects, []));
 
   // ---------- HTTP ----------
   const MAXB = 12 * 1024 * 1024;
@@ -324,7 +325,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
     const r = u.pathname.slice(8); const post = req.method === 'POST';
     try {
       if (r === 'tools') return json(res, 200, { tools: await allTools(true) }), true;
-      if (r === 'call' && post) { const b = await bigBody(req); return json(res, 200, await callTool(String(b.name || ''), b.input || {}, { confirmed: !!b.confirmed, mode: ['read', 'edit', 'full'].includes(b.mode) ? b.mode : 'edit' })), true; }
+      if (r === 'call' && post) { const b = await bigBody(req); const c = b.ctx && typeof b.ctx === 'object' ? { projectId: String(b.ctx.projectId || '').slice(0, 40), chatId: String(b.ctx.chatId || '').slice(0, 40) } : {}; return json(res, 200, await callTool(String(b.name || ''), b.input || {}, { confirmed: !!b.confirmed, mode: ['read', 'edit', 'full'].includes(b.mode) ? b.mode : 'edit', ctx: c })), true; }
       if (r === 'account') return json(res, 200, await account()), true;
       // Đăng nhập bằng tên + mật khẩu Socin: máy chủ cấp khoá S Creator riêng cho máy này. Mật khẩu không lưu lại.
       if (r === 'login' && post) {
@@ -359,7 +360,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
       if (r === 'chats' && !post) return json(res, 200, { chats: chats() }), true;
       if (r === 'chats' && post) { const b = await bigBody(req); wj(F.chats, AI.cleanChats(b.chats)); return json(res, 200, { ok: true }), true; }
       if (r === 'projects' && !post) return json(res, 200, { projects: projects() }), true;
-      if (r === 'projects' && post) { const b = await body(req); wj(F.projects, AI.cleanProjects(b.projects)); return json(res, 200, { ok: true, projects: projects() }), true; }
+      if (r === 'projects' && post) { const b = await bigBody(req); if (handler.proj) handler.proj.saveFromBrowser(b.projects); else wj(F.projects, ProjCore.cleanProjects(b.projects)); return json(res, 200, { ok: true, projects: projects() }), true; }
       // model trên máy
       if (r === 'llm') return json(res, 200, await llmStatus()), true;
       if (r === 'llm/config' && post) { const b = await body(req); wj(F.llm, AI.cleanLlmConfig({ ...llmCfg(), ...b })); return json(res, 200, await llmStatus()), true; }
@@ -387,6 +388,8 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
     } catch (e) { return json(res, [401, 409, 413, 429, 502].includes(e.code) ? e.code : 400, { error: String(e.message || e) }), true; }
   };
   handler.onListen = (port) => { try { wj(F.run, { url: `http://127.0.0.1:${port}/mcp`, pid: process.pid }, 0o600); } catch {} };
+  /** Ngân sách ngữ cảnh dự án: model nhỏ trên máy (chế độ Trên máy, hoặc chưa đăng nhập Socin) thì gọn hơn. */
+  handler.budget = () => (llmCfg().mode === 'local' || !socinLink() ? 'small' : 'large');
   handler.callTool = callTool; handler.allTools = allTools; handler.ask = ask; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
   return handler;
 };

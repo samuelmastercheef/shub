@@ -69,7 +69,7 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
     if (!r.ok) throw new Error(r.error || 'Không hỏi được model');
     return { text: textOf(r.content), engine: r.engine };
   }
-  async function toolDefs() { return (await ai.allTools(true)).filter((t) => t.plugin !== 'flow'); }
+  async function toolDefs() { return (await ai.allTools(true)).filter((t) => t.plugin !== 'flow' && t.plugin !== 'thread'); }
 
   /** Chạy lệnh trong flow/agent: kiểm quyền theo mode, lệnh lớn thì chờ duyệt. */
   async function runToolStep(run, step, name, args, mode, who) {
@@ -81,7 +81,7 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
       if (d !== 'ok') return { text: 'Người dùng đã từ chối lệnh này.', isError: true };
     }
     const call = { name, title: def.title || name, input: args, at: now() }; step.calls = [...(step.calls || []), call]; persistRuns();
-    const r = await ai.callTool(name, args, { confirmed: true, mode, via: 'chat' });
+    const r = await ai.callTool(name, args, { confirmed: true, mode, via: 'chat', ctx: { projectId: run.projectId || '' } });
     call.ok = !r.isError; call.out = String(r.text || '').slice(0, 1500); persistRuns();
     return r;
   }
@@ -92,8 +92,13 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
     let tools = FC.agentTools(agent, all, AI.allowedBy);
     const flows = agent.flows.map(getFlow).filter(Boolean);
     if (flows.length && depth < 2) tools = [...tools, { name: 'run_flow', title: 'Chạy flow', access: 'edit', description: `Chạy một flow được gắn cho agent này. Có: ${flows.map((f) => `${f.id} (${f.name})`).join(', ')}.`, inputSchema: { type: 'object', properties: { flow: { type: 'string', description: 'id flow' }, input: { type: 'string', description: 'dữ liệu vào' } }, required: ['flow'] } }];
-    const proj = agent.projectId ? (ai.projects ? ai.projects() : []).find((p) => p.id === agent.projectId) : null;
-    const context = FC.agentContext(agent, proj ? AI.contextText({ project: proj }) : '') ;
+    // Ngữ cảnh dự án kiểu Claude (hướng dẫn, trí nhớ, đoạn tệp khớp việc được giao) qua socinproject; bản cũ thì hướng dẫn + ghi chú.
+    let projText = '';
+    if (agent.projectId) {
+      if (ai.projectContext) projText = (await ai.projectContext(agent.projectId, task, { budget: agent.model === 'local' ? 'small' : ai.budget ? ai.budget() : 'large' })).text;
+      else { const proj = (ai.projects ? ai.projects() : []).find((p) => p.id === agent.projectId); projText = proj ? AI.contextText({ project: proj }) : ''; }
+    }
+    const context = FC.agentContext(agent, projText);
     const apiTools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
     let engine = '';
     const res = await AI.runTurn([{ role: 'user', content: [{ type: 'text', text: task }] }], {
@@ -188,7 +193,7 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
 
   /** Giao việc thẳng cho agent (không qua flow). */
   async function execAgent(agent, task, { via = 'tay', run: given } = {}) {
-    const run = given || newRun({ kind: 'agent', agentId: agent.id, title: agent.name, icon: agent.icon, via, input: String(task).slice(0, 20000) });
+    const run = given || newRun({ kind: 'agent', agentId: agent.id, projectId: agent.projectId, title: agent.name, icon: agent.icon, via, input: String(task).slice(0, 20000) });
     const step = { id: 'agent', name: agent.name, type: 'agent', agent: agent.name, status: 'running', startedAt: now() }; run.steps.push(step); persistRuns();
     try {
       const text = await runAgent(run, step, agent, run.input, 0);
@@ -201,7 +206,7 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
   async function start(kind, target, input, via, waitMs = 0) {
     const run = kind === 'flow'
       ? newRun({ kind: 'flow', flowId: target.id, title: target.name, icon: target.icon, via, input: String(input || '').slice(0, 20000) })
-      : newRun({ kind: 'agent', agentId: target.id, title: target.name, icon: target.icon, via, input: String(input || '').slice(0, 20000) });
+      : newRun({ kind: 'agent', agentId: target.id, projectId: target.projectId, title: target.name, icon: target.icon, via, input: String(input || '').slice(0, 20000) });
     const p = (kind === 'flow' ? execFlow(target, input, { via, run }) : execAgent(target, input, { via, run })).catch((e) => { run.status = 'error'; run.error = e.message; run.endedAt = now(); persistRuns(); });
     if (waitMs) await Promise.race([p, new Promise((r) => setTimeout(r, waitMs)), new Promise((r) => { const t = setInterval(() => { if (run.status === 'waiting') { clearInterval(t); r(); } }, 200); p.finally(() => clearInterval(t)); })]);
     return run;
@@ -229,8 +234,21 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
       async run({ flow, input }) { const f = findFlow(flow); if (!f) return { text: `Không thấy flow "${flow}". Dùng list_flows.`, isError: true }; const r = await start('flow', f, input || '', 'chat', 90000); return { text: summary(r), isError: r.status === 'error' }; } },
     { name: 'list_agents', title: 'Danh sách agent', access: 'read', plugin: 'flow', description: 'Các agent đã tạo trong menu Agent: id, tên, vai trò, model, quyền, lệnh được phép, flow gắn kèm.', inputSchema: { type: 'object', properties: {} },
       async run() { return JSON.stringify(agents().map((a) => ({ id: a.id, name: a.name, role: a.role, model: a.model, mode: a.mode, tools: a.tools.length ? a.tools : 'mọi lệnh hợp quyền', flows: a.flows })), null, 1).slice(0, 12000); } },
-    { name: 'ask_agent', title: 'Giao việc cho agent', access: 'edit', plugin: 'flow', description: 'Giao một việc cho agent (theo id hoặc tên, xem list_agents); agent tự gọi lệnh trong phạm vi quyền của nó rồi trả kết quả.', inputSchema: { type: 'object', properties: { agent: { type: 'string', description: 'id hoặc tên agent' }, task: { type: 'string', description: 'việc cần làm' } }, required: ['agent', 'task'] },
+    { name: 'ask_agent', title: 'Giao việc cho agent', access: 'edit', plugin: 'flow', description: 'Giao một việc cho agent (theo id hoặc tên, xem list_agents hoặc mục "Agent có sẵn" trong ngữ cảnh); agent tự gọi lệnh trong phạm vi quyền của nó rồi trả kết quả. Tự giao khi việc khớp vai trò của một agent, hoặc khi người dùng gọi @tên agent.', inputSchema: { type: 'object', properties: { agent: { type: 'string', description: 'id hoặc tên agent' }, task: { type: 'string', description: 'việc cần làm' } }, required: ['agent', 'task'] },
       async run({ agent, task }) { const a = findAgent(agent); if (!a) return { text: `Không thấy agent "${agent}". Dùng list_agents.`, isError: true }; const r = await start('agent', a, task || '', 'chat', 120000); return { text: summary(r), isError: r.status === 'error' }; } },
+    { name: 'agent_create', title: 'Tạo agent', access: 'edit', plugin: 'flow',
+      description: 'Tạo agent mới ngay trong chat khi người dùng muốn có một tác tử làm lặp lại một loại việc (ví dụ "tạo agent theo dõi VPS"). Chọn lệnh được phép tối thiểu đủ dùng (tên lệnh lấy từ danh sách lệnh hiện có), quyền thấp nhất đủ dùng. Sau khi tạo, giao việc bằng ask_agent hoặc người dùng gõ @tên.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' }, icon: { type: 'string', description: 'một emoji' }, role: { type: 'string', description: 'vai trò một câu' }, instructions: { type: 'string', description: 'hướng dẫn làm việc, quy tắc' }, tools: { type: 'array', items: { type: 'string' }, description: 'tên lệnh được phép (rỗng = mọi lệnh hợp quyền)' }, mode: { type: 'string', enum: ['read', 'edit', 'full'] }, model: { type: 'string', enum: ['auto', 'socin', 'local'] } }, required: ['name', 'role'] },
+      async run(a, ctx = {}) {
+        const rank = { read: 0, edit: 1, full: 2 }; const cap = ctx.mode && rank[ctx.mode] !== undefined ? ctx.mode : 'edit';
+        const mode = rank[a.mode] !== undefined && rank[a.mode] <= rank[cap] ? a.mode : rank[cap] < 1 ? cap : 'read';
+        const names = new Set((await toolDefs()).map((t) => t.name));
+        const list = agents(); if (list.length >= FC.LIMITS.agents) return { text: `Đã đủ ${FC.LIMITS.agents} agent, xoá bớt ở menu Agent.`, isError: true };
+        if (list.some((x) => FC.norm(x.name) === FC.norm(a.name))) return { text: `Đã có agent tên "${a.name}". Dùng ask_agent để giao việc.`, isError: true };
+        const ag = FC.cleanAgent({ name: a.name, icon: a.icon, role: a.role, instructions: a.instructions, tools: (Array.isArray(a.tools) ? a.tools : []).filter((n) => names.has(n)), mode, model: a.model, projectId: ctx.projectId || '', updated: now() });
+        wj(F.agents, [ag, ...list]);
+        return { text: `Đã tạo agent "${ag.name}" (id ${ag.id}, quyền ${FC.MODES[ag.mode]}, ${ag.tools.length ? ag.tools.length + ' lệnh' : 'mọi lệnh hợp quyền'}${ag.projectId ? ', dùng ngữ cảnh dự án' : ''}). Giao việc bằng ask_agent hoặc gõ @${ag.name}. Sửa ở menu Agent.`, meta: { agent: { id: ag.id, name: ag.name, icon: ag.icon } } };
+      } },
   ]);
 
   // ---------- HTTP ----------
@@ -276,5 +294,6 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
     } catch (e) { return json(res, e.code === 404 ? 404 : 400, { error: String(e.message || e) }), true; }
   };
   handler.tick = tick; handler.execFlow = execFlow; handler.execAgent = execAgent; handler.runs = runs;
+  Object.assign(handler, { listFlows, getFlow, findFlow, findAgent, decide, stopRun });
   return handler;
 };
