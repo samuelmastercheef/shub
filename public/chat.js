@@ -182,12 +182,13 @@ function renderMsgs() {
   if (!c || !c.messages.length) { box.innerHTML = th ? `<div class="thinking">${th.queued ? 'Luồng đang xếp hàng (đã đủ số luồng chạy cùng lúc)…' : 'Luồng đang bắt đầu…'}</div>` : helloHtml(); if (!th) bindHello(); return; }
   const results = new Map();
   for (const m of c.messages) if (m.role === 'user') for (const b of m.content) if (b.type === 'tool_result') results.set(b.tool_use_id, b);
-  let html = '';
+  let html = ''; let pend = []; let anySrc = false;
   const lastAi = [...c.messages.keys()].reverse().find((i) => c.messages[i].role === 'assistant');
   c.messages.forEach((m, idx) => {
     if (m.role === 'user') {
       const parts = m.content.filter((b) => b.type !== 'tool_result');
       if (!parts.length) return;
+      pend = [];
       if (th && idx === 0) { html += `<div class="thrtask"><b>Việc của luồng</b>${md(A.textOf(m))}</div>`; return; }
       html += `<div class="msg-user">${parts.map((b) => b.type === 'image' ? `<img src="data:${esc(b.source.media_type)};base64,${b.source.data}" alt="">` : esc(b.text)).join('')}</div>`;
       return;
@@ -198,9 +199,10 @@ function renderMsgs() {
       else if (b.type === 'text' && b.report && b.report.routed) html += `<div class="md routed">${md(b.text)} <a data-thr="${esc(b.report.threadId)}">Mở luồng ↗</a></div>`;
       else if (b.type === 'text' && b.report) html += reportHtml(b);
       else if (b.type === 'text') html += `<div class="md">${md(b.text)}</div>`;
-      else if (b.type === 'tool_use') html += toolHtml(b, results.get(b.id));
+      else if (b.type === 'tool_use') { html += toolHtml(b, results.get(b.id)); pend.push(...sourcesOf(b, results.get(b.id))); }
     }
-    if (idx === lastAi && !busy && !th) html += `<div class="actions"><a data-act="copy">Sao chép</a><a data-act="retry">Hỏi lại</a></div>`;
+    if (m.content.some((b) => b.type === 'text') && !m.content.some((b) => b.type === 'tool_use') && pend.length) { html += sourcesHtml(pend); pend = []; anySrc = true; }
+    if (idx === lastAi && !busy && !th) html += `<div class="actions"><a data-act="copy">Sao chép</a><a data-act="retry">Hỏi lại</a>${S.account.linked ? `<a data-act="learn" title="Nhờ Socin AI soạn đề xuất lưu điều dùng lại được vào kho tri thức (admin duyệt trước)">📚 Đề xuất lưu</a>` : ''}</div>`;
     html += '</div>';
   });
   if (busy) html += `<div class="thinking">${th ? (th.queued ? 'Luồng đang xếp hàng…' : 'Luồng đang làm…') : S.running ? 'Đang chạy: ' + esc(S.running) : 'Socin AI đang nghĩ…'}</div>`;
@@ -215,7 +217,23 @@ function renderMsgs() {
   if (th) { const sc0 = $('scroll'); sc0.scrollTop = sc0.scrollHeight; return; }
   box.querySelectorAll('[data-act=copy]').forEach((el) => { el.onclick = () => { const m = c.messages[lastAi]; navigator.clipboard?.writeText(A.textOf(m)); el.textContent = 'Đã chép'; }; });
   box.querySelectorAll('[data-act=retry]').forEach((el) => { el.onclick = retry; });
+  box.querySelectorAll('[data-act=learn]').forEach((el) => { el.onclick = () => send('Từ câu trả lời trên, hãy chọn điều dùng lại được lâu dài (cách làm, luật, thông số) và soạn thành một đề xuất tri thức ngắn, viết lại bằng lời của bạn, kèm sources là các trang đã đọc. Gửi bằng knowledge_propose (mình sẽ bấm Cho phép). Nếu không có gì đáng lưu thì nói vậy.'); });
+  void anySrc;
   const sc = $('scroll'); sc.scrollTop = sc.scrollHeight;
+}
+/** Nguồn web trong kết quả lệnh web_search ("[1] tiêu đề — địa chỉ") và web_read ("Nguồn: tiêu đề — địa chỉ"). */
+function sourcesOf(b, r) {
+  if (!r || r.is_error || (b.name !== 'web_search' && b.name !== 'web_read')) return [];
+  const t = r.content.filter((x) => x.type === 'text').map((x) => x.text).join('\n'); const out = [];
+  const re = b.name === 'web_search' ? /^\[(\d+)\] (.+?) — (https?:\/\/\S+)/gm : /^Nguồn: (.+?) — (https?:\/\/\S+)/m;
+  if (b.name === 'web_search') for (const m of t.matchAll(re)) out.push({ title: m[2], url: m[3] });
+  else { const m = re.exec(t); if (m) out.push({ title: m[1], url: m[2] }); }
+  return out;
+}
+function sourcesHtml(list) {
+  const seen = new Set(); const u = list.filter((x) => !seen.has(x.url) && seen.add(x.url)).slice(0, 12);
+  const site = (x) => { try { return new URL(x.url).hostname.replace(/^www\./, ''); } catch { return x.url; } };
+  return `<div class="srcs"><span class="mut sm">🌐 Nguồn</span>${u.map((x, i) => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="${esc(x.title)}"><b>${i + 1}</b>${esc(site(x))}</a>`).join('')}</div>`;
 }
 function toolHtml(b, r) {
   const st = !r ? (S.busy ? 'run' : '') : r.is_error ? 'err' : 'ok';

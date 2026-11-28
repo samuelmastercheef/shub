@@ -291,6 +291,7 @@ async function renderAgents(el, openId) {
   el.innerHTML = `<div class="page"><div class="pagein">
     <div class="row"><p class="mut" style="margin:0;flex:1">Mỗi agent có vai trò, hướng dẫn riêng, model (AI Socin hoặc trên máy), mức quyền và danh sách lệnh được dùng. Agent làm việc trong bước <b>Agent</b> của flow, khi bạn giao việc trực tiếp, hoặc khi trợ lý chat nhờ.</p><button class="cta" id="agNew">＋ Agent mới</button></div>
     <div class="fx-ai" style="margin:4px 0 6px"><input id="agAsk" placeholder="✨ Mô tả agent bạn cần, ví dụ: agent theo dõi VPS, thấy ổ đĩa đầy thì báo và chờ mình duyệt dọn rác"><button class="cta" id="agAskGo">AI tạo agent</button></div>
+    <div class="fx-ai fx-link" style="margin:0 0 6px"><input id="agLink" placeholder="🔗 Nhập agent/skill từ link: SKILL.md hoặc thư mục skill trên GitHub, gist, trang mẫu prompt agent"><button class="ghost" id="agLinkGo">Nhập từ link</button></div>
     <div class="cards">${agentsCache.map((a) => `<div class="pcard fx-card" data-ag="${esc(a.id)}"><div class="hd"><span class="ic">${esc(a.icon)}</span><b>${esc(a.name)}</b></div><p>${esc(a.role || 'Chưa có vai trò')}</p>
       <div class="ft"><span class="tag">${FC.MODELS[a.model]}</span><span class="tag">${FC.MODES[a.mode]}</span><span class="tag">${a.tools.length ? a.tools.length + ' lệnh' : 'mọi lệnh hợp quyền'}</span>${a.flows.length ? `<span class="tag">${a.flows.length} flow</span>` : ''}</div></div>`).join('') || '<p class="mut">Chưa có agent. Tạo mới hoặc dùng mẫu bên dưới.</p>'}</div>
     <h2>Mẫu agent</h2>
@@ -303,11 +304,25 @@ async function renderAgents(el, openId) {
   el.querySelectorAll('[data-ag]').forEach((c) => { c.onclick = () => openAgent(el, agentsCache.find((a) => a.id === c.dataset.ag)); });
   el.querySelectorAll('[data-tpl]').forEach((c) => { c.onclick = () => openAgent(el, { id: '', flows: [], projectId: '', maxSteps: 8, model: 'auto', ...tpl[+c.dataset.tpl] }); });
   const agAsk = async () => { const v = el.querySelector('#agAsk').value.trim(); if (!v) return toast('Mô tả agent cần tạo', 1); const b = el.querySelector('#agAskGo'); b.disabled = true; b.textContent = 'AI đang tạo…'; try { await H.loadTools(); const r = await H.api('POST', '/api/flow/agents/suggest', { request: v }); if (r.error) throw new Error(r.error); openAgent(el, r.agent); toast('AI đã đề xuất agent. Xem lại rồi bấm Lưu.'); } catch (e) { toast(e.message, 1); } b.disabled = false; b.textContent = 'AI tạo agent'; };
+  const agLink = async () => { const v = el.querySelector('#agLink').value.trim(); if (!v) return toast('Dán địa chỉ skill hoặc mẫu prompt', 1); const b = el.querySelector('#agLinkGo'); b.disabled = true; b.textContent = 'Đang đọc…'; try { await H.loadTools(); const r = await H.api('POST', '/api/flow/agents/import', { url: v }); if (r.error) throw new Error(r.error); openAgent(el, r.agent, r); toast('Đã đọc xong. Xem bản nháp rồi bấm Lưu.'); } catch (e) { toast(e.message, 1); } b.disabled = false; b.textContent = 'Nhập từ link'; };
+  el.querySelector('#agLinkGo').onclick = agLink; el.querySelector('#agLink').onkeydown = (e) => { if (e.key === 'Enter') agLink(); };
   el.querySelector('#agAskGo').onclick = agAsk; el.querySelector('#agAsk').onkeydown = (e) => { if (e.key === 'Enter') agAsk(); };
   el.querySelectorAll('#agRuns [data-run]').forEach((li) => { li.onclick = () => showRunBox(el, li.dataset.run); });
   void flows;
 }
-async function openAgent(el, a0) {
+/** Thẻ đầu trang khi agent vừa nhập từ link: nguồn, lệnh giữ/bỏ, cảnh báo, gửi vào thư viện skill. */
+function importBanner(a, imp) {
+  if (!imp && !a.source) return '';
+  if (!imp) return `<div class="ag-imp"><span>🔗 Nhập từ <a href="${esc(a.source)}" target="_blank" rel="noopener">${esc(a.source.replace(/^https?:\/\//, '').slice(0, 70))}</a></span></div>`;
+  const w = imp.warnings || [];
+  return `<div class="ag-imp ${w.length ? 'warn' : ''}"><div><b>${imp.kind === 'skill' ? '🧩 Skill' : '🤖 Mẫu prompt'} nhập từ <a href="${esc(imp.source.url)}" target="_blank" rel="noopener">${esc((imp.source.url || '').replace(/^https?:\/\//, '').slice(0, 70))}</a></b> · bản nháp, <u>chưa lưu</u>. Xem và sửa rồi bấm <b>Lưu agent</b>.</div>
+    <ul>${imp.kept.length ? `<li>✓ Giữ ${imp.kept.length} lệnh có sẵn trong Socin: ${imp.kept.map((n) => `<code>${esc(n)}</code>`).join(' ')}${(imp.aiPicked || []).length ? ` (AI chọn thêm ${imp.aiPicked.length})` : ''}</li>` : '<li>Skill không ghi lệnh nào khớp: agent dùng mọi lệnh hợp quyền, hoặc tự chọn bên dưới.</li>'}
+      ${imp.dropped.length ? `<li>✗ Bỏ ${imp.dropped.length} lệnh Socin không có: ${imp.dropped.map((n) => `<code>${esc(n)}</code>`).join(' ')}</li>` : ''}
+      ${w.map((x) => `<li class="bad">⚠ ${esc(x)}. Đã để quyền Chỉ xem, đọc kỹ hướng dẫn trước khi lưu.</li>`).join('')}
+      ${imp.exists ? '<li class="bad">⚠ Đã có agent cùng tên, đổi tên nếu muốn giữ cả hai.</li>' : ''}</ul>
+    <div class="row"><span class="mut sm">Muốn Socin AI dùng skill này cho mọi người? Gửi vào thư viện skill: admin Socin duyệt rồi mở PR lên GitHub.</span><span class="flex"></span><button class="ghost sm" id="agPropose">📚 Gửi vào thư viện skill</button></div></div>`;
+}
+async function openAgent(el, a0, imp) {
   stopPoll();
   const a = JSON.parse(JSON.stringify(a0));
   H.head(a.icon + ' ' + a.name, '<a id="agBack">Agent</a>'); document.getElementById('agBack').onclick = () => renderAgents(el);
@@ -316,7 +331,7 @@ async function openAgent(el, a0) {
   const all = H.tools().filter((t) => t.plugin !== 'flow');
   const groups = {}; all.forEach((t) => (groups[groupOf(t)] = groups[groupOf(t)] || []).push(t));
   el.innerHTML = `<div class="page"><div class="pagein ag-wrap">
-    <div class="box form ag-form">
+    <div class="box form ag-form">${importBanner(a, imp)}
       <div class="row" style="flex-wrap:nowrap"><label style="width:80px">Biểu tượng<input id="agIcon" value="${esc(a.icon)}" maxlength="4"></label><label style="flex:1">Tên agent<input id="agName" value="${esc(a.name)}"></label></div>
       <label>Vai trò (một câu)<input id="agRole" value="${esc(a.role)}" placeholder="Ví dụ: Theo dõi VPS và báo sự cố"></label>
       <label>Hướng dẫn chi tiết<textarea id="agIns" rows="5" placeholder="Quy tắc, thứ tự làm việc, cách báo kết quả…">${esc(a.instructions)}</textarea></label>
@@ -341,6 +356,13 @@ async function openAgent(el, a0) {
   const collect = () => ({ ...a, icon: $('agIcon').value, name: $('agName').value, role: $('agRole').value, instructions: $('agIns').value, model: $('agModel').value, mode: $('agMode').value, maxSteps: +$('agSteps').value || 8, projectId: $('agProj').value, tools: [...el.querySelectorAll('#agTools input:checked')].map((i) => i.value), flows: [...el.querySelectorAll('[data-flow]:checked')].map((i) => i.value) });
   const save = async () => { const r = await H.api('POST', '/api/flow/agents/save', { agent: collect() }); if (r.error) throw new Error(r.error); Object.assign(a, r.agent); agentsCache = r.agents; $('agSaved').textContent = 'Đã lưu ' + new Date().toLocaleTimeString('vi-VN'); H.head(a.icon + ' ' + a.name, '<a id="agBack">Agent</a>'); document.getElementById('agBack').onclick = () => renderAgents(el); return a; };
   $('agSave').onclick = () => save().catch((e) => toast(e.message, 1));
+  if ($('agPropose')) $('agPropose').onclick = async () => {
+    const c = collect(); const b = $('agPropose'); b.disabled = true;
+    try {
+      const r = await H.api('POST', '/api/ai/call', { name: 'knowledge_propose', confirmed: true, mode: 'full', input: { type: 'skill', title: c.name, summary: (c.role || c.name).slice(0, 300), body: imp.body || c.instructions, domain: 'studio', sources: [imp.source.url].filter(Boolean), note: `Nhập từ link trong Socin Studio (${imp.kind}). Lệnh Socin dùng: ${c.tools.join(', ') || 'mọi lệnh hợp quyền'}.` } });
+      if (r.isError) throw new Error(r.text); toast(r.text); b.textContent = '✓ Đã gửi vào hàng chờ';
+    } catch (e) { toast(e.message, 1); b.disabled = false; }
+  };
   if ($('agDel')) $('agDel').onclick = async () => { if (!confirm(`Xoá agent "${a.name}"? Flow đang dùng agent này sẽ báo lỗi ở bước Agent.`)) return; await H.api('POST', '/api/flow/agents/delete', { id: a.id }); renderAgents(el); };
   const hist = async () => { if (!a.id) { $('agHist').innerHTML = '<li class="mut">Lưu agent để giao việc.</li>'; return; } const rs = (await H.api('GET', '/api/flow/runs?agent=' + encodeURIComponent(a.id)).catch(() => ({ runs: [] }))).runs; $('agHist').innerHTML = rs.map(runRow).join('') || '<li class="mut">Chưa có.</li>'; el.querySelectorAll('#agHist [data-run]').forEach((li) => { li.onclick = () => { $('agRunBox').hidden = false; watchRun($('agRunBox'), li.dataset.run); }; }); };
   $('agRun').onclick = async () => {
