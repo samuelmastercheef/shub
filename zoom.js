@@ -127,7 +127,7 @@ module.exports = function init({ WS, cfg, json, body }) {
     if (s.chromePath) env.CHROME_PATH = s.chromePath; else delete env.CHROME_PATH;
     delete env.ZOOM_FAKE; delete env.ZOOM_FAKE_OPTS; // S Hub không bao giờ chạy chế độ giả lập với Socin thật
     stopping = false; startedAt = Date.now(); clearTimeout(restartTimer);
-    const p = spawn(process.execPath, ['worker.mjs'], { cwd: wdir(s), env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, ['worker.mjs'], { cwd: wdir(s), env: process.versions.electron ? { ...env, ELECTRON_RUN_AS_NODE: '1' } : env, stdio: ['ignore', 'pipe', 'pipe'] });
     proc = p; log('shub', `Bật worker ${env.WORKER_ID} → ${env.SOCIN_URL} bằng ${via} (pid ${p.pid})`);
     p.stdout.on('data', (d) => log('worker', d)); p.stderr.on('data', (d) => log('worker', d));
     p.on('error', (e) => log('shub', 'Không chạy được worker: ' + e.message));

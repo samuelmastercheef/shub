@@ -7,6 +7,11 @@ const os = require('os');
 const { spawn, spawnSync } = require('child_process');
 
 const ROOT = __dirname;
+// Chạy trong app desktop (Electron, desktop/main.js): ELECTRON_RUN_AS_NODE chỉ dành cho tiến trình này.
+// Bỏ khỏi môi trường để lệnh con (Socin Code, kiểm thử repo) không chạy nhầm app Electron khác ở chế độ Node;
+// chỗ nào tự gọi lại process.execPath thì thêm lại biến này (NODE_RUN, zoom.js, socinai.js).
+const NODE_RUN = process.versions.electron ? 'ELECTRON_RUN_AS_NODE=1 ' : '';
+delete process.env.ELECTRON_RUN_AS_NODE;
 const expand = (p) => p.replace(/^~(?=$|\/)/, os.homedir());
 let cfg = { apps: null, port: 4777, workspace: '~/TestHubWorkspace', githubToken: '', owner: '', timeoutMinutes: 10 };
 try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(process.env.SHUB_CONFIG || path.join(ROOT, 'config.json'), 'utf8')) }; } catch {}
@@ -332,7 +337,7 @@ function buildHubCmdForDir(d) {
   let pkg = null; try { pkg = JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8')); } catch {}
   const deps = pkg && Object.keys({ ...pkg.dependencies }).length ? '([ -d node_modules ] || npm install) && ' : '';
   if (pkg && pkg.scripts && pkg.scripts.start) return `${cd}${deps}npm start${log}`;
-  for (const f of ['server.js', 'index.js', 'app.js']) if (isFile(path.join(d, f))) return `${cd}${deps}${shq(process.execPath)} ${f}${log}`;
+  for (const f of ['server.js', 'index.js', 'app.js']) if (isFile(path.join(d, f))) return `${cd}${deps}${NODE_RUN}${shq(process.execPath)} ${f}${log}`;
   for (const f of ['start.command', 'start.sh']) if (isFile(path.join(d, f))) return `${cd}bash ${f}${log}`;
   return '';
 }
@@ -469,6 +474,7 @@ function listen(port, tries) {
   server.listen(port, '127.0.0.1', () => {
     cfg.port = port;
     aiHandle.onListen(port);
+    if (process.send) try { process.send({ type: 'listening', port, workspace: WS }); } catch {} // app desktop (desktop/main.js) đợi tin này
     console.log(`\nSocin Studio (S Hub) chạy tại http://127.0.0.1:${port}\nWorkspace: ${WS}\n(Giữ cửa sổ này mở. Nhấn Ctrl+C để tắt.)`);
   });
 }

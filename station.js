@@ -12,7 +12,7 @@ const AI = require('./public/aicore.js');
 const C = require('./public/codecore.js');
 const { socinBase } = require('./socinurl.js');
 
-const VERSION = '1.0.0';
+const VERSION = process.env.SOCIN_STUDIO_VERSION || '1.0.0'; // app desktop truyền phiên bản bản cài
 const RANK = { read: 0, edit: 1, full: 2 };
 const ASK_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_SESSIONS = 50;

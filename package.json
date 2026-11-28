@@ -3,6 +3,6 @@
   "version": "1.0.0",
   "description": "Test Hub - tự động test mã nguồn các repo GitHub trên máy local",
   "main": "server.js",
-  "scripts": { "start": "node server.js", "selftest": "node selftest.js" },
+  "scripts": { "start": "node server.js", "selftest": "node selftest.js", "desktop": "cd desktop && npm install && npm start" },
   "optionalDependencies": { "playwright": "^1.48.0" }
 }
