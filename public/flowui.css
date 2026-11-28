@@ -90,3 +90,9 @@
 .ag-t input{width:auto!important;padding:0!important}.ag-t span{flex:1;min-width:0}.ag-t em{font-style:normal;font-size:10.5px;color:var(--mut)}.ag-t.off{opacity:.4}
 .ag-flows{display:flex;flex-direction:column;gap:3px;margin-top:6px}
 @media(max-width:1000px){.fe-main{grid-template-columns:160px 1fr}.fe-ins{display:none}.ag-wrap{grid-template-columns:1fr}}
+
+/* agent nhập từ link */
+.ag-imp{border:1px solid var(--line,#2a3a4a);border-left:4px solid #0B7F8F;border-radius:10px;padding:10px 12px;margin-bottom:10px;background:rgba(11,127,143,.07);font-size:13px}
+.ag-imp.warn{border-left-color:#FFB020;background:rgba(255,176,32,.08)}
+.ag-imp ul{margin:6px 0;padding-left:18px}.ag-imp li{margin:2px 0}.ag-imp li.bad{color:#d9822b}
+.ag-imp code{font-size:12px;padding:1px 5px;border-radius:5px;background:rgba(127,127,127,.15)}

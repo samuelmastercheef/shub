@@ -7,8 +7,9 @@ const fs = require('fs');
 const path = require('path');
 const AI = require('./public/aicore.js');
 const FC = require('./public/flowcore.js');
+const Learn = require('./socinlearn.js');
 
-module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now(), tickMs = 30000 }) {
+module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now(), tickMs = 30000, pageFetch }) {
   const DIR = path.join(WS, 'socin-studio'); const FLOWS = path.join(DIR, 'flows');
   const F = { agents: path.join(DIR, 'agents.json'), runs: path.join(DIR, 'runs.json'), sched: path.join(DIR, 'flow-schedule.json') };
   fs.mkdirSync(FLOWS, { recursive: true });
@@ -227,6 +228,16 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
 
   // ---------- lệnh cho trợ lý chat ----------
   const summary = (r) => r.status === 'done' ? `Flow/agent "${r.title}" chạy xong.\nKết quả:\n${r.result || '(trống)'}` : r.status === 'waiting' ? `"${r.title}" đang chờ bạn duyệt: ${r.pending && r.pending.title}. Mở menu ${r.kind === 'flow' ? 'Flow' : 'Agent'} để bấm Duyệt hoặc Từ chối (lượt ${r.id}).` : r.status === 'running' ? `"${r.title}" đang chạy (lượt ${r.id}). Xem tiến độ ở menu ${r.kind === 'flow' ? 'Flow' : 'Agent'}.` : `"${r.title}" dừng: ${r.error || r.status}`;
+  /** Nhập agent/skill từ link hoặc chữ dán: đọc, chuyển thành bản nháp agent (chưa lưu). useAi: nhờ model chọn thêm lệnh khi skill không ghi allowed-tools. */
+  async function importDraft({ url, text, useAi }) {
+    const tools = await toolDefs(); let src = { title: '', url: '' }, raw = String(text || '');
+    if (!raw.trim()) { if (!url) bad('Dán địa chỉ (SKILL.md trên GitHub, trang mẫu prompt) hoặc nội dung'); const p = await Learn.readLink(url, pageFetch); src = { title: p.title, url: p.url }; raw = p.text; }
+    let d = Learn.draftAgent(raw, tools, src);
+    if (useAi && !d.kept.length) { try { const out = await askText(Learn.pickToolsPrompt(d, tools), 'Bạn chọn lệnh cho agent. Chỉ trả JSON.', 'auto'); d = Learn.applyPicked(d, out.text, tools); } catch { /* không có model: giữ bản không AI */ } }
+    const exists = agents().some((x) => FC.norm(x.name) === FC.norm(d.agent.name));
+    return { ...d, source: src, exists, body: Learn.frontmatter(raw).body.trim().slice(0, 20000), agent: { ...FC.cleanAgent({ ...d.agent, id: undefined, source: src.url }), id: '' } };
+  }
+
   ai.register([
     { name: 'list_flows', title: 'Danh sách flow', access: 'read', plugin: 'flow', description: 'Các flow (quy trình tự động) đã thiết kế trong menu Flow của Socin Studio: id, tên, mô tả, số bước, lịch chạy.', inputSchema: { type: 'object', properties: {} },
       async run() { return JSON.stringify(listFlows().map(brief), null, 1).slice(0, 12000); } },
@@ -236,6 +247,11 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
       async run() { return JSON.stringify(agents().map((a) => ({ id: a.id, name: a.name, role: a.role, model: a.model, mode: a.mode, tools: a.tools.length ? a.tools : 'mọi lệnh hợp quyền', flows: a.flows })), null, 1).slice(0, 12000); } },
     { name: 'ask_agent', title: 'Giao việc cho agent', access: 'edit', plugin: 'flow', description: 'Giao một việc cho agent (theo id hoặc tên, xem list_agents hoặc mục "Agent có sẵn" trong ngữ cảnh); agent tự gọi lệnh trong phạm vi quyền của nó rồi trả kết quả. Tự giao khi việc khớp vai trò của một agent, hoặc khi người dùng gọi @tên agent.', inputSchema: { type: 'object', properties: { agent: { type: 'string', description: 'id hoặc tên agent' }, task: { type: 'string', description: 'việc cần làm' } }, required: ['agent', 'task'] },
       async run({ agent, task }) { const a = findAgent(agent); if (!a) return { text: `Không thấy agent "${agent}". Dùng list_agents.`, isError: true }; const r = await start('agent', a, task || '', 'chat', 120000); return { text: summary(r), isError: r.status === 'error', run: { id: r.id, status: r.status, kind: 'agent', title: r.title, icon: a.icon } }; } },
+    { name: 'import_agent_from_link', title: 'Nhập agent/skill từ link', access: 'read', plugin: 'flow', description: 'Đọc một skill (SKILL.md trên GitHub, gist) hoặc trang mẫu prompt agent và chuyển thành BẢN NHÁP agent Socin: chỉ giữ lệnh Socin có sẵn, báo lệnh bị bỏ và cảnh báo nội dung lạ. Không lưu. Cho người dùng xem bản nháp (tên, vai trò, lệnh, cảnh báo); họ đồng ý thì gọi create_agent với đúng name, role, instructions, mode, tools của bản nháp. Có cảnh báo thì nói rõ trước.', inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'địa chỉ SKILL.md, thư mục skill trên GitHub, hoặc trang prompt' } }, required: ['url'] },
+      async run({ url }) {
+        let d; try { d = await importDraft({ url, useAi: false }); } catch (e) { return { text: 'Không nhập được: ' + e.message, isError: true }; }
+        return JSON.stringify({ draft: { name: d.agent.name, icon: d.agent.icon, role: d.agent.role, mode: d.agent.mode, tools: d.agent.tools, instructions: d.agent.instructions }, source: d.source.url, kind: d.kind, dropped_tools: d.dropped, warnings: d.warnings, name_taken: d.exists, note: 'Chưa lưu. Cũng có thể mở menu Agent → Nhập từ link để xem và sửa trước khi lưu.' }, null, 1).slice(0, 12000);
+      } },
     { name: 'create_agent', title: 'Tạo agent', access: 'edit', plugin: 'flow', description: 'Tạo agent mới ngay trong chat khi người dùng muốn có một tác tử làm lặp lại một loại việc. Đưa "description" (nhu cầu bằng lời) để AI tự soạn vai trò, hướng dẫn và chọn lệnh; hoặc đưa thẳng name, role, instructions, mode (read|edit|full), tools (tên lệnh). Quyền của agent không vượt quyền của khung chat; lệnh lớn của agent vẫn luôn hỏi người dùng. Agent tạo trong dự án dùng ngữ cảnh dự án đó.', inputSchema: { type: 'object', properties: { description: { type: 'string', description: 'nhu cầu bằng lời, ví dụ: agent theo dõi VPS và báo lỗi' }, name: { type: 'string' }, icon: { type: 'string', description: 'một emoji' }, role: { type: 'string' }, instructions: { type: 'string' }, mode: { type: 'string', enum: ['read', 'edit', 'full'] }, tools: { type: 'array', items: { type: 'string' } } } },
       async run(a, ctx = {}) {
         const rank = { read: 0, edit: 1, full: 2 }; const cap = rank[ctx.mode] !== undefined ? ctx.mode : 'edit';
@@ -289,6 +305,7 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
         const out = await askText(FC.agentSuggestPrompt(req0, tools), 'Bạn thiết kế agent tự động hoá. Chỉ trả JSON.', 'auto');
         return json(res, 200, { ok: true, agent: FC.parseAgentSuggestion(out.text, tools), engine: out.engine }), true;
       }
+      if (r === 'agents/import' && post) return json(res, 200, { ok: true, ...(await importDraft({ url: b.url, text: b.text, useAi: b.ai !== false })) }), true;
       if (r === 'agents/delete' && post) { const list = agents(); if (!list.some((a) => a.id === b.id)) bad('Không thấy agent', 404); wj(F.agents, list.filter((a) => a.id !== b.id)); return json(res, 200, { ok: true }), true; }
       if (r === 'agents/run' && post) { const a = agents().find((x) => x.id === b.id); if (!a) bad('Không thấy agent', 404); const t = String(b.task || '').trim(); if (!t) bad('Hãy nhập việc cần giao'); return json(res, 200, { ok: true, run: pub(await start('agent', a, t, 'tay')) }), true; }
       if (r === 'runs') { const f = q.get('flow'), a = q.get('agent'); return json(res, 200, { runs: [...runs.values()].reverse().filter((x) => (!f || x.flowId === f) && (!a || x.agentId === a)).slice(0, 30).map((x) => ({ ...pub(x), steps: undefined, stepCount: x.steps.length })) }), true; }
