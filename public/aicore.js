@@ -13,6 +13,7 @@ Quy tắc:
 - Dùng lệnh (tools) để xem trạng thái và thao tác các ứng dụng; không bịa kết quả, đường dẫn, tên hay id: lấy từ kết quả lệnh.
 - Câu hỏi chỉ cần trả lời thì trả lời, không gọi lệnh thừa. Việc nhiều bước thì làm lần lượt và nói rõ đã làm gì, kết quả ở đâu.
 - Lệnh thay đổi lớn hoặc tốn phí sẽ được app hỏi người dùng; nếu bị từ chối thì dừng và hỏi lại người dùng.
+- Agent: nếu việc hợp vai trò một agent trong danh sách "Agent có sẵn" thì giao bằng ask_agent (agent = tên, task = việc cụ thể) và báo lại kết quả. Người dùng muốn tạo agent thì dùng create_agent (description = nhu cầu). Tin nhắn bắt đầu bằng @Tên là người dùng gọi thẳng agent đó.
 - Không bao giờ yêu cầu hay nhắc lại cụm từ khôi phục ví, khoá riêng, mật khẩu.`;
 
   const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -120,6 +121,8 @@ Quy tắc:
       [/(trang thai|tong quan|dang chay gi|tinh hinh)/, () => has('hub_status') && { text: 'Mình xem trạng thái S Hub.', calls: [{ name: 'hub_status', input: {} }] }],
       [/(bat|chay|khoi dong) .*zoom/, () => has('zoom_start') && { text: 'Bật Zoom worker.', calls: [{ name: 'zoom_start', input: {} }] }],
       [/(tat|dung) .*zoom/, () => has('zoom_stop') && { text: 'Tắt Zoom worker.', calls: [{ name: 'zoom_stop', input: {} }] }],
+      [/^(tao|lap) (mot |1 )?agent/, () => has('create_agent') && { text: 'Mình tạo agent theo mô tả.', calls: [{ name: 'create_agent', input: { description: raw.replace(/^\s*(tạo|lập|tao|lap)\s+(một |1 )?agent\s*/i, '') || raw } }] }],
+      [/(danh sach|cac) agent|agent nao/, () => has('list_agents') && { text: '', calls: [{ name: 'list_agents', input: {} }] }],
       [/zoom/, () => has('zoom_status') && { text: '', calls: [{ name: 'zoom_status', input: {} }] }],
       [/(server|may chu|vps)/, () => has('vps_servers') && { text: '', calls: [{ name: 'vps_servers', input: {} }] }],
       [/(bao cao|ket qua) (kiem thu|test)/, () => has('test_reports') && { text: '', calls: [{ name: 'test_reports', input: {} }] }],
@@ -136,6 +139,17 @@ Quy tắc:
     }
     for (const [re, fn] of rules) if (re.test(q)) { const r = fn(); if (r) return r; }
     return help();
+  }
+
+  /** "@Tên agent việc cần làm" → { agent, task }. Khớp tên dài nhất (không dấu, không phân biệt hoa thường). */
+  function mentionAgent(text, agents) {
+    const t = String(text || '').trim(); if (!t.startsWith('@')) return null;
+    const body = t.slice(1); const nb = norm(body);
+    let best = null;
+    for (const a of agents || []) { const n = norm(a.name); if (n && (nb === n || nb.startsWith(n + ' ') || nb.startsWith(n + ':') || nb.startsWith(n + ',')) && (!best || n.length > norm(best.name).length)) best = a; }
+    if (!best) return null;
+    const task = body.slice(best.name.length).replace(/^[\s:,]+/, '').trim();
+    return { agent: best, task };
   }
 
   // ---------- Vòng lặp một lượt ----------
@@ -303,6 +317,7 @@ Quy tắc:
     if (o.now) parts.push(`Thời gian: ${o.now}`);
     if (o.user) parts.push(`Người dùng: ${o.user}`);
     if (o.apps) parts.push(`Ứng dụng trên S Hub: ${o.apps}`);
+    if (o.agents && o.agents.length) parts.push(`Agent có sẵn (giao việc bằng ask_agent):\n${o.agents.slice(0, 20).map((a) => `- ${a.name}: ${String(a.role || '').slice(0, 120)}`).join('\n')}`);
     if (o.project) {
       parts.push(`Dự án đang mở: ${o.project.name}`);
       if (o.project.instructions) parts.push(`Hướng dẫn của dự án:\n${o.project.instructions}`);
@@ -311,6 +326,6 @@ Quy tắc:
     return parts.join('\n').slice(0, LIMITS.contextChars);
   }
 
-  return { LIMITS, SYSTEM, MODES, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, norm, parseArgs, matchApp, localPlan, runTurn,
+  return { LIMITS, SYSTEM, MODES, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn,
     LOCAL_MODELS, DEFAULT_LOCAL_MODEL, OLLAMA_URL, LOCAL_NUM_CTX, cleanLlmConfig, localTools, toOllama, fromOllama, ollamaBody, cleanChats, cleanProjects, contextText };
 });
