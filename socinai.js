@@ -333,7 +333,8 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     }
   }
   const claudeDesktopPath = () => process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json') : process.platform === 'win32' ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json') : path.join(os.homedir(), '.config', 'Claude', 'claude_desktop_config.json');
-  const stdioEntry = () => ({ command: process.execPath, args: [path.join(ROOT, 'mcp-stdio.js')], env: { SHUB_WORKSPACE: WS } });
+  // Trong app desktop, process.execPath là tệp chạy Electron: cần ELECTRON_RUN_AS_NODE để chạy như Node, không mở cửa sổ app.
+  const stdioEntry = () => ({ command: process.execPath, args: [path.join(ROOT, 'mcp-stdio.js')], env: { SHUB_WORKSPACE: WS, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) } });
   const mcpPub = () => { const c = mcpCfg(); return { enabled: c.enabled, mode: c.mode, url: `http://127.0.0.1:${cfg.port}/mcp`, token: c.token, log: mcpLog.slice(0, 10), stdio: stdioEntry(), claudeDesktop: claudeDesktopPath(), cursor: { mcpServers: { socin: { url: `http://127.0.0.1:${cfg.port}/mcp`, headers: { Authorization: `Bearer ${c.token}` } } } } }; };
   function addToClaudeDesktop() {
     const f = claudeDesktopPath(); let j = {};

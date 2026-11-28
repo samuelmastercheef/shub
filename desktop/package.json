@@ -1,0 +1,146 @@
+{
+  "name": "socin-studio-desktop",
+  "productName": "Socin Studio",
+  "version": "1.0.0",
+  "description": "Socin Studio: máy trạm Socin AI chạy nền trên máy, có biểu tượng khay, tự khởi động, tự cập nhật",
+  "private": true,
+  "author": {
+    "name": "Socin",
+    "email": "hello@socin.org",
+    "url": "https://socin.org"
+  },
+  "homepage": "https://socin.org",
+  "main": "main.js",
+  "desktopName": "socin-studio.desktop",
+  "scripts": {
+    "start": "electron .",
+    "test": "node desktoptest.js",
+    "dist": "electron-builder --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:linux": "electron-builder --linux --publish never",
+    "release": "electron-builder --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  },
+  "devDependencies": {
+    "electron": "^38.2.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "org.socin.studio",
+    "productName": "Socin Studio",
+    "executableName": "socin-studio",
+    "artifactName": "Socin-Studio-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "lib/**",
+      "build/tray*.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "server",
+        "filter": [
+          "*.js",
+          "!*test.js",
+          "!buildhubtest.js",
+          "config.example.json",
+          "package.json",
+          "LICENSE*",
+          "public/**",
+          "docs/**",
+          "extension/**",
+          "!desktop/**",
+          "!node_modules/**",
+          "!.git/**",
+          "!.github/**",
+          "!config.json"
+        ]
+      }
+    ],
+    "afterPack": "scripts/after-pack.cjs",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "samuelmastercheef",
+        "repo": "shub",
+        "releaseType": "draft"
+      }
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "LSUIElement": false
+      }
+    },
+    "dmg": {
+      "title": "Socin Studio ${version}"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Socin Studio"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "Utility",
+      "maintainer": "Socin <hello@socin.org>",
+      "synopsis": "Máy trạm Socin AI"
+    }
+  }
+}

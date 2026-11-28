@@ -64,6 +64,10 @@ Mở thanh trái → **Máy trạm** (`/station.html`). Máy này thành máy tr
 - Trợ lý chat (và AI khác qua cổng MCP) có thêm lệnh `list_flows`, `run_flow`, `list_agents`, `ask_agent`.
 - Dữ liệu ở `<workspace>/socin-studio/flows/`, `agents.json`, `runs.json`. Mã: `socinflow.js`, `public/flowcore.js`, `public/flowui.*`. Test: `node flowtest.js`.
 
+## App cài đặt (macOS, Windows, Linux)
+
+Socin Studio có bản app cài được trên nhiều máy, không cần Node hay `start.command`: chạy server nền, biểu tượng khay/menu bar, tự khởi động cùng máy, tự cập nhật từ GitHub Releases (có bản mới thì báo, bấm **Cập nhật** là tự tải và cài), máy trạm và đăng nhập Socin như bản thường. Tải ở [Releases](https://github.com/samuelmastercheef/shub/releases/latest). Phát hành bản mới: đẩy tag `vX.Y.Z`. Mã ở `desktop/`, hướng dẫn build/ký/tải: [docs/socin-studio/app-may-tinh.md](docs/socin-studio/app-may-tinh.md).
+
 ## Chạy
 1. Cần Node 18+ và git.
 2. `cp config.example.json config.json`, điền `githubToken` (hoặc chạy `gh auth login`).
