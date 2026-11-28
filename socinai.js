@@ -376,7 +376,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
         const b = await bigBody(req);
         if (!socinLink()) return json(res, 200, { status: 409, error: 'Chưa đăng nhập Socin', fallback: true }), true;
         try {
-          const x = await socin('POST', '/api/integration/creator/ai/agent', { messages: AI.trimHistory(b.messages || []), tools: b.tools || [], context: String(b.context || '') }, 150000);
+          const x = await socin('POST', '/api/integration/creator/ai/agent', { messages: AI.trimHistory(b.messages || []), tools: b.tools || [], context: String(b.context || ''), ...(b.profile === 'code' ? { profile: 'code' } : {}) }, b.profile === 'code' ? 200000 : 150000);
           if (x.status === 200 && x.data && Array.isArray(x.data.content)) return json(res, 200, { ok: true, content: x.data.content, provider: x.data.provider, model: x.data.model }), true;
           return json(res, 200, { ok: false, status: x.status, error: (x.data && (x.data.message || x.data.error)) || 'HTTP ' + x.status, fallback: !!(x.data && x.data.fallback) || x.status === 404 || x.status === 501 }), true;
         } catch (e) { return json(res, 200, { ok: false, error: e.message, fallback: true }), true; }
