@@ -62,7 +62,7 @@ socin.listen(0, async () => {
     ok(['list_flows', 'run_flow', 'list_agents', 'ask_agent'].every((n) => tools0.includes(n)), 'sổ lệnh chat có lệnh flow và agent');
 
     // flow lệnh + điều kiện + kết quả (không cần model)
-    const tpl = (await req('/api/flow/flows')).j.templates; ok(tpl.length === 3, 'có 3 mẫu flow');
+    const tpl = (await req('/api/flow/flows')).j.templates; ok(tpl.length === 4 && tpl.some((t) => t.name === 'Tạo ảnh bằng GPU'), 'có 4 mẫu flow (gồm Tạo ảnh bằng GPU)');
     const f1 = { name: 'Kiểm tra', nodes: [
       { id: 's', type: 'trigger', cfg: { sample: 'mẫu' } }, { id: 't', type: 'tool', name: 'Trạng thái', cfg: { tool: 'hub_status', args: '{}' } },
       { id: 'c', type: 'condition', cfg: { how: 'contains', value: 'apps' } }, { id: 'y', type: 'output', cfg: { template: 'CÓ {{Trạng thái}}' } }, { id: 'n', type: 'output', cfg: { template: 'KHÔNG' } }],
