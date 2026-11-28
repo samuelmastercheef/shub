@@ -3,6 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
+const { socinBase } = require('./socinurl.js');
 
 module.exports = function init({ WS, json, body }) {
   const DIR = path.join(WS, 'creator'); const PROJ = path.join(DIR, 'projects'); const OUT = path.join(WS, 'downloads', 'creator');
@@ -13,7 +14,7 @@ module.exports = function init({ WS, json, body }) {
   const rj = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
   const wj = (p, o, mode) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p + '.tmp', JSON.stringify(o, null, 2), mode ? { mode } : undefined); fs.renameSync(p + '.tmp', p); };
   // Tên miền cũ của Socin → app.socin.org (cùng máy chủ, khoá giữ nguyên)
-  { const s = rj(SETF, null); if (s && s.socin && /^https?:\/\/social\.sprime\.net\/?$/i.test(s.socin.baseUrl || '')) { s.socin.baseUrl = 'https://app.socin.org'; try { wj(SETF, s, 0o600); } catch {} } }
+  { const s = rj(SETF, null); if (s && s.socin && s.socin.baseUrl && socinBase(s.socin.baseUrl) !== s.socin.baseUrl) { s.socin.baseUrl = socinBase(s.socin.baseUrl); try { wj(SETF, s, 0o600); } catch {} } } // tên miền cũ
   const slug = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'du-an';
   const pf = (id) => path.join(PROJ, id + '.json'); const outDir = (id) => path.join(OUT, id);
   const load = (id) => { if (!ID.test(id || '') || !fs.existsSync(pf(id))) bad('Không thấy dự án', 404); return rj(pf(id), null); };
@@ -21,7 +22,7 @@ module.exports = function init({ WS, json, body }) {
   const has = (bin) => spawnSync('which', [bin]).status === 0;
 
   // ---- cài đặt (token Socin lưu mode 600, không bao giờ trả về client) ----
-  const getSet = () => { const o = { imageApi: '', voice: 'Linh', imageSteps: 6, imageCfg: 2, imageStyle: 'hand-drawn cartoon illustration, flat 2D, simple shapes, clean lines, vertical composition', engine: 'cit', citUrl: 'http://127.0.0.1:8001', citVoice: '', imageSource: '', videoEngine: 'ffmpeg', gemini: { key: '', imageModel: 'gemini-2.5-flash-image', videoModel: 'gemini-omni-1.1-flash' }, socin: { baseUrl: '', token: '' }, ...rj(SETF, {}) }; o.gemini = { key: '', imageModel: 'gemini-2.5-flash-image', videoModel: 'gemini-omni-1.1-flash', ...(o.gemini || {}) }; return o; };
+  const getSet = () => { const o = { imageApi: '', voice: 'Linh', imageSteps: 6, imageCfg: 2, imageStyle: 'hand-drawn cartoon illustration, flat 2D, simple shapes, clean lines, vertical composition', engine: 'cit', citUrl: 'http://127.0.0.1:8001', citVoice: '', imageSource: '', videoEngine: 'ffmpeg', gemini: { key: '', imageModel: 'gemini-2.5-flash-image', videoModel: 'gemini-omni-1.1-flash' }, socin: { baseUrl: '', token: '' }, ...rj(SETF, {}) }; o.socin = { baseUrl: '', token: '', ...(o.socin || {}) }; o.socin.baseUrl = socinBase(o.socin.baseUrl); o.gemini = { key: '', imageModel: 'gemini-2.5-flash-image', videoModel: 'gemini-omni-1.1-flash', ...(o.gemini || {}) }; return o; };
   const pubSet = () => { const s = getSet(); return { imageApi: s.imageApi, imageSteps: s.imageSteps, imageCfg: s.imageCfg, imageStyle: s.imageStyle, voice: s.voice, engine: s.engine, citUrl: s.citUrl, citVoice: s.citVoice, imageSource: s.imageSource || (s.imageApi ? 'api' : 'card'), videoEngine: s.videoEngine, gemini: { hasKey: !!s.gemini.key, imageModel: s.gemini.imageModel, videoModel: s.gemini.videoModel }, socin: { baseUrl: s.socin.baseUrl, hasToken: !!s.socin.token }, tools: { claude: has(CLAUDE()), ffmpeg: has('ffmpeg'), say: has('say'), playwright: (() => { try { require.resolve('playwright'); return true; } catch { return false; } })() } }; };
 
   // ---- Claude ----
@@ -243,7 +244,7 @@ module.exports = function init({ WS, json, body }) {
         if (b.citUrl !== undefined) { const v = clean(b.citUrl, 100).replace(/\/$/, ''); if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d{2,5})?$/.test(v)) bad('Địa chỉ CIT phải là http://127.0.0.1:<cổng> hoặc http://localhost:<cổng>'); s.citUrl = v; }
         if (b.citVoice !== undefined) { const v = clean(b.citVoice, 80); if (v && !/^[\p{L}\p{N} .()_-]{1,80}$/u.test(v)) bad('Mã giọng không hợp lệ'); s.citVoice = v; }
         if (b.voice !== undefined) { const v = clean(b.voice, 40); if (!/^[\w ().-]{1,40}$/.test(v)) bad('Tên giọng không hợp lệ'); s.voice = v; }
-        if (b.socinBaseUrl !== undefined) s.socin.baseUrl = clean(b.socinBaseUrl, 200).replace(/\/$/, ''); if (b.socinToken) { if (!/^[\w.~+-]{16,200}$/.test(b.socinToken)) bad('Token không hợp lệ'); s.socin.token = b.socinToken; } if (b.clearToken) s.socin.token = '';
+        if (b.socinBaseUrl !== undefined) s.socin.baseUrl = socinBase(clean(b.socinBaseUrl, 200)); if (b.socinToken) { if (!/^[\w.~+-]{16,200}$/.test(b.socinToken)) bad('Token không hợp lệ'); s.socin.token = b.socinToken; } if (b.clearToken) s.socin.token = '';
         wj(SETF, s, 0o600); return json(res, 200, { ok: true, settings: pubSet() }), true; }
       if (route === 'ai/style') { const p = load(b.id); if (!p.script) bad('Chưa có kịch bản'); const sc = p.script.scenes.map((x, i) => `${i + 1}. ${x.narration} | ${x.visual || ''}`).join('\n');
         const out = await ask(`Bạn là art director. ${ctxOf(p)}\nCác cảnh:\n${sc}\nTạo thiết kế NHẤT QUÁN để vẽ mọi cảnh. Trả về DUY NHẤT JSON: {"character":"English, ONE detailed sentence: the same main character in every scene (age, gender, face, hair, skin tone, exact clothing and colours)","style":"English, 1 sentence: shared art style, colour palette, lighting","scenes":[{"imagePrompt":"English: ONLY action, setting, mood, camera of that scene, do NOT describe the character, no text"}]} với đúng ${p.script.scenes.length} phần tử scenes, theo thứ tự.`);

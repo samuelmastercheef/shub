@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
+const { socinBase } = require('./socinurl.js');
 
 module.exports = function init({ WS, cfg, json, body }) {
   const DIR = path.join(WS, 'zoom'); fs.mkdirSync(DIR, { recursive: true });
@@ -13,15 +14,15 @@ module.exports = function init({ WS, cfg, json, body }) {
   const bad = (m, s = 400) => { const e = new Error(m); e.status = s; throw e; };
   const rj = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
   const DEF = { useLink: true, socinUrl: '', token: '', workerId: 'shub-mac', concurrency: 1, rejoinMax: 0, chromePath: '', workerDir: '', autoStart: false, autoRestart: true };
-  const getSet = () => ({ ...DEF, ...rj(SETF, {}) });
+  const getSet = () => { const s = { ...DEF, ...rj(SETF, {}) }; s.socinUrl = socinBase(s.socinUrl); return s; };
   const saveSet = (s) => { fs.writeFileSync(SETF + '.tmp', JSON.stringify(s, null, 2), { mode: 0o600 }); fs.renameSync(SETF + '.tmp', SETF); fs.chmodSync(SETF, 0o600); };
-  { const s = rj(SETF, null); if (s && /^https?:\/\/social\.sprime\.net\/?$/i.test(s.socinUrl || '')) { s.socinUrl = 'https://app.socin.org'; try { saveSet(s); } catch {} } } // tên miền cũ
+  { const s = rj(SETF, null); if (s && s.socinUrl && socinBase(s.socinUrl) !== s.socinUrl) { s.socinUrl = socinBase(s.socinUrl); try { saveSet(s); } catch {} } } // tên miền cũ
   const wdir = (s = getSet()) => s.workerDir ? s.workerDir.replace(/^~(?=$|\/)/, require('os').homedir()) : path.join(SRC, 'zoom-worker');
   const has = (bin) => spawnSync('which', [bin]).status === 0;
 
   // ---- liên kết theo tài khoản Socin: dùng kết nối Socin của S Creator (địa chỉ + khoá spcr_ của admin) để tự nhận khoá worker ----
   const CRF = path.join(WS, 'creator', 'settings.json');
-  const link = () => { const c = (rj(CRF, {}) || {}).socin || {}; return c.baseUrl && c.token ? { baseUrl: String(c.baseUrl).replace(/\/+$/, ''), token: c.token } : null; };
+  const link = () => { const c = (rj(CRF, {}) || {}).socin || {}; return c.baseUrl && c.token ? { baseUrl: socinBase(c.baseUrl), token: c.token } : null; };
   let linkState = { at: 0, ok: null, error: '' }; let linkToken = '';
   async function fetchLinkedToken() {
     const l = link(); if (!l || getSet().useLink === false) return '';
@@ -166,7 +167,7 @@ module.exports = function init({ WS, cfg, json, body }) {
       const b = await body(req);
       if (r === 'settings') {
         const s = getSet();
-        if (b.socinUrl !== undefined) { const v = String(b.socinUrl).trim().replace(/\/+$/, ''); if (v && !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(v)) bad('Địa chỉ Socin phải bắt đầu bằng https://'); s.socinUrl = v; }
+        if (b.socinUrl !== undefined) { const v = socinBase(b.socinUrl); if (v && !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(v)) bad('Địa chỉ Socin phải bắt đầu bằng https://'); s.socinUrl = v; }
         if (b.token !== undefined && String(b.token).trim()) { const v = String(b.token).trim(); if (v.length < 16 || /\s/.test(v)) bad('Khoá worker không đúng dạng (sao chép đủ từ Socin).'); s.token = v; }
         if (b.clearToken) s.token = '';
         if (b.workerId !== undefined) { const v = String(b.workerId).trim(); if (v && !/^[A-Za-z0-9._-]{1,40}$/.test(v)) bad('Tên worker chỉ gồm chữ, số, . _ -'); s.workerId = v || DEF.workerId; }
