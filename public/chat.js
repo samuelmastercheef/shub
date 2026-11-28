@@ -83,8 +83,9 @@ function renderPane() {
   $('ppName').textContent = p ? `${p.icon} ${p.name}` : 'Luồng';
   const ths = paneThreads(p);
   const n = (st) => S.threads.filter((t) => (!p || t.projectId === p.id) && t.status === st).length;
-  const strip = `<div class="ppstrip">${[['working', n('working')], ['waiting', n('waiting')], ['done', n('done')], ['failed', n('failed')]].filter((x) => x[1]).map(([st, k]) => `<span class="stc st-${st}"><i></i>${k} ${ST_LABEL[st].toLowerCase()}</span>`).join('') || '<span class="mut sm">Chưa có luồng</span>'}</div>`;
-  if (S.dock) return renderDock(p, strip);
+  const strip = `<div class="ppstrip">${[['working', n('working')], ['waiting', n('waiting')], ['done', n('done')], ['failed', n('failed')]].filter((x) => x[1]).map(([st, k]) => `<span class="stc st-${st}"><i></i>${k} ${ST_LABEL[st].toLowerCase()}</span>`).join('') }</div>`;
+  pane.classList.toggle('docked', !!S.dock);
+  if (S.dock) return renderDock(p, '');
   const chs = p ? S.chats.filter((c) => c.projectId === p.id).slice(0, 30) : [];
   const curC = S.threadId ? null : S.currentId;
   $('ppBody').innerHTML = `<div class="ppact"><button class="ghost sm${S.draftThread ? ' on' : ''}" id="ppThread" title="Mở một cuộc trò chuyện riêng chạy song song">＋ Luồng mới</button>${p ? '<button class="ghost sm" id="ppChat">＋ Trò chuyện</button>' : ''}</div>${strip}
@@ -102,6 +103,8 @@ function renderPane() {
   $('ppThread').onclick = () => newThread(p ? p.id : S.projectId);
 }
 // ---------- chat luồng song song ở cột phải: khung chính vẫn trò chuyện bình thường ----------
+function closeDock() { S.dock = null; S.dockThread = null; renderPane(); }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.dock && document.activeElement && document.activeElement.id === 'ppInput') closeDock(); });
 let dockSig = '';
 async function dockThread(id) { S.dock = id; S.dockThread = null; dockSig = ''; renderPane(); await loadDock(); }
 async function loadDock() {
@@ -128,13 +131,13 @@ function renderDock(p, strip) {
     if (t.status === 'failed' && t.error) msgs += `<div class="md err">Lỗi: ${esc(t.error)}</div>`;
   } else msgs = '<div class="thinking">Đang mở luồng…</div>';
   const pend = th && th.status === 'waiting' && th.pending;
-  $('ppBody').innerHTML = `${strip}<div class="dockhd row-${t.status}"><button class="ibtn" id="dkBack" title="Về danh sách luồng">←</button><span class="pt"><b title="${esc(t.title)}">${esc(t.title)}</b><small><em class="stt st-${t.status}">${esc(ST_LABEL[t.status])}</em> · ${UI.ago(t.updatedAt)}</small></span><button class="ibtn" id="dkBig" title="Mở to ở khung chính">↗</button>${t.status === 'working' || t.status === 'waiting' ? '<button class="ibtn" id="dkStop" title="Dừng luồng">■</button>' : ''}</div>
+  $('ppBody').innerHTML = `${strip}<div class="dockhd row-${t.status}"><button class="ibtn" id="dkBack" title="Đóng, về danh sách luồng (Esc)">✕</button><span class="pt"><b title="${esc(t.title)}">${esc(t.title)}</b><small><em class="stt st-${t.status}">${esc(ST_LABEL[t.status])}</em> · ${UI.ago(t.updatedAt)}</small></span><button class="ibtn" id="dkBig" title="Mở to ở khung chính">↗</button>${t.status === 'working' || t.status === 'waiting' ? '<button class="ibtn" id="dkStop" title="Dừng luồng">■</button>' : ''}</div>
     <div class="dockmsgs" id="ppMsgs">${msgs}</div>
     ${pend ? `<div class="askcard dockask"><b>${esc(th.pending.title)}${th.pending.paid ? ' (tốn phí)' : ''}</b><code>${esc(th.pending.name)} ${esc(JSON.stringify(th.pending.input || {}))}</code><div class="row"><button class="cta sm" data-d="ok">Cho phép</button><button class="ghost sm" data-d="no">Từ chối</button></div></div>` : ''}
-    <div class="dockin"><textarea id="ppInput" rows="1" placeholder="Nhắn vào luồng này…"></textarea><button id="ppSend" title="Gửi vào luồng" aria-label="Gửi vào luồng">${SEND_ICON}</button></div>`;
+    <div class="dockin"><textarea id="ppInput" rows="2" placeholder="Nhắn vào luồng này… (Enter gửi)"></textarea><button id="ppSend" title="Gửi vào luồng" aria-label="Gửi vào luồng">${SEND_ICON}</button></div>`;
   const box = $('ppMsgs'); if (atEnd) box.scrollTop = box.scrollHeight;
   const inp = $('ppInput'); inp.value = draft; if (hadFocus) { inp.focus(); inp.setSelectionRange(draft.length, draft.length); }
-  $('dkBack').onclick = () => { S.dock = null; S.dockThread = null; renderPane(); };
+  $('dkBack').onclick = closeDock;
   $('dkBig').onclick = () => { const id = S.dock; S.dock = null; openThread(id); };
   if ($('dkStop')) $('dkStop').onclick = async () => { await api('POST', '/api/threads/stop', { id: S.dock }).catch(() => {}); await pollNow(); loadDock(); };
   $('ppBody').querySelectorAll('.dockask button').forEach((b) => { b.onclick = async () => { await api('POST', '/api/threads/decide', { id: th.id, decision: b.dataset.d }).catch((e) => alert(e.message)); await pollNow(); loadDock(); }; });
