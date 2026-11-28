@@ -39,7 +39,7 @@ const req = (p, o, headers = {}) => new Promise((res) => { const rq = http.reque
 })();
 
 // ---- Socin giả ----
-let proposalSeen = null; let agentSeen = null; let loginSeen = null;
+let proposalSeen = null; let agentSeen = null; let loginSeen = null; let libCalls = 0;
 const socin = http.createServer((q, r) => {
   const j = (c, o) => { r.writeHead(c, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(o)); };
   let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => {
@@ -48,7 +48,8 @@ const socin = http.createServer((q, r) => {
     if (q.url === '/api/integration/creator/me') return j(200, { name: 'Lucid', admin: true, owner: true, tenant: 'Socin' });
     if (q.url === '/api/integration/creator/ai/info') return j(200, { enabled: true, provider: 'anthropic', provider_label: 'Claude (Anthropic)', model: 'claude-sonnet-5-5', source: 'main' });
     if (q.url === '/api/integration/creator/plugins') return j(200, { version: 1, plugins: [{ id: 'sdraw', name: 'S Draw', icon: '📐', category: 'design', kind: 'mcp-http', url: 'auto', needsSocin: false, offline: true, description: 'x' }, { id: 'socin', name: 'Socin', icon: '🌐', category: 'socin', kind: 'builtin', needsSocin: true, offline: false, description: 'y' }], store: [{ code: 'ai', kind: 'ai', name: 'Gói AI', description: 'Thêm lượt', price_vnd: 100000, recurring: true }], store_url: 'https://app.socin.test/#store' });
-    if (q.url.startsWith('/api/integration/creator/knowledge/search')) return j(200, { hits: [{ doc_id: 'rule.facebook', status: 'ap-dung', text: 'Luật Facebook: AI soạn, người bấm. q=' + new URL(q.url, 'http://x').searchParams.get('q') }] });
+    if (q.url.startsWith('/api/integration/creator/knowledge/search')) { const sp = new URL(q.url, 'http://x').searchParams; return j(200, { hits: [{ doc_id: 'rule.facebook', status: 'ap-dung', text: 'Luật Facebook: AI soạn, người bấm. q=' + sp.get('q') + (sp.get('product') ? ' product=' + sp.get('product') : '') }, { doc_id: 'skill.sclean.don-dep-an-toan', status: 'nhap', text: 'Dọn dẹp vào Thùng rác.' }] }); }
+    if (q.url === '/api/integration/creator/knowledge/library') { libCalls++; return j(200, { pack: 'socin-library', products: [{ id: 'sclean', name: 'S Clean', icon: '🧹', ai: true, counts: { skill: 1, mcp: 0 }, docs: [{ id: 'skill.sclean.don-dep-an-toan', title: 'Dọn dẹp', type: 'skill', status: 'nhap', summary: 'x' }], mcp: { servers: [], tools: [], plugins: [] } }, { id: 'studio', name: 'Socin Studio', icon: '🧭', ai: true, counts: { skill: 0, mcp: 1 }, docs: [], mcp: { servers: [{ id: 'socin-hub', name: 'S Hub' }], tools: [{ name: 'hub_status', access: 'read', description: 'x', server: 'socin-hub' }], plugins: [] } }] }); }
     if (q.url === '/api/integration/creator/knowledge/proposals' && q.method === 'POST') { proposalSeen = JSON.parse(b); return j(201, { id: 'p1', doc_id: 'playbook.thu', status: 'pending' }); }
     if (q.url === '/api/integration/creator/knowledge') return j(200, { hash: 'h1', brief: '# Luật cốt lõi\n1. Tiếng Việt.' });
     if (q.url === '/api/integration/creator/accounts') return j(200, { accounts: [{ id: 'a1', platform: 'tiktok', display_name: 'TikTok A' }] });
@@ -118,6 +119,20 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
     ok((await req('/api/ai/call', { name: 'knowledge_propose', input: { type: 'playbook', title: 'Thử', summary: 'Một quy trình thử.', body: '## Bước\nLàm thử.' } })).j.isError && !proposalSeen, 'đề xuất tri thức phải hỏi trước');
     const kp = await req('/api/ai/call', { name: 'knowledge_propose', input: { type: 'playbook', title: 'Thử', summary: 'Một quy trình thử.', body: '## Bước\nLàm thử.' }, confirmed: true });
     ok(!kp.j.isError && /hàng chờ/.test(kp.j.text) && proposalSeen.source === 'studio' && proposalSeen.title === 'Thử', 'đề xuất tri thức gửi lên Socin sau khi đồng ý');
+    // màn Skill & MCP: thư viện từ Socin (lưu bản gần nhất), bật tắt lệnh và skill
+    const lib = (await req('/api/ai/library')).j;
+    ok(lib.source === 'socin' && lib.products.length === 2 && lib.tools.some((t) => t.name === 'hub_status' && t.enabled), 'thư viện skill + MCP lấy từ Socin, kèm lệnh trên máy');
+    ok((await req('/api/ai/library')).j.source === 'cache' && libCalls === 1, 'thư viện dùng bản lưu, không gọi Socin mỗi lần');
+    ok(/product=sclean/.test((await req('/api/ai/call', { name: 'knowledge_search', input: { q: 'dọn', product: 'sclean' } })).j.text), 'tra kho lọc theo sản phẩm');
+    ok((await req('/api/ai/library/toggle', { kind: 'tool', id: 'hub_status', enabled: false })).j.ok, 'tắt một lệnh');
+    ok(!(await req('/api/ai/tools')).j.tools.some((t) => t.name === 'hub_status'), 'lệnh tắt không còn trong sổ lệnh của trợ lý');
+    ok(/đang tắt/.test((await req('/api/ai/call', { name: 'hub_status', input: {} })).j.text), 'gọi lệnh đã tắt bị từ chối');
+    ok((await req('/api/ai/library')).j.tools.some((t) => t.name === 'hub_status' && !t.enabled), 'màn Skill & MCP vẫn thấy lệnh đã tắt');
+    await req('/api/ai/library/toggle', { kind: 'tool', id: 'hub_status', enabled: true });
+    ok((await req('/api/ai/tools')).j.tools.some((t) => t.name === 'hub_status'), 'bật lại lệnh');
+    await req('/api/ai/library/toggle', { kind: 'skill', id: 'skill.sclean.don-dep-an-toan', enabled: false });
+    ok(!/Thùng rác/.test((await req('/api/ai/call', { name: 'knowledge_search', input: { q: 'dọn' } })).j.text), 'skill tắt bị bỏ khỏi kết quả tra kho');
+    ok((await req('/api/ai/library/toggle', { kind: 'x', id: 'a' })).s === 400, 'toggle sai loại bị từ chối');
     const ag = await req('/api/ai/socin', { messages: [{ role: 'user', content: [{ type: 'text', text: 'chào' }] }], tools: [{ name: 'hub_status', description: 'x', input_schema: { type: 'object' } }], context: 'Dự án: A' });
     ok(ag.j.ok && ag.j.content[0].text === 'Chào từ AI Socin' && agentSeen.tools[0].name === 'hub_status' && agentSeen.context === 'Dự án: A', 'AI Socin: gửi lịch sử + lệnh + ngữ cảnh, nhận khối trả lời');
     const pl = (await req('/api/ai/plugins')).j;
