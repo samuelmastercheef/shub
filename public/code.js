@@ -276,9 +276,11 @@ async function send(text) {
     const apiTools = visible.map((d) => ({ name: d.name, description: d.description, input_schema: d.inputSchema }));
     const ctxRaw = await loadContext();
     const p = project((ws() || {}).projectId);
+    // Ngữ cảnh dự án kiểu Claude: hướng dẫn + trí nhớ + đoạn tệp khớp yêu cầu (gọn cho model nhỏ)
+    const projectText = p ? await api('GET', `/api/proj/context?project=${encodeURIComponent(p.id)}&budget=small&q=${encodeURIComponent(q.slice(0, 300))}`).then((r) => r.text || '').catch(() => '') : '';
     // Máy chủ Socin mới có chế độ "code" (lời nhắc lập trình, ngữ cảnh 24k); máy chủ cũ thì nhét luật Socin Code vào 6000 ký tự ngữ cảnh
     const codeProfile = !!(S.account.ai && Array.isArray(S.account.ai.profiles) && S.account.ai.profiles.includes('code'));
-    const ctxText = (max) => K.contextText({ ...(ctxRaw || {}), project: p, todos: (S.sessions.find((x) => x.id === sessId) || {}).todos }, max) + (S.mode === 'plan' ? '\nCHẾ ĐỘ KẾ HOẠCH: chỉ đọc mã, cuối cùng trình bày kế hoạch từng bước để người dùng duyệt; chưa sửa file, chưa chạy lệnh.' : '');
+    const ctxText = (max) => K.contextText({ ...(ctxRaw || {}), project: p, projectText, todos: (S.sessions.find((x) => x.id === sessId) || {}).todos }, max) + (S.mode === 'plan' ? '\nCHẾ ĐỘ KẾ HOẠCH: chỉ đọc mã, cuối cùng trình bày kế hoạch từng bước để người dùng duyệt; chưa sửa file, chưa chạy lệnh.' : '');
     const llm = await refreshLlm(); const pref = llm ? llm.config.mode : 'auto';
     const socin = S.account.linked && pref !== 'local' ? async (messages) => {
       const r = await api('POST', '/api/ai/socin', codeProfile ? { messages: A.trimHistory(strip(messages)), tools: apiTools, context: ctxText(22000), profile: 'code' } : { messages: A.trimHistory(strip(messages)), tools: apiTools, context: K.socinContext(ctxText()) });
@@ -408,8 +410,10 @@ async function renderPanel() {
     body.querySelectorAll('[data-f]').forEach((li) => { li.onclick = () => showFile(li.dataset.f); });
   } else if (p === 'context') {
     const c = S.ctx; const w = ws();
-    const txt = c ? K.contextText({ ...c, project: project(w.projectId), todos: (current() || {}).todos }) : '';
-    body.innerHTML = `<label class="mut sm">Gắn với dự án Studio (hướng dẫn + tài liệu của dự án đi kèm mỗi lượt)</label><select id="ctxProj"><option value="">Không gắn</option>${S.projects.map((x) => `<option value="${esc(x.id)}" ${x.id === w.projectId ? 'selected' : ''}>${esc(x.icon + ' ' + x.name)}</option>`).join('')}</select>
+    const pj = project(w.projectId);
+    const projectText = pj ? await api('GET', `/api/proj/context?project=${encodeURIComponent(pj.id)}&budget=small`).then((r) => r.text || '').catch(() => '') : '';
+    const txt = c ? K.contextText({ ...c, project: pj, projectText, todos: (current() || {}).todos }) : '';
+    body.innerHTML = `<label class="mut sm">Gắn với dự án Studio (hướng dẫn, trí nhớ và đoạn tệp liên quan của dự án đi kèm mỗi lượt)</label><select id="ctxProj"><option value="">Không gắn</option>${S.projects.map((x) => `<option value="${esc(x.id)}" ${x.id === w.projectId ? 'selected' : ''}>${esc(x.icon + ' ' + x.name)}</option>`).join('')}</select>
       <div class="sm mut">Agent nhận kèm mỗi lượt (${txt.length} ký tự):</div><pre class="viewer" style="white-space:pre-wrap">${esc(txt)}</pre>
       <div class="sm mut">Ghi nhớ dự án: ${c && c.memory ? `<b>${esc(c.memory.file)}</b>` : 'chưa có SOCIN.md (gõ /init để agent tạo)'} · ${S.tools.length} lệnh agent dùng được.</div>
       <div class="row"><button class="ghost sm" id="ctxRm">Gỡ thư mục khỏi Socin Code</button></div>`;
