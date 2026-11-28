@@ -33,12 +33,14 @@ const str = (description, extra = {}) => ({ type: 'string', description, ...extr
 module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
   const DIR = path.join(WS, 'socin-studio');
   fs.mkdirSync(DIR, { recursive: true });
-  const F = { chats: path.join(DIR, 'chats.json'), projects: path.join(DIR, 'projects.json'), llm: path.join(DIR, 'llm.json'), mcp: path.join(DIR, 'mcp.json'), run: path.join(DIR, 'run.json'), knowledge: path.join(DIR, 'knowledge.json'), creator: path.join(WS, 'creator', 'settings.json') };
+  const F = { chats: path.join(DIR, 'chats.json'), projects: path.join(DIR, 'projects.json'), llm: path.join(DIR, 'llm.json'), mcp: path.join(DIR, 'mcp.json'), run: path.join(DIR, 'run.json'), knowledge: path.join(DIR, 'knowledge.json'), library: path.join(DIR, 'library.json'), libcache: path.join(DIR, 'library-cache.json'), creator: path.join(WS, 'creator', 'settings.json') };
   const rj = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   const wj = (f, v, mode) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v), mode ? { mode } : undefined); if (mode) try { fs.chmodSync(f, mode); } catch {} };
   const doFetch = fetchImpl || fetch;
   const mcp = mcpClients({ dir: DIR, fetchImpl });
   const bad = (m, code = 400) => { const e = new Error(m); e.code = code; throw e; };
+  // Màn Skill & MCP: skill và lệnh người dùng tắt (lưu trên máy). Lệnh tắt không đưa cho trợ lý, skill tắt bị bỏ khỏi kết quả tra kho.
+  const libOff = () => { const p = rj(F.library, {}); return { tools: new Set(Array.isArray(p.offTools) ? p.offTools : []), skills: new Set(Array.isArray(p.offSkills) ? p.offSkills : []) }; };
 
   // ---------- gọi chính S Hub và Socin ----------
   async function hub(method, p, data) {
@@ -69,7 +71,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
         return short({ apps: apps.map((a) => `${a.name}${a.online === true ? ' (đang chạy)' : a.online === false ? ' (tắt)' : ''}`), zoomWorker: zoom && { running: zoom.running, health: zoom.health }, vpsServers: vps ? (vps.servers || []).map((s) => ({ id: s.id, name: s.name, host: s.host, projects: (s.projects || []).length })) : [], recentTests: rep ? (rep.reports || []).map((r) => ({ repo: r.repo, at: r.at, failed: r.failed })) : [], socin: socinLink() ? socinLink().baseUrl : 'chưa đăng nhập', mcpServers: mcp.list().filter((s) => s.enabled).map((s) => s.name) });
       } },
     { name: 'list_apps', title: 'Danh sách ứng dụng', access: 'read', plugin: 'shub', description: 'Liệt kê các ứng dụng trong S Hub (id, tên, loại, đang chạy hay không).', inputSchema: obj(), async run() { return short(await appsBrief()); } },
-    { name: 'open_app', title: 'Mở ứng dụng', access: 'edit', plugin: 'shub', description: 'Mở một ứng dụng Socin theo id (xem list_apps): công cụ trong S Hub mở ở khung bên cạnh chat, app trên Mac thì mở cửa sổ riêng, S Build Hub tự khởi động nếu chưa chạy.', inputSchema: obj({ id: str('id ứng dụng, ví dụ vps, test, build, zoom, remote, creator, sgame, files, github, claude, chat, clean') }, ['id']),
+    { name: 'open_app', title: 'Mở ứng dụng', access: 'edit', plugin: 'shub', description: 'Mở một ứng dụng Socin theo id (xem list_apps): công cụ trong S Hub mở ở khung bên cạnh chat, app trên Mac thì mở cửa sổ riêng, S Build Hub tự khởi động nếu chưa chạy.', inputSchema: obj({ id: str('id ứng dụng, ví dụ vps, test, build, zoom, remote, creator, sgame, files, github, claude, skills, chat, clean') }, ['id']),
       async run({ id }) {
         const a = (await appsBrief()).find((x) => x.id === id); if (!a) return { text: `Không có ứng dụng "${id}". Dùng list_apps để xem id.`, isError: true };
         if (a.id === 'xpub') return { text: 'S Xpub (ví) chỉ mở bằng tay ở trang Ứng dụng, trợ lý không mở hộ.', isError: true };
@@ -105,20 +107,22 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
     { name: 'socin_accounts', title: 'Tài khoản MXH trên Socin', access: 'read', plugin: 'socin', description: 'Tài khoản TikTok, Threads của bạn trên Socin (để tạo bài nháp).', inputSchema: obj(), async run() { return short((await socinOk('GET', '/api/integration/creator/accounts')).accounts); } },
     { name: 'socin_create_draft', title: 'Tạo bài nháp trên Socin', access: 'files', plugin: 'socin', description: 'Tạo bài NHÁP TikTok hoặc Threads trên Socin (vẫn phải duyệt trong Socin trước khi đăng).', inputSchema: obj({ platform: str('tiktok hoặc threads', { enum: ['tiktok', 'threads'] }), account_id: str('id tài khoản (socin_accounts)'), title: str('tiêu đề'), caption: str('nội dung'), run_at: str('giờ đăng ISO 8601, tuỳ chọn') }, ['platform', 'account_id', 'title']),
       async run(a) { const r = await socinOk('POST', '/api/integration/creator/posts', { platform: a.platform, account_id: a.account_id, title: a.title, caption: a.caption, run_at: a.run_at, external_ref: 'chat:' + Date.now().toString(36) }); return `Đã tạo bài nháp (id ${r.id}, trạng thái ${r.status}). Vào Socin để gửi duyệt.`; } },
-    { name: 'knowledge_search', title: 'Tra kho tri thức Socin', access: 'read', plugin: 'socin', description: 'Tìm trong kho tri thức Socin (luật, skill S Draw, quy trình vận hành). Dùng khi cần biết luật (ví dụ Facebook, dữ liệu khách), cách làm một việc, hay thông số skill trước khi trả lời.', inputSchema: obj({ q: str('câu hỏi hoặc từ khoá') }, ['q']),
-      async run({ q }) { const r = await socinOk('GET', '/api/integration/creator/knowledge/search?app=studio&q=' + encodeURIComponent(String(q || '').slice(0, 300))); const hits = r.hits || []; return hits.length ? hits.map((h) => `[${h.doc_id} · ${h.status}]\n${h.text}`).join('\n\n').slice(0, 12000) : 'Không thấy đoạn nào khớp trong kho tri thức.'; } },
+    { name: 'knowledge_search', title: 'Tra kho tri thức Socin', access: 'read', plugin: 'socin', description: 'Tìm trong kho tri thức Socin (luật, skill S Draw, quy trình vận hành). Dùng khi cần biết luật (ví dụ Facebook, dữ liệu khách), cách làm một việc, hay thông số skill trước khi trả lời.', inputSchema: obj({ q: str('câu hỏi hoặc từ khoá'), product: str('chỉ tìm trong một sản phẩm, tuỳ chọn: chung, socin, facebook, live, content, studio, sdraw, sclean, sgame, zoom, remote, vps, sbuild') }, ['q']),
+      async run({ q, product }) { const pr = /^[a-z][a-z0-9-]{1,30}$/.test(String(product || '')) ? '&product=' + product : ''; const r = await socinOk('GET', '/api/integration/creator/knowledge/search?app=studio' + pr + '&q=' + encodeURIComponent(String(q || '').slice(0, 300))); const off = libOff().skills; const hits = (r.hits || []).filter((h) => !off.has(h.doc_id)); return hits.length ? hits.map((h) => `[${h.doc_id} · ${h.status}]\n${h.text}`).join('\n\n').slice(0, 12000) : 'Không thấy đoạn nào khớp trong kho tri thức.'; } },
     { name: 'knowledge_propose', title: 'Đề xuất tri thức cho Socin AI', access: 'files', plugin: 'socin', description: 'Gửi một luật, skill, quy trình hoặc ngữ cảnh mới vào hàng chờ của kho tri thức Socin. Admin Socin duyệt thì Socin mở PR lên GitHub. Chỉ ghi tri thức dùng lại được, viết lại bằng lời của mình; KHÔNG đưa khoá, mật khẩu, số điện thoại, email hay dữ liệu khách (máy chủ sẽ từ chối).',
-      inputSchema: obj({ type: str('rule, skill, playbook, reference hoặc context', { enum: ['rule', 'skill', 'playbook', 'reference', 'context'] }), title: str('tiêu đề ngắn'), summary: str('một câu tóm tắt'), body: str('nội dung Markdown, chia mục bằng ##'), domain: str('mảng: socin, facebook, sdraw, shub...'), note: str('lời nhắn cho người duyệt, tuỳ chọn') }, ['type', 'title', 'summary', 'body']),
+      inputSchema: obj({ type: str('rule, skill, playbook, reference hoặc context', { enum: ['rule', 'skill', 'playbook', 'reference', 'context'] }), title: str('tiêu đề ngắn'), summary: str('một câu tóm tắt'), body: str('nội dung Markdown, chia mục bằng ##'), domain: str('sản phẩm: chung, socin, facebook, live, content, studio, sdraw, sclean, sgame, zoom, remote, vps, sbuild'), note: str('lời nhắn cho người duyệt, tuỳ chọn') }, ['type', 'title', 'summary', 'body']),
       async run(a) { const r = await socinOk('POST', '/api/integration/creator/knowledge/proposals', { ...a, source: 'studio', apps: ['all'] }); return `Đã gửi đề xuất "${a.title}" (id tài liệu ${r.doc_id}) vào hàng chờ. Admin Socin duyệt ở Cài đặt → Kho tri thức thì Socin mở PR lên GitHub.`; } },
     { name: 'socin_remote_devices', title: 'Máy từ xa trên Socin', access: 'read', plugin: 'socin', description: 'Danh sách máy điều khiển từ xa đăng ký trên Socin (admin/chủ doanh nghiệp).', inputSchema: obj(), async run() { return short((await socinOk('GET', '/api/integration/creator/remote-devices')).devices); } },
   ];
   const BY = new Map(TOOLS.map((t) => [t.name, t]));
   /** Lệnh hiện cho model/MCP. withMcp: thêm lệnh của máy chủ MCP khác (chỉ dùng trong chat, không mở lại qua cổng MCP của S Hub). */
-  async function allTools(withMcp) {
-    const own = TOOLS.filter((t) => t.plugin !== 'socin' || socinLink()).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, access: t.access, plugin: t.plugin }));
-    return withMcp ? [...own, ...(await mcp.allTools()).map((t) => ({ ...t, plugin: 'mcp:' + t.server }))] : own;
+  async function allTools(withMcp, { includeOff = false } = {}) {
+    const off = includeOff ? new Set() : libOff().tools;
+    const own = TOOLS.filter((t) => (t.plugin !== 'socin' || socinLink()) && !off.has(t.name)).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, access: t.access, plugin: t.plugin }));
+    return withMcp ? [...own, ...(await mcp.allTools()).filter((t) => !off.has(t.name)).map((t) => ({ ...t, plugin: 'mcp:' + t.server }))] : own;
   }
   async function callTool(name, args, { confirmed, mode = 'edit', via = 'chat' } = {}) {
+    if (libOff().tools.has(name)) return { text: `Lệnh "${name}" đang tắt ở màn Skill & MCP của Socin Studio.`, isError: true };
     const t = BY.get(name);
     if (!t && /^mcp_/.test(name) && via === 'chat') {
       const def = (await mcp.allTools()).find((x) => x.name === name);
@@ -300,6 +304,28 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
   const chats = () => AI.cleanChats(rj(F.chats, []));
   const projects = () => AI.cleanProjects(rj(F.projects, []));
 
+  // ---------- thư viện skill + MCP ----------
+  // Thư viện theo sản phẩm lấy từ Socin (docs/socin-pack/knowledge/dist/library.json), lưu bản gần nhất để dùng khi mất mạng.
+  // Ghép thêm lệnh đang có thật trên máy (S Hub, Socin, máy chủ MCP đã kết nối) và trạng thái bật/tắt.
+  async function library(refresh) {
+    let lib = null; let source = 'offline'; let error = '';
+    const cached = rj(F.libcache, null);
+    if (socinLink()) {
+      if (!refresh && cached && cached.lib && Date.now() - (cached.at || 0) < 6 * 3600 * 1000) { lib = cached.lib; source = 'cache'; }
+      else {
+        try {
+          const x = await socin('GET', '/api/integration/creator/knowledge/library', null, 15000);
+          if (x.status === 200 && x.data && Array.isArray(x.data.products)) { lib = x.data; source = 'socin'; wj(F.libcache, { at: Date.now(), lib }); }
+          else error = x.status === 404 ? 'Máy chủ Socin chưa có thư viện (cần bản 0.168.0).' : 'Socin trả ' + x.status;
+        } catch (e) { error = e.message; }
+      }
+    } else error = 'Chưa đăng nhập Socin: đang hiện bản lưu gần nhất (nếu có).';
+    if (!lib && cached && cached.lib) { lib = cached.lib; source = 'cache'; }
+    const off = libOff();
+    const tools = (await allTools(true, { includeOff: true }).catch(() => [])).map((t) => ({ name: t.name, title: t.title || '', access: t.access, plugin: t.plugin, description: String(t.description || '').slice(0, 300), enabled: !off.tools.has(t.name) }));
+    return { source, error, updated: cached && cached.at ? new Date(cached.at).toISOString() : null, products: (lib && lib.products) || [], tools, servers: mcp.list(), off: { tools: [...off.tools], skills: [...off.skills] } };
+  }
+
   // ---------- HTTP ----------
   const MAXB = 12 * 1024 * 1024;
   const bigBody = (req) => new Promise((resolve, reject) => { let n = 0; const parts = []; req.on('data', (d) => { n += d.length; if (n > MAXB) { reject(Object.assign(new Error('Gói gửi quá lớn'), { code: 413 })); req.destroy(); } else parts.push(d); }); req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(parts).toString('utf8') || '{}')); } catch { resolve({}); } }); });
@@ -350,10 +376,20 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
         const b = await bigBody(req);
         if (!socinLink()) return json(res, 200, { status: 409, error: 'Chưa đăng nhập Socin', fallback: true }), true;
         try {
-          const x = await socin('POST', '/api/integration/creator/ai/agent', { messages: AI.trimHistory(b.messages || []), tools: b.tools || [], context: String(b.context || '') }, 150000);
+          const x = await socin('POST', '/api/integration/creator/ai/agent', { messages: AI.trimHistory(b.messages || []), tools: b.tools || [], context: String(b.context || ''), ...(b.profile === 'code' ? { profile: 'code' } : {}) }, b.profile === 'code' ? 200000 : 150000);
           if (x.status === 200 && x.data && Array.isArray(x.data.content)) return json(res, 200, { ok: true, content: x.data.content, provider: x.data.provider, model: x.data.model }), true;
           return json(res, 200, { ok: false, status: x.status, error: (x.data && (x.data.message || x.data.error)) || 'HTTP ' + x.status, fallback: !!(x.data && x.data.fallback) || x.status === 404 || x.status === 501 }), true;
         } catch (e) { return json(res, 200, { ok: false, error: e.message, fallback: true }), true; }
+      }
+      // thư viện skill + lệnh MCP theo sản phẩm (màn Skill & MCP)
+      if (r === 'library' && !post) return json(res, 200, await library(u.searchParams.get('refresh') === '1')), true;
+      if (r === 'library/toggle' && post) {
+        const b = await body(req); const kind = b.kind === 'skill' ? 'offSkills' : b.kind === 'tool' ? 'offTools' : null;
+        const id = String(b.id || '').slice(0, 120); if (!kind || !/^[a-z0-9_.:-]+$/i.test(id)) bad('kind phải là skill hoặc tool, kèm id');
+        const p = rj(F.library, {}); const set = new Set(Array.isArray(p[kind]) ? p[kind] : []);
+        if (b.enabled) set.delete(id); else set.add(id);
+        wj(F.library, { ...p, [kind]: [...set].slice(0, 2000) });
+        return json(res, 200, { ok: true, prefs: rj(F.library, {}) }), true;
       }
       // cuộc trò chuyện + dự án
       if (r === 'chats' && !post) return json(res, 200, { chats: chats() }), true;

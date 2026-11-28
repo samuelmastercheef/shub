@@ -261,7 +261,7 @@ module.exports = function socinCode({ WS, json, body }) {
     const repo = isRepo(w);
     const gitInfo = repo ? { branch: git(w, ['rev-parse', '--abbrev-ref', 'HEAD']).out.trim(), status: git(w, ['status', '--short']).out.trim().split('\n').filter(Boolean).slice(0, 25).join('\n') } : null;
     let memory = null;
-    for (const f of ['SOCIN.md', 'AGENTS.md', 'CLAUDE.md']) { const p = path.join(w.path, f); if (fs.existsSync(p)) { try { memory = { file: f, text: fs.readFileSync(p, 'utf8').slice(0, 6000) }; break; } catch {} } }
+    for (const f of ['SOCIN.md', 'AGENTS.md', 'CLAUDE.md']) { const p = path.join(w.path, f); if (fs.existsSync(p)) { try { memory = { file: f, text: fs.readFileSync(p, 'utf8').slice(0, 16000) }; break; } catch {} } }
     return { workspace: { id: w.id, name: w.name, path: w.path }, platform: `${os.platform()} ${os.arch()}`, git: gitInfo, tree, memory };
   }
 

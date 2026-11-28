@@ -276,10 +276,12 @@ async function send(text) {
     const apiTools = visible.map((d) => ({ name: d.name, description: d.description, input_schema: d.inputSchema }));
     const ctxRaw = await loadContext();
     const p = project((ws() || {}).projectId);
-    const ctxText = () => K.contextText({ ...(ctxRaw || {}), project: p, todos: (S.sessions.find((x) => x.id === sessId) || {}).todos }) + (S.mode === 'plan' ? '\nCHẾ ĐỘ KẾ HOẠCH: chỉ đọc mã, cuối cùng trình bày kế hoạch từng bước để người dùng duyệt; chưa sửa file, chưa chạy lệnh.' : '');
+    // Máy chủ Socin mới có chế độ "code" (lời nhắc lập trình, ngữ cảnh 24k); máy chủ cũ thì nhét luật Socin Code vào 6000 ký tự ngữ cảnh
+    const codeProfile = !!(S.account.ai && Array.isArray(S.account.ai.profiles) && S.account.ai.profiles.includes('code'));
+    const ctxText = (max) => K.contextText({ ...(ctxRaw || {}), project: p, todos: (S.sessions.find((x) => x.id === sessId) || {}).todos }, max) + (S.mode === 'plan' ? '\nCHẾ ĐỘ KẾ HOẠCH: chỉ đọc mã, cuối cùng trình bày kế hoạch từng bước để người dùng duyệt; chưa sửa file, chưa chạy lệnh.' : '');
     const llm = await refreshLlm(); const pref = llm ? llm.config.mode : 'auto';
     const socin = S.account.linked && pref !== 'local' ? async (messages) => {
-      const r = await api('POST', '/api/ai/socin', { messages: A.trimHistory(strip(messages)), tools: apiTools, context: K.socinContext(ctxText()) });
+      const r = await api('POST', '/api/ai/socin', codeProfile ? { messages: A.trimHistory(strip(messages)), tools: apiTools, context: ctxText(22000), profile: 'code' } : { messages: A.trimHistory(strip(messages)), tools: apiTools, context: K.socinContext(ctxText()) });
       return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: !!r.fallback, error: r.error || 'lỗi' };
     } : null;
     const device = llm && llm.ready && pref !== 'socin' ? async (messages) => {
