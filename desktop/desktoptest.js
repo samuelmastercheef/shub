@@ -65,6 +65,11 @@ const T = fs.mkdtempSync(path.join(os.tmpdir(), 'socin-desktop-'));
   ok(!bannerScript({ phase: 'available', version: '<img src=x onerror=alert(1)>', current: '1' }).includes('<img'), 'dải báo thoát HTML');
   ok(bannerScript({ phase: 'none' }).includes('remove'), 'không có bản mới: gỡ dải báo');
 
+  // Bản cài phải chép đủ các thư mục server cần (thêm thư mục mới ở gốc repo thì thêm vào extraResources)
+  const filter = require('./package.json').build.extraResources[0].filter;
+  const dirs = fs.readdirSync(path.join(__dirname, '..'), { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.') && !['desktop', 'node_modules'].includes(e.name)).map((e) => e.name);
+  ok(dirs.every((d) => filter.includes(d + '/**')), 'bản cài chép đủ thư mục: ' + dirs.join(', '));
+
   // api + probeStudio với server giả
   let seenOrigin = 'x';
   const srv = http.createServer((q, s) => { seenOrigin = q.headers.origin; s.setHeader('content-type', 'application/json'); s.end(q.url === '/api/env' ? JSON.stringify({ workspace: '/w' }) : '{}'); });
