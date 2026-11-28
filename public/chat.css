@@ -166,3 +166,9 @@ textarea.artcode{width:100%;height:calc(100vh - 250px);resize:vertical}
 /* nhập từ AI khác */
 .imsrc p{font-size:12.5px}.improj pre{max-height:140px;overflow:auto}.imconv{cursor:pointer}.imconv input{margin:0}.imconv b{flex:1;font-weight:500}
 .improj input[type=checkbox],.box label.row input[type=checkbox]{width:auto}
+
+/* nguồn web dưới câu trả lời */
+.srcs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 2px}
+.srcs a{display:inline-flex;gap:6px;align-items:center;font-size:12px;padding:3px 9px 3px 4px;border-radius:999px;border:1px solid var(--line,rgba(127,127,127,.25));text-decoration:none;color:inherit;max-width:220px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.srcs a b{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:50%;background:#0B7F8F;color:#fff;font-size:11px}
+.srcs a:hover{border-color:#0B7F8F}
