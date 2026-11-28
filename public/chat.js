@@ -86,21 +86,25 @@ function renderAcct() {
 }
 
 // ---------- đăng nhập Socin ----------
-function openLogin() { $('lgErr').textContent = ''; if (S.account.baseUrl) $('lgUrl').value = S.account.baseUrl; $('lgKey').value = ''; $('lgPw').value = ''; $('login').showModal(); }
+const fixUrl = (u) => { u = String(u || '').trim().replace(/\/+$/, ''); if (u && !/^[a-z]+:\/\//i.test(u)) u = 'https://' + u; return /^https?:\/\/([\w-]+\.)*(sprimet?\.net|socin\.org)(:\d+)?(\/|$)/i.test(u) && !/^https?:\/\/app\.socin\.org/i.test(u) ? 'https://app.socin.org' : u; }; // tên miền cũ/gõ nhầm
+const lgMsg = (t, ok) => { const el = $('lgErr'); el.textContent = t; el.style.color = ok ? 'var(--ok)' : ''; };
+function openLogin() { lgMsg(''); $('lgUrl').value = fixUrl(S.account.baseUrl) || 'https://app.socin.org'; $('lgKey').value = ''; $('lgPw').value = ''; $('login').showModal(); }
+$('lgOff').onclick = () => $('login').close();
 $('lgSave').onclick = async (e) => {
   e.preventDefault();
-  const url = $('lgUrl').value.trim().replace(/\/$/, ''), key = $('lgKey').value.trim();
-  if (!/^https:\/\//.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)/.test(url)) { $('lgErr').textContent = 'Địa chỉ phải bắt đầu bằng https://'; return; }
+  const url = fixUrl($('lgUrl').value); $('lgUrl').value = url; const key = $('lgKey').value.trim();
+  if (!/^https:\/\//.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)/.test(url)) { lgMsg('Địa chỉ phải bắt đầu bằng https://'); return; }
   const user = $('lgUser').value.trim(), pw = $('lgPw').value;
-  if (!key && !(user && pw) && !S.account.linked) { $('lgErr').textContent = 'Nhập tên đăng nhập và mật khẩu Socin'; return; }
-  $('lgSave').disabled = true; $('lgErr').textContent = '';
+  if (!key && !(user && pw)) { lgMsg('Nhập tên đăng nhập và mật khẩu Socin (hoặc khoá S Creator)'); return; }
+  $('lgSave').disabled = true; $('lgSave').textContent = 'Đang đăng nhập…'; lgMsg('Đang kết nối ' + url.replace(/^https?:\/\//, '') + '…', true);
   try {
     if (!key && user && pw) { const r = await api('POST', '/api/ai/login', { baseUrl: url, username: user, password: pw }); if (r.error) throw new Error(r.error); }
     else { const r = await api('POST', '/api/cr/settings/save', { socinBaseUrl: url, ...(key ? { socinToken: key } : {}) }); if (r.error) throw new Error(r.error); }
-  } catch (err) { $('lgErr').textContent = err.message; return; } finally { $('lgSave').disabled = false; $('lgPw').value = ''; }
-  await loadAccount();
-  if (S.account.error) { $('lgErr').textContent = S.account.error; return; }
-  $('login').close(); await loadTools(); renderAll();
+  } catch (err) { lgMsg('Đăng nhập không được: ' + (err.message || 'lỗi không rõ')); $('lgSave').disabled = false; $('lgSave').textContent = 'Đăng nhập'; return; }
+  $('lgPw').value = ''; await loadAccount(); $('lgSave').disabled = false; $('lgSave').textContent = 'Đăng nhập';
+  if (S.account.error && !S.account.outdated) { lgMsg('Đã lưu khoá nhưng chưa kết nối được: ' + S.account.error); return; }
+  lgMsg('Đăng nhập thành công' + (S.account.me && S.account.me.name ? ': ' + S.account.me.name : '') + (S.account.outdated ? '. ' + S.account.error : ''), true);
+  await loadTools(); renderAll(); setTimeout(() => $('login').close(), S.account.outdated ? 4000 : 1200);
 };
 
 // ---------- điều hướng ----------
