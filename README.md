@@ -32,6 +32,13 @@ Mở ở thanh trái Socin Studio → **Socin Code** (`/code.html`). Chọn mộ
 - Model: dùng chung nút Model của Studio (AI Socin hoặc Ollama trên máy, lời nhắc riêng cho lập trình). Dữ liệu ở `<workspace>/socin-studio/code*.json`, bản lưu hoàn tác ở `code-snaps/`.
 - Test: `node codetest.js`.
 
+### Vai trò model: Claude điều phối, model trên máy làm thư ký, lõi khác làm thợ phụ
+- **Điều phối** (mặc định AI Socin, tức Claude do admin cài; dự phòng Gemini rồi model trên máy): hiểu yêu cầu, sửa mã nhiều bước, quyết định giao việc.
+- **Thư ký** (Ollama trên máy, miễn phí): tóm tắt phần lịch sử cũ trước khi gửi cho Điều phối (đỡ token, màn hình vẫn giữ đủ lịch sử), ghi **nhật ký dự án** (xong / dở / rủi ro) ở `<workspace>/socin-studio/journal/` để đọc được cả khi mất mạng.
+- **Thợ phụ**: Gemini (khoá Google AI Studio riêng, có gói miễn phí), [jcode](https://github.com/1jehuang/jcode) (MIT), [Codex](https://github.com/openai/codex) (Apache-2.0, cần đăng nhập ChatGPT hoặc khoá API của chính người dùng), model trên máy. Điều phối gọi lệnh `delegate_task` để giao việc trọn gói; luôn hỏi người dùng trước. jcode/Codex tự sửa file trong thư mục dự án (`jcode run --json`, `codex exec -o`), xong báo file đổi theo git; Gemini/model trên máy chỉ trả mã đề xuất.
+- **Mất mạng:** kiểm tra mạng 15 giây một lần và ngay khi AI Socin rớt; mọi vai chuyển sang model trên máy, jcode tự dùng Ollama, Codex chỉ chạy nếu bật `--oss`. Có mạng lại thì quay về như cũ.
+- Cài đặt ở nút **Model** trong Socin Code → **Vai trò model** (chọn lõi cho từng vai, khoá Gemini, sổ token 7 ngày). Dữ liệu: `roles.json`, `roles-keys.json` (mode 600), `roles-usage.json`. Mã: `public/rolecore.js` (hàm thuần), `socinroles.js` (`/api/roles/*`). Test: `node rolestest.js`.
+
 ### Tìm và học từ bên ngoài (Socin Studio)
 - **Tìm web:** lệnh `web_search` tra Internet qua dịch vụ admin Socin bật ở Socin → Cài đặt → 🔎 Tìm web (Brave Search API, Tavily hoặc SearXNG tự host; khoá nằm trong admin Socin, không dùng `.env`). Cần máy chủ Socin 0.174.0. Lệnh `web_read` tải trang công khai về máy này và đọc thành chữ (link GitHub tự đổi sang bản chữ thô, chặn địa chỉ nội bộ, trang dài đọc tiếp bằng `start`). Câu trả lời ghi nguồn `[1](địa chỉ)`, dưới câu trả lời có dòng chip **🌐 Nguồn**. Dùng được trong chat, Agent và Flow (cùng sổ lệnh).
 - **Học thêm có duyệt:** nút **📚 Đề xuất lưu** dưới câu trả lời nhờ AI soạn đề xuất tri thức kèm `sources` (trang đã đọc). Lệnh `knowledge_propose` luôn hiện thẻ xin phép; đề xuất vào hàng chờ, admin Socin duyệt thì mở PR lên GitHub. AI không tự lưu.

@@ -9,8 +9,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const api = async (method, p, data) => { const r = await fetch(p, { method, headers: { 'content-type': 'application/json' }, body: data ? JSON.stringify(data) : undefined }); let j = {}; try { j = await r.json(); } catch {} if (!r.ok && !('ok' in j)) throw new Error(j.error || 'HTTP ' + r.status); return j; };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
-const S = { sessions: [], currentId: null, workspaces: [], wsId: store.get('scode.ws', ''), projects: [], tools: [], mode: K.cleanMode(store.get('scode.mode', 'ask')), llm: null, account: { linked: false }, busy: false, engine: null, panel: null, mentions: [], ctx: null, changes: null };
+const S = { sessions: [], currentId: null, workspaces: [], wsId: store.get('scode.ws', ''), projects: [], tools: [], mode: K.cleanMode(store.get('scode.mode', 'ask')), llm: null, account: { linked: false }, busy: false, engine: null, panel: null, mentions: [], ctx: null, changes: null, compact: {}, roles: null, offline: false, saved: 0 };
 const MODE_LABEL = { auto: 'Tự động', socin: 'AI Socin', local: 'Trên máy' };
+const ENGINE_NAME = { auto: 'Tự chọn', socin: 'AI Socin (Claude)', device: 'Model trên máy', gemini: 'Gemini', jcode: 'jcode', codex: 'Codex' };
 const ws = () => S.workspaces.find((w) => w.id === S.wsId) || null;
 const current = () => S.sessions.find((c) => c.id === S.currentId) || null;
 const project = (id) => S.projects.find((p) => p.id === id) || null;
@@ -102,7 +103,8 @@ function renderHead() {
   const pb = $('planBar');
   if (pb) { pb.hidden = !todos.length || (!now && !S.busy); if (!pb.hidden) pb.innerHTML = `<span class="pg"><i style="width:${Math.round(doneN / todos.length * 100)}%"></i></span><span>${doneN}/${todos.length}</span><b>${now ? (now.status === 'doing' ? '▶ ' : '') + esc(now.content) : 'Xong cả kế hoạch'}</b><span>Xem</span>`; }
   const e = S.engine; const ai = S.account.ai;
-  $('engine').textContent = e === 'socin' ? `AI Socin${ai ? ' · ' + (ai.provider_label || ai.provider) : ''}` : e === 'device' ? `Trên máy · ${S.llm ? S.llm.config.model : ''}` : e === 'rules' ? 'Không có model' : '';
+  $('engine').textContent = (S.offline ? '⚡ Mất mạng · ' : '') + (e === 'socin' ? `AI Socin${ai ? ' · ' + (ai.provider_label || ai.provider) : ''}` : e === 'device' ? `Trên máy · ${S.llm ? S.llm.config.model : ''}` : e === 'gemini' ? 'Gemini' : e === 'rules' ? 'Không có model' : '') + (S.saved ? ` · thư ký gọn ${S.saved.toLocaleString('vi-VN')} token` : '');
+  $('engine').title = S.engineWhy || '';
   $('engine').hidden = !e;
 }
 function renderAll() {
@@ -214,6 +216,7 @@ async function askPermission(def, input) {
     let what = '', body = '', alwaysBtn = '';
     if (pv.kind === 'diff') { what = pv.isNew ? `tạo file ${pv.file}` : `sửa ${pv.file}`; body = fileCard(pv); alwaysBtn = '<button class="ghost sm" data-v="always">Cho phép, tự sửa file trong phiên này</button>'; }
     else if (pv.kind === 'term') { what = 'chạy lệnh'; body = `<div class="term"><div class="th"><span>$</span><code>${esc(pv.command)}</code></div></div>`; alwaysBtn = `<button class="ghost sm" data-v="always">Luôn cho phép <code>${esc(K.commandKey(pv.command))}</code></button>`; }
+    else if (pv.kind === 'delegate') { what = 'giao việc cho thợ phụ'; body = `<div class="term"><div class="th"><span>🛠</span><code>${esc(ENGINE_NAME[pv.engine] || 'Tự chọn theo Vai trò')}</code></div><pre>${esc(pv.task)}</pre></div>`; }
     else if (pv.kind === 'commit') { what = 'tạo commit'; body = `<div class="term"><div class="th"><span>$</span><code>git commit -m "${esc(pv.message)}"</code></div>${pv.status ? `<pre>${esc(pv.status)}</pre>` : ''}</div>`; }
     else { what = def.title || def.name; }
     $('ask').hidden = false;
@@ -291,7 +294,25 @@ async function send(text) {
     const codeProfile = !!(S.account.ai && Array.isArray(S.account.ai.profiles) && S.account.ai.profiles.includes('code'));
     const ctxText = (max) => K.contextText({ ...(ctxRaw || {}), project: p, projectText, todos: (S.sessions.find((x) => x.id === sessId) || {}).todos }, max) + (S.mode === 'plan' ? '\nCHẾ ĐỘ KẾ HOẠCH: chỉ đọc mã, cuối cùng trình bày kế hoạch từng bước để người dùng duyệt; chưa sửa file, chưa chạy lệnh.' : '');
     const llm = await refreshLlm(); const pref = llm ? llm.config.mode : 'auto';
-    const socin = S.account.linked && pref !== 'local' ? async (messages) => {
+    // Vai trò model: Điều phối = AI Socin (Claude), dự phòng Gemini rồi model trên máy; mất mạng thì tự sang model trên máy.
+    // Thư ký (model trên máy) tóm tắt phần lịch sử cũ trước khi gửi để đỡ token; lịch sử trên màn hình giữ nguyên.
+    const roles = S.roles || (S.roles = await api('GET', '/api/roles/status').catch(() => null));
+    const useRoles = !!roles && pref !== 'local' && pref !== 'socin';
+    const compact = (messages) => { const k = S.compact[sessId]; return k && messages.length > k.cut ? [...k.head, ...messages.slice(k.cut)] : messages; };
+    if (useRoles) {
+      const all = (S.sessions.find((x) => x.id === sessId) || {}).messages || [];
+      const k = S.compact[sessId]; const tail = k ? [...k.head, ...all.slice(k.cut)] : all;
+      if (window.RoleCore && RoleCore.compressPlan(tail, roles.config).need) {
+        const c = await api('POST', '/api/roles/compress', { messages: strip(all) }).catch(() => null);
+        if (c && c.compressed) { S.compact[sessId] = { cut: c.cut, head: c.messages.slice(0, 2) }; S.saved = (S.saved || 0) + c.saved; }
+      }
+    }
+    const socin = (S.account.linked || useRoles) && pref !== 'local' ? async (messages) => {
+      if (useRoles) {
+        const r = await api('POST', '/api/roles/ask', { role: 'lead', messages: A.trimHistory(strip(compact(messages))), tools: apiTools, context: codeProfile ? ctxText(22000) : ctxText(), profile: 'code' });
+        if (r.ok) { S.engine = r.engine; S.offline = !!r.offline; S.engineWhy = r.reason || ''; renderHead(); return { ok: true, content: r.content }; }
+        S.offline = !!r.offline; return { ok: false, fallback: false, error: r.error || 'lỗi' };
+      }
       const r = await api('POST', '/api/ai/socin', codeProfile ? { messages: A.trimHistory(strip(messages)), tools: apiTools, context: ctxText(22000), profile: 'code' } : { messages: A.trimHistory(strip(messages)), tools: apiTools, context: K.socinContext(ctxText()) });
       return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: !!r.fallback, error: r.error || 'lỗi' };
     } : null;
@@ -301,7 +322,7 @@ async function send(text) {
     } : null;
     let onDevice = !socin;
     const model = socin || device ? async (messages) => {
-      if (!onDevice && socin) { const r = await socin(messages); if (r.ok) { S.engine = 'socin'; renderHead(); return r; } if (!r.fallback || !device) return r; onDevice = true; }
+      if (!onDevice && socin) { const r = await socin(messages); if (r.ok) { if (!useRoles) S.engine = 'socin'; renderHead(); return r; } if (!r.fallback || !device) return r; onDevice = true; }
       S.engine = 'device'; renderHead(); return device(messages);
     } : null;
     const isLocal = !model || q.startsWith('!');
@@ -313,6 +334,8 @@ async function send(text) {
       aborted: () => abort,
     });
     if (res.source === 'local' && isLocal) S.engine = 'rules';
+    // Thư ký ghi nhật ký dự án (xong / dở / rủi ro) trên máy, đọc lại được cả khi mất mạng
+    if (useRoles && res.source !== 'local') { const done = S.sessions.find((x) => x.id === sessId); if (done) api('POST', '/api/roles/journal', { project: p ? p.id : 'code-' + S.wsId, messages: strip(done.messages.slice(-12)), who: 'Thư ký' }).catch(() => {}); }
     // bộ hiểu lệnh tự thêm "Xong." sau "!lệnh": bỏ đi cho gọn
     const c = S.sessions.find((x) => x.id === sessId);
     if (res.source === 'local' && c) { const last = c.messages[c.messages.length - 1]; if (last && last.role === 'assistant' && last.content.length === 1 && /^(Xong\.|Có \d+ lệnh)/.test(last.content[0].text || '')) { c.messages = c.messages.slice(0, -1); persist(); } }
@@ -380,7 +403,26 @@ $('modelBtn').onclick = async () => {
     <div class="sm">Trên máy: ${l.ready ? `<span class="tag ok">Sẵn sàng</span> ${esc(l.config.model)}` : l.installed ? `chưa có model ${esc(l.config.model)}` : 'chưa cài Ollama'} · <a href="/#model">Cài đặt model</a></div>
     <div class="sm mut">Lập trình nhiều bước cần model mạnh: nên dùng AI Socin (Claude). Model 4B trên máy hợp với việc nhỏ, đọc và giải thích mã.</div>`;
   pop.querySelectorAll('[data-m]').forEach((el) => { el.onclick = async () => { S.llm = await api('POST', '/api/ai/llm/config', { mode: el.dataset.m }); renderModelBtn(); $('modelPop').hidden = true; }; });
+  pop.insertAdjacentHTML('beforeend', '<div id="rolesBox" class="roles"><p class="sm mut">Đang đọc vai trò model…</p></div>');
+  renderRoles(await api('GET', '/api/roles/status?refresh=1').catch(() => null));
 };
+// ---------- Vai trò model: Điều phối / Thư ký / Thợ phụ ----------
+function renderRoles(st) {
+  const box = $('rolesBox'); if (!box) return;
+  if (!st) { box.innerHTML = '<p class="sm mut">Không đọc được vai trò model.</p>'; return; }
+  S.roles = st;
+  const h = st.health; const dot = (on) => `<span class="dot ${on ? 'on' : 'off'}"></span>`;
+  const u = st.usage || {}; const n = (x) => Number(x || 0).toLocaleString('vi-VN');
+  box.innerHTML = `<h4>Vai trò model ${h.online ? '' : '<span class="tag">⚡ Mất mạng</span>'}</h4>
+    ${Object.entries(st.roles).map(([id, r]) => `<div class="role"><span class="ri">${r.icon}</span><span class="rt"><b>${esc(r.label)}</b><small>${esc(r.desc)}</small><small>Đang dùng: <b>${esc(st.picks[id].label)}</b>${st.picks[id].reason ? ' · ' + esc(st.picks[id].reason) : ''}</small></span>
+      <select data-role="${id}"><option value="auto">Tự chọn</option>${r.engines.map((e) => `<option value="${e}" ${st.config.roles[id] === e ? 'selected' : ''}>${esc(st.engines[e].label)}</option>`).join('')}</select></div>`).join('')}
+    <div class="sm">Lõi: ${['socin', 'device', 'gemini', 'jcode', 'codex'].map((e) => `${dot(h[e])}${esc(ENGINE_NAME[e])}`).join(' · ')}</div>
+    <div class="row sm"><input id="gemKey" type="password" placeholder="${st.geminiKey ? 'Đã có khoá Gemini (nhập để đổi)' : 'Khoá Gemini (aistudio.google.com/apikey)'}" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px">
+      <select id="gemModel">${st.geminiModels.map((m) => `<option ${st.config.gemini.model === m ? 'selected' : ''}>${m}</option>`).join('')}</select><button class="ghost sm" id="gemSave">Lưu</button></div>
+    <div class="sm mut">7 ngày: đám mây ${n(u.cloud)} token · trên máy ${n(u.local)} token · thư ký tiết kiệm ${n(u.saved)} token. Chưa có jcode/Codex thì cài theo hướng dẫn của từng dự án, Socin tự nhận.</div>`;
+  box.querySelectorAll('select[data-role]').forEach((el) => { el.onchange = async () => renderRoles(await api('POST', '/api/roles/config', { roles: { [el.dataset.role]: el.value } }).catch((e) => (alert(e.message), st))); });
+  $('gemSave').onclick = async () => { const k = $('gemKey').value.trim(); renderRoles(await api('POST', '/api/roles/config', { gemini: { model: $('gemModel').value }, ...(k ? { geminiKey: k } : {}) }).catch((e) => (alert(e.message), st))); };
+}
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#modelPop,#modelBtn')) $('modelPop').hidden = true; });
 
 // ---------- khung bên ----------

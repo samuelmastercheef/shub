@@ -1,0 +1,209 @@
+// Lõi "nhiều model theo vai trò" của Socin Studio, dùng chung cho trình duyệt (window.RoleCore) và server Node.
+// Ý tưởng: Claude (qua AI Socin) điều phối và làm việc khó; model trên máy (Ollama) làm thư ký: tóm tắt lịch sử cho gọn,
+// ghi nhật ký dự án, soạn commit, trả lời việc nhỏ; các lõi khác (Gemini, jcode, Codex) làm thợ phụ để code nhanh và đỡ token.
+// Mất mạng thì mọi vai chuyển sang model trên máy để dự án vẫn chạy được.
+// File này chỉ có hàm thuần (không gọi mạng): chọn lõi cho từng vai, ước lượng token, nén lịch sử, đổi định dạng tin nhắn
+// giữa kiểu Anthropic (Socin dùng) và kiểu OpenAI (Gemini, Ollama /v1), sổ token đã dùng và đã tiết kiệm.
+(function (root, factory) {
+  const m = factory();
+  if (typeof module === 'object' && module.exports) module.exports = m; else root.RoleCore = m;
+})(typeof self !== 'undefined' ? self : this, function () {
+  // Lõi (engine) có thể gắn vào vai. cloud=true: cần mạng.
+  const ENGINES = {
+    socin: { label: 'AI Socin (Claude)', cloud: true, chat: true, note: 'Claude/GPT/Gemini do admin Socin cài, tính vào hạn mức doanh nghiệp' },
+    device: { label: 'Model trên máy (Ollama)', cloud: false, chat: true, note: 'Miễn phí, mã không rời máy, chạy cả khi mất mạng' },
+    gemini: { label: 'Gemini (khoá riêng)', cloud: true, chat: true, note: 'Khoá Google AI Studio của anh, có gói miễn phí theo hạn mức của Google' },
+    jcode: { label: 'jcode', cloud: false, chat: false, cli: 'jcode', note: 'Lõi agent mã nguồn mở (MIT), nhận cả việc code lớn; dùng Ollama khi mất mạng' },
+    codex: { label: 'Codex (OpenAI)', cloud: true, chat: false, cli: 'codex', note: 'Cần đăng nhập ChatGPT hoặc khoá API của chính anh' },
+  };
+  // Vai trò. order: thứ tự lõi mặc định (lõi đầu tiên dùng được sẽ được chọn).
+  const ROLES = {
+    lead: { label: 'Điều phối', icon: '🧭', desc: 'Hiểu yêu cầu, lập kế hoạch, sửa mã nhiều bước, quyết định giao việc cho ai.', order: ['socin', 'gemini', 'device'], engines: ['socin', 'gemini', 'device'] },
+    clerk: { label: 'Thư ký', icon: '📝', desc: 'Tóm tắt lịch sử để đỡ token, ghi nhật ký dự án, soạn commit, trả lời việc nhỏ. Luôn chạy trên máy.', order: ['device'], engines: ['device', 'gemini'] },
+    worker: { label: 'Thợ phụ', icon: '🛠', desc: 'Nhận việc code được giao (viết test, sửa lặt vặt, việc lặp lại) để Claude đỡ tốn token.', order: ['gemini', 'jcode', 'codex', 'device'], engines: ['gemini', 'jcode', 'codex', 'device', 'socin'] },
+  };
+  const ROLE_IDS = Object.keys(ROLES);
+
+  const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'];
+  const DEFAULTS = { roles: { lead: 'auto', clerk: 'auto', worker: 'auto' }, gemini: { model: 'gemini-2.5-flash' }, jcode: { provider: 'auto', model: '' }, codex: { oss: false }, compressAt: 12000, keepRecent: 8, offlineAuto: true };
+
+  /** Làm sạch cấu hình vai trò (lưu ở <workspace>/socin-studio/roles.json; khoá Gemini lưu riêng mode 600). */
+  function cleanConfig(c) {
+    const x = c && typeof c === 'object' ? c : {};
+    const roles = {};
+    for (const r of ROLE_IDS) { const v = x.roles && x.roles[r]; roles[r] = v === 'auto' || ROLES[r].engines.includes(v) ? v : 'auto'; }
+    const num = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.max(lo, Math.min(hi, Math.round(+v))) : d);
+    const gm = x.gemini && typeof x.gemini.model === 'string' && /^[\w.-]{3,60}$/.test(x.gemini.model) ? x.gemini.model : DEFAULTS.gemini.model;
+    const jp = x.jcode && typeof x.jcode.provider === 'string' && /^[\w-]{2,40}$/.test(x.jcode.provider) ? x.jcode.provider : 'auto';
+    const jm = x.jcode && typeof x.jcode.model === 'string' && /^[\w.:\/-]{0,80}$/.test(x.jcode.model) ? x.jcode.model : '';
+    return { roles, gemini: { model: gm }, jcode: { provider: jp, model: jm }, codex: { oss: !!(x.codex && x.codex.oss) }, compressAt: num(x.compressAt, 3000, 200000, DEFAULTS.compressAt), keepRecent: num(x.keepRecent, 2, 40, DEFAULTS.keepRecent), offlineAuto: x.offlineAuto !== false };
+  }
+
+  /** Lõi nào đang dùng được. health: { online, socin, device, gemini, jcode, codex } (true/false). */
+  function usable(engine, health) {
+    const h = health || {}; const e = ENGINES[engine]; if (!e) return false;
+    if (e.cloud && !h.online && engine !== 'codex') return false;
+    // jcode chạy được khi mất mạng nếu máy có Ollama (jcode dùng Ollama làm model)
+    if (engine === 'jcode') return !!h.jcode && (h.online || !!h.device);
+    // Codex chạy offline được khi bật --oss (gpt-oss qua Ollama)
+    if (engine === 'codex') return !!h.codex && (h.online || (!!h.codexOss && !!h.device));
+    return !!h[engine];
+  }
+
+  /** Danh sách lõi theo thứ tự thử cho một vai. Mất mạng: chỉ lõi trên máy. Trả { engines, offline, reason }. */
+  function pick(role, config, health) {
+    const R = ROLES[role] || ROLES.lead; const c = cleanConfig(config); const h = health || {};
+    const chosen = c.roles[role] || 'auto';
+    let list = chosen === 'auto' ? R.order.slice() : [chosen, ...R.order.filter((e) => e !== chosen)];
+    // Vai Điều phối và Thư ký cần trò chuyện từng bước (gọi lệnh) nên bỏ lõi chỉ nhận việc trọn gói (jcode, codex)
+    if (role !== 'worker') list = list.filter((e) => ENGINES[e].chat);
+    const offline = !h.online;
+    const ok = list.filter((e) => usable(e, h));
+    let reason = '';
+    if (offline && c.offlineAuto) reason = 'Mất mạng: chuyển sang lõi trên máy.';
+    else if (chosen !== 'auto' && ok[0] !== chosen) reason = `${ENGINES[chosen].label} chưa dùng được, tạm dùng ${ok[0] ? ENGINES[ok[0]].label : 'lõi khác'}.`;
+    return { engines: offline && !c.offlineAuto ? [] : ok, offline, reason };
+  }
+
+  // ---------- token ----------
+  /** Ước lượng token: tiếng Việt có dấu tốn hơn tiếng Anh, lấy khoảng 3 ký tự một token. */
+  const tokens = (s) => Math.ceil(String(s || '').length / 3);
+  function blockText(b) {
+    if (!b) return '';
+    if (b.type === 'text') return b.text || '';
+    if (b.type === 'tool_use') return b.name + ' ' + JSON.stringify(b.input || {});
+    if (b.type === 'tool_result') return (Array.isArray(b.content) ? b.content : [{ type: 'text', text: String(b.content || '') }]).map(blockText).join('\n');
+    if (b.type === 'image') return '[ảnh]';
+    return '';
+  }
+  const msgText = (m) => (Array.isArray(m.content) ? m.content.map(blockText).join('\n') : String(m.content || ''));
+  const historyTokens = (messages) => (messages || []).reduce((n, m) => n + tokens(msgText(m)) + 4, 0);
+
+  /** Chỗ cắt an toàn: chỉ cắt trước một câu của người dùng (không phải kết quả lệnh), để không tách cặp tool_use/tool_result. */
+  function safeCut(messages, keepRecent) {
+    let i = Math.max(0, messages.length - keepRecent);
+    while (i > 0 && !(messages[i] && messages[i].role === 'user' && messages[i].content.some((b) => b.type !== 'tool_result'))) i--;
+    return i;
+  }
+
+  /** Có nên nhờ thư ký tóm tắt không. Trả { need, cut, before } (cut: số tin cũ sẽ gói lại). */
+  function compressPlan(messages, config) {
+    const c = cleanConfig(config); const list = messages || [];
+    const before = historyTokens(list);
+    if (before < c.compressAt || list.length < c.keepRecent + 2) return { need: false, cut: 0, before };
+    const cut = safeCut(list, c.keepRecent);
+    return { need: cut >= 2, cut, before };
+  }
+
+  /** Lời nhờ thư ký tóm tắt phần lịch sử cũ (đưa cho model trên máy, không kèm lệnh). */
+  function compressPrompt(old) {
+    const lines = old.map((m) => `${m.role === 'user' ? 'NGƯỜI DÙNG' : 'TRỢ LÝ'}: ${msgText(m).replace(/\s+/g, ' ').slice(0, 1500)}`);
+    return 'Tóm tắt đoạn hội thoại lập trình dưới đây để trợ lý khác làm tiếp. Giữ: mục tiêu, quyết định đã chốt, file đã sửa (đường dẫn), lệnh đã chạy và kết quả, lỗi còn lại, việc còn dở. Bỏ lời chào và chi tiết thừa. Viết gạch đầu dòng tiếng Việt, tối đa 250 từ.\n\n' + lines.join('\n').slice(-24000);
+  }
+  /** Tóm tắt dự phòng khi không có model: giữ câu hỏi của người dùng và tên lệnh đã gọi. */
+  function roughSummary(old) {
+    const asks = [], tools = new Set();
+    for (const m of old) for (const b of m.content || []) {
+      if (m.role === 'user' && b.type === 'text' && b.text) asks.push('- ' + (b.shown || b.text).replace(/\s+/g, ' ').slice(0, 160));
+      if (b.type === 'tool_use') tools.add(b.name + (b.input && b.input.path ? ' ' + b.input.path : ''));
+    }
+    return `Yêu cầu trước đó:\n${(asks.length > 12 ? [...asks.slice(0, 3), '- …', ...asks.slice(-9)] : asks).join('\n')}${tools.size ? `\nĐã dùng lệnh: ${[...tools].slice(-20).join(', ')}` : ''}`;
+  }
+  /** Thay phần lịch sử cũ bằng một bản tóm tắt. Tin đầu là của người dùng để model nào cũng nhận. */
+  function applySummary(messages, cut, summary) {
+    const head = { role: 'user', content: [{ type: 'text', text: `[Tóm tắt phần trước do thư ký Socin ghi]\n${String(summary || '').slice(0, 6000)}`, summary: true }] };
+    const ack = { role: 'assistant', content: [{ type: 'text', text: 'Đã nắm phần trước, làm tiếp.' }] };
+    return [head, ack, ...messages.slice(cut)];
+  }
+
+  // ---------- giao việc ----------
+  /** Đoán việc nhỏ cho thư ký (không cần Claude): đặt tên, commit, tóm tắt, giải thích ngắn. Trả 'clerk' | 'lead'. */
+  function classify(text) {
+    const t = String(text || '').toLowerCase().trim();
+    if (!t) return 'lead';
+    if (/^(soạn|viết|đặt) (thông điệp )?commit|^tóm tắt|^đặt tên|^dịch |^giải thích (ngắn|nhanh)|^ghi (nhật ký|chú)|^nhắc lại|^liệt kê việc/.test(t)) return 'clerk';
+    return 'lead';
+  }
+  /** Lời giao việc trọn gói cho thợ phụ (jcode, Codex): rõ phạm vi, không commit, không đẩy lên mạng. */
+  function workerPrompt(task, { files = [], context = '' } = {}) {
+    return [
+      'Bạn là thợ phụ nhận việc từ Socin Code. Làm đúng việc dưới đây trong thư mục hiện tại, sửa ít nhất có thể.',
+      'Không git commit, không git push, không cài thêm gói nếu không được yêu cầu, không đọc file bí mật (.env, khoá).',
+      'Xong thì trả lời ngắn bằng tiếng Việt: đã sửa file nào, chạy kiểm tra gì, kết quả ra sao, còn gì chưa xong.',
+      context ? 'Bối cảnh: ' + String(context).slice(0, 3000) : '',
+      files.length ? 'File liên quan: ' + files.slice(0, 30).join(', ') : '',
+      'VIỆC: ' + String(task || '').slice(0, 8000),
+    ].filter(Boolean).join('\n');
+  }
+
+  // ---------- đổi định dạng tin nhắn ----------
+  /** Kiểu Anthropic (Socin) → kiểu OpenAI chat (Gemini qua cổng OpenAI, Ollama /v1). */
+  function toOpenAI(messages, system) {
+    const out = system ? [{ role: 'system', content: system }] : [];
+    for (const m of messages || []) {
+      const blocks = Array.isArray(m.content) ? m.content : [{ type: 'text', text: String(m.content || '') }];
+      if (m.role === 'assistant') {
+        const text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+        const calls = blocks.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, type: 'function', function: { name: b.name, arguments: JSON.stringify(b.input || {}) } }));
+        out.push({ role: 'assistant', content: text || null, ...(calls.length ? { tool_calls: calls } : {}) });
+      } else {
+        for (const b of blocks) if (b.type === 'tool_result') out.push({ role: 'tool', tool_call_id: b.tool_use_id, content: blockText(b).slice(0, 30000) || (b.is_error ? 'lỗi' : 'xong') });
+        const parts = blocks.filter((b) => b.type === 'text' || b.type === 'image');
+        if (parts.length) {
+          const hasImg = parts.some((b) => b.type === 'image');
+          out.push({ role: 'user', content: hasImg ? parts.map((b) => (b.type === 'text' ? { type: 'text', text: b.text } : { type: 'image_url', image_url: { url: `data:${b.source && b.source.media_type};base64,${b.source && b.source.data}` } })) : parts.map((b) => b.text).join('\n') });
+        }
+      }
+    }
+    return out;
+  }
+  const toOpenAITools = (tools) => (tools || []).map((t) => ({ type: 'function', function: { name: t.name, description: String(t.description || '').slice(0, 1000), parameters: t.input_schema || t.inputSchema || { type: 'object', properties: {} } } }));
+  /** Trả lời kiểu OpenAI → khối kiểu Anthropic. */
+  function fromOpenAI(msg) {
+    const m = msg || {}; const out = [];
+    if (typeof m.content === 'string' && m.content.trim()) out.push({ type: 'text', text: m.content });
+    let n = 0;
+    for (const c of m.tool_calls || []) {
+      const f = c.function || {}; let input = {};
+      try { input = typeof f.arguments === 'string' ? JSON.parse(f.arguments || '{}') : f.arguments || {}; } catch { input = {}; }
+      out.push({ type: 'tool_use', id: c.id || `call_${Date.now().toString(36)}_${n++}`, name: String(f.name || ''), input });
+    }
+    return out.length ? out : [{ type: 'text', text: '(không có trả lời)' }];
+  }
+
+  // ---------- sổ token ----------
+  /** Cộng vào sổ theo ngày: dùng bao nhiêu token ở từng lõi, tiết kiệm bao nhiêu nhờ thư ký và thợ phụ. */
+  function addUsage(ledger, { engine, input = 0, output = 0, saved = 0, at = Date.now() }) {
+    const L = ledger && typeof ledger === 'object' ? { ...ledger } : {};
+    const day = new Date(at).toISOString().slice(0, 10);
+    const d = { ...(L[day] || {}) }; const e = { ...(d[engine] || { input: 0, output: 0, calls: 0 }) };
+    e.input += Math.max(0, input | 0); e.output += Math.max(0, output | 0); e.calls += 1;
+    d[engine] = e; d.saved = (d.saved || 0) + Math.max(0, saved | 0); L[day] = d;
+    const days = Object.keys(L).sort(); while (days.length > 60) delete L[days.shift()];
+    return L;
+  }
+  function usageSummary(ledger, days = 7, now = Date.now()) {
+    const out = { cloud: 0, local: 0, saved: 0, byEngine: {} };
+    for (let i = 0; i < days; i++) {
+      const d = (ledger || {})[new Date(now - i * 86400000).toISOString().slice(0, 10)]; if (!d) continue;
+      out.saved += d.saved || 0;
+      for (const [k, v] of Object.entries(d)) {
+        if (k === 'saved' || !ENGINES[k]) continue;
+        const n = (v.input || 0) + (v.output || 0);
+        out.byEngine[k] = (out.byEngine[k] || 0) + n;
+        if (ENGINES[k].cloud) out.cloud += n; else out.local += n;
+      }
+    }
+    return out;
+  }
+
+  // ---------- nhật ký dự án ----------
+  /** Một dòng nhật ký dự án (thư ký ghi trên máy, đọc được cả khi mất mạng). */
+  function journalLine({ at = Date.now(), who = 'Thư ký', text = '', kind = 'note' }) {
+    const ts = new Date(at).toISOString().replace('T', ' ').slice(0, 16);
+    const tag = { note: '', done: '✓ ', todo: '○ ', risk: '⚠ ', decision: '◆ ' }[kind] || '';
+    return `- ${ts} · ${who}: ${tag}${String(text).replace(/\s+/g, ' ').trim().slice(0, 600)}`;
+  }
+
+  return { ENGINES, ROLES, ROLE_IDS, GEMINI_MODELS, DEFAULTS, cleanConfig, usable, pick, tokens, msgText, historyTokens, safeCut, compressPlan, compressPrompt, roughSummary, applySummary, classify, workerPrompt, toOpenAI, toOpenAITools, fromOpenAI, addUsage, usageSummary, journalLine };
+});

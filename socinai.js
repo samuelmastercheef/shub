@@ -280,6 +280,21 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     } catch (e) { return { ok: false, error: `Model trên máy chưa chạy được (${e.message}). Mở nút Model để cài Ollama và tải model.` }; }
   }
 
+  /** Một lượt AI Socin (máy chủ chọn Claude/GPT/Gemini theo admin). fallback=true: nên chuyển sang model trên máy. */
+  async function socinAgent(b) {
+    if (!socinLink()) return { status: 409, error: 'Chưa đăng nhập Socin', fallback: true };
+    try {
+      const x = await socin('POST', '/api/integration/creator/ai/agent', { messages: AI.trimHistory(b.messages || []), tools: AI.pickTools(b.tools || [], b.messages || []), context: String(b.context || ''), ...(b.profile === 'code' ? { profile: 'code' } : {}) }, b.profile === 'code' ? 200000 : 150000);
+      if (x.status === 200 && x.data && Array.isArray(x.data.content)) return { ok: true, content: x.data.content, provider: x.data.provider, model: x.data.model, usage: x.data.usage };
+      return { ok: false, status: x.status, error: (x.data && (x.data.message || x.data.error)) || 'HTTP ' + x.status, fallback: !!(x.data && x.data.fallback) || x.status === 404 || x.status === 501 };
+    } catch (e) { return { ok: false, error: e.message, fallback: true, offline: !!e.offline }; }
+  }
+  /** Có tới được máy chủ Socin không (kiểm tra mạng nhanh, 3 giây). */
+  async function socinPing() {
+    const l = socinLink(); if (!l) return false;
+    try { await doFetch(l.baseUrl + '/healthz', { signal: AbortSignal.timeout(3000) }); return true; } catch { return false; }
+  }
+
   /** Hỏi model cho Flow và Agent (chạy ở server): AI Socin hoặc model trên máy theo pref (auto | socin | local).
    *  Trả { ok, content, engine } hoặc { ok:false, error, noModel }. */
   async function ask({ messages, tools = [], context = '', pref = 'auto', profile = '' }) {
@@ -416,15 +431,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
         return json(res, 200, { ok: true, user: d.user || null }), true;
       }
       if (r === 'plugins') return json(res, 200, { ...(await catalog()), servers: mcp.list() }), true;
-      if (r === 'socin' && post) {
-        const b = await bigBody(req);
-        if (!socinLink()) return json(res, 200, { status: 409, error: 'Chưa đăng nhập Socin', fallback: true }), true;
-        try {
-          const x = await socin('POST', '/api/integration/creator/ai/agent', { messages: AI.trimHistory(b.messages || []), tools: AI.pickTools(b.tools || [], b.messages || []), context: String(b.context || ''), ...(b.profile === 'code' ? { profile: 'code' } : {}) }, b.profile === 'code' ? 200000 : 150000);
-          if (x.status === 200 && x.data && Array.isArray(x.data.content)) return json(res, 200, { ok: true, content: x.data.content, provider: x.data.provider, model: x.data.model }), true;
-          return json(res, 200, { ok: false, status: x.status, error: (x.data && (x.data.message || x.data.error)) || 'HTTP ' + x.status, fallback: !!(x.data && x.data.fallback) || x.status === 404 || x.status === 501 }), true;
-        } catch (e) { return json(res, 200, { ok: false, error: e.message, fallback: true }), true; }
-      }
+      if (r === 'socin' && post) return json(res, 200, await socinAgent(await bigBody(req))), true;
       // thư viện skill + lệnh MCP theo sản phẩm (màn Skill & MCP)
       if (r === 'library' && !post) return json(res, 200, await library(u.searchParams.get('refresh') === '1')), true;
       if (r === 'library/toggle' && post) {
@@ -469,7 +476,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   handler.onListen = (port) => { try { wj(F.run, { url: `http://127.0.0.1:${port}/mcp`, pid: process.pid }, 0o600); } catch {} };
   /** Ngân sách ngữ cảnh dự án: model nhỏ trên máy (chế độ Trên máy, hoặc chưa đăng nhập Socin) thì gọn hơn. */
   handler.budget = () => (llmCfg().mode === 'local' || !socinLink() ? 'small' : 'large');
-  handler.callTool = callTool; handler.allTools = allTools; handler.ask = ask; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
+  handler.callTool = callTool; handler.allTools = allTools; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
   return handler;
 };
 module.exports.PLUGINS_OFFLINE = PLUGINS_OFFLINE;
