@@ -39,7 +39,7 @@ const req = (p, o, headers = {}) => new Promise((res) => { const rq = http.reque
 })();
 
 // ---- Socin giả ----
-let proposalSeen = null; let agentSeen = null; let loginSeen = null; let libCalls = 0;
+let gpuSeen = null; let proposalSeen = null; let agentSeen = null; let loginSeen = null; let libCalls = 0;
 const socin = http.createServer((q, r) => {
   const j = (c, o) => { r.writeHead(c, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(o)); };
   let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => {
@@ -52,6 +52,9 @@ const socin = http.createServer((q, r) => {
     if (q.url === '/api/integration/creator/knowledge/library') { libCalls++; return j(200, { pack: 'socin-library', products: [{ id: 'sclean', name: 'S Clean', icon: '🧹', ai: true, counts: { skill: 1, mcp: 0 }, docs: [{ id: 'skill.sclean.don-dep-an-toan', title: 'Dọn dẹp', type: 'skill', status: 'nhap', summary: 'x' }], mcp: { servers: [], tools: [], plugins: [] } }, { id: 'studio', name: 'Socin Studio', icon: '🧭', ai: true, counts: { skill: 0, mcp: 1 }, docs: [], mcp: { servers: [{ id: 'socin-hub', name: 'S Hub' }], tools: [{ name: 'hub_status', access: 'read', description: 'x', server: 'socin-hub' }], plugins: [] } }] }); }
     if (q.url === '/api/integration/creator/knowledge/proposals' && q.method === 'POST') { proposalSeen = JSON.parse(b); return j(201, { id: 'p1', doc_id: 'playbook.thu', status: 'pending' }); }
     if (q.url === '/api/integration/creator/knowledge') return j(200, { hash: 'h1', brief: '# Luật cốt lõi\n1. Tiếng Việt.' });
+    if (q.url === '/api/integration/creator/gpu/models') return j(200, { allowed: true, mode: 'auto', limits: { daily_usd: 10 }, spent: { today_usd: 0 }, models: [{ id: 'flux-dev', name: 'Flux dev', kind: 'image', description: 'prompt', ready: true, provider: 'fal', est_usd: 0.025, est_sec: 6 }] });
+    if (q.url === '/api/integration/creator/gpu/jobs' && q.method === 'POST') { gpuSeen = JSON.parse(b); return j(201, { id: '11111111-2222-3333-4444-555555555555', model_name: 'Flux dev', provider_name: 'fal.ai', status: 'succeeded', gpu_seconds: 4.1, cost_usd: 0.025, cost_vnd: 650, est_usd: 0.025, output: { images: [{ url: 'https://fal.media/x.png' }] } }); }
+    if (q.url.startsWith('/api/integration/creator/gpu/jobs/11111111-2222-3333-4444-555555555555')) return j(200, { id: '11111111-2222-3333-4444-555555555555', model_name: 'Flux dev', provider_name: 'fal.ai', status: 'running', est_usd: 0.025 });
     if (q.url === '/api/integration/creator/accounts') return j(200, { accounts: [{ id: 'a1', platform: 'tiktok', display_name: 'TikTok A' }] });
     if (q.url === '/api/integration/creator/ai/agent') { agentSeen = JSON.parse(b); return j(200, { content: [{ type: 'text', text: 'Chào từ AI Socin' }], provider: 'anthropic', model: 'claude-sonnet-5-5' }); }
     j(404, {});
@@ -115,6 +118,11 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
     tools = (await req('/api/ai/tools')).j.tools.map((t) => t.name);
     ok(tools.includes('socin_accounts') && tools.includes('socin_create_draft'), 'lệnh Socin hiện sau khi đăng nhập');
     ok(/TikTok A/.test((await req('/api/ai/call', { name: 'socin_accounts', input: {} })).j.text), 'lệnh Socin gọi API Socin bằng khoá S Creator');
+    ok(/flux-dev/.test((await req('/api/ai/call', { name: 'gpu_models', input: {} })).j.text), 'GPU: xem model trên Socin');
+    ok((await req('/api/ai/call', { name: 'gpu_run', input: { model: 'flux-dev', input: { prompt: 'ghế' } } })).j.isError && !gpuSeen, 'GPU: chạy model tốn phí phải hỏi trước');
+    const gr = (await req('/api/ai/call', { name: 'gpu_run', input: { model: 'flux-dev', input: { prompt: 'ghế' }, source: 'agent' }, confirmed: true })).j;
+    ok(/fal\.ai: xong/.test(gr.text) && /fal\.media\/x\.png/.test(gr.text) && /650đ/.test(gr.text) && gpuSeen.source === 'agent' && gpuSeen.wait === 50 && gpuSeen.input.prompt === 'ghế', 'GPU: chạy model, trả chi phí và link kết quả');
+    ok(/gpu_job/.test((await req('/api/ai/call', { name: 'gpu_job', input: { id: '11111111-2222-3333-4444-555555555555' } })).j.text), 'GPU: job còn chạy thì hướng dẫn xem lại');
     ok(/AI soạn, người bấm\. q=đăng nhóm/.test((await req('/api/ai/call', { name: 'knowledge_search', input: { q: 'đăng nhóm' } })).j.text), 'tra kho tri thức Socin');
     ok((await req('/api/ai/call', { name: 'knowledge_propose', input: { type: 'playbook', title: 'Thử', summary: 'Một quy trình thử.', body: '## Bước\nLàm thử.' } })).j.isError && !proposalSeen, 'đề xuất tri thức phải hỏi trước');
     const kp = await req('/api/ai/call', { name: 'knowledge_propose', input: { type: 'playbook', title: 'Thử', summary: 'Một quy trình thử.', body: '## Bước\nLàm thử.' }, confirmed: true });

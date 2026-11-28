@@ -61,6 +61,16 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
   }
   const socinOk = async (method, p, data) => { const r = await socin(method, p, data); if (r.status >= 300) throw new Error('Socin: ' + ((r.data && (r.data.message || r.data.error)) || 'HTTP ' + r.status)); return r.data; };
 
+  /** Tóm tắt job GPU cho model đọc: trạng thái, chi phí, link kết quả (bỏ dữ liệu nhúng dài). */
+  function gpuText(j) {
+    const links = []; const walk = (v, d) => { if (d > 5 || links.length >= 8 || v == null) return; if (typeof v === 'string') { if (/^(https?:|mock:)\/\//.test(v)) links.push(v); else if (/^data:image\//.test(v)) links.push('(ảnh nhúng)'); return; } if (Array.isArray(v)) v.forEach((x) => walk(x, d + 1)); else if (typeof v === 'object') Object.values(v).forEach((x) => walk(x, d + 1)); };
+    walk(j.output, 0);
+    const st = { queued: 'đang chờ', running: 'đang chạy', succeeded: 'xong', failed: 'lỗi', cancelled: 'đã huỷ' }[j.status] || j.status;
+    const cost = j.mock ? 'giả lập, không tốn tiền' : j.cost_usd != null ? `$${j.cost_usd} (≈ ${Number(j.cost_vnd || 0).toLocaleString('vi-VN')}đ)` : `ước tính $${j.est_usd}`;
+    const text = (j.output && typeof j.output.text === 'string') ? '\nKết quả: ' + j.output.text.slice(0, 4000) : '';
+    return `Job ${j.id} · ${j.model_name} · ${j.provider_name}: ${st}${j.gpu_seconds != null ? `, ${j.gpu_seconds} giây GPU` : ''}, ${cost}.` + (j.error ? '\nLỗi: ' + j.error : '') + (links.length ? '\nKết quả: ' + links.join(' , ') : '') + text + (j.status === 'queued' || j.status === 'running' ? '\nJob còn chạy: gọi gpu_job với id này để xem lại.' : '');
+  }
+
   // ---------- sổ lệnh ----------
   const short = (v) => JSON.stringify(v, null, 1).slice(0, 12000);
   const appsBrief = async () => ((await hub('GET', '/api/apps')).apps || []).map((a) => ({ id: a.id, name: a.name, type: a.type, online: a.online, desc: a.desc }));
@@ -112,6 +122,17 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
     { name: 'knowledge_propose', title: 'Đề xuất tri thức cho Socin AI', access: 'files', plugin: 'socin', description: 'Gửi một luật, skill, quy trình hoặc ngữ cảnh mới vào hàng chờ của kho tri thức Socin. Admin Socin duyệt thì Socin mở PR lên GitHub. Chỉ ghi tri thức dùng lại được, viết lại bằng lời của mình; KHÔNG đưa khoá, mật khẩu, số điện thoại, email hay dữ liệu khách (máy chủ sẽ từ chối).',
       inputSchema: obj({ type: str('rule, skill, playbook, reference hoặc context', { enum: ['rule', 'skill', 'playbook', 'reference', 'context'] }), title: str('tiêu đề ngắn'), summary: str('một câu tóm tắt'), body: str('nội dung Markdown, chia mục bằng ##'), domain: str('sản phẩm: chung, socin, facebook, live, content, studio, sdraw, sclean, sgame, zoom, remote, vps, sbuild'), note: str('lời nhắn cho người duyệt, tuỳ chọn') }, ['type', 'title', 'summary', 'body']),
       async run(a) { const r = await socinOk('POST', '/api/integration/creator/knowledge/proposals', { ...a, source: 'studio', apps: ['all'] }); return `Đã gửi đề xuất "${a.title}" (id tài liệu ${r.doc_id}) vào hàng chờ. Admin Socin duyệt ở Cài đặt → Kho tri thức thì Socin mở PR lên GitHub.`; } },
+    // GPU gọi qua API của Socin (RunPod, fal.ai, Replicate, Modal hoặc Giả lập): khoá nhà cung cấp, giới hạn chi tiêu và nhật ký chi phí nằm trên máy chủ Socin.
+    // Flow, Agent, chat và S Draw (qua cổng MCP của S Hub) dùng chung các lệnh này. gpu_run tốn phí nên luôn hỏi người dùng trước.
+    { name: 'gpu_models', title: 'Model GPU trên Socin', access: 'read', plugin: 'socin', description: 'Danh sách model GPU dùng được (tạo ảnh Flux, dựng 3D Hunyuan3D, Qwen riêng...), nhà cung cấp sẽ chạy, chi phí ước tính, ngân sách hôm nay còn bao nhiêu.', inputSchema: obj(),
+      async run() { const r = await socinOk('GET', '/api/integration/creator/gpu/models'); return short({ allowed: r.allowed, mode: r.mode, limits: r.limits, spent: r.spent, models: (r.models || []).map((m) => ({ id: m.id, name: m.name, kind: m.kind, input: m.description, ready: m.ready, provider: m.provider, est_usd: m.est_usd, est_sec: m.est_sec })) }); } },
+    { name: 'gpu_run', title: 'Chạy model GPU', access: 'paid', plugin: 'socin', description: 'Chạy một model GPU qua Socin (tốn phí theo giây, có trần chi tiêu). model lấy từ gpu_models; input là JSON theo model (ví dụ {"prompt":"..."} cho ảnh, {"input_image_url":"https://..."} cho 3D). Chờ tối đa 50 giây; job dài thì trả mã job để xem bằng gpu_job.',
+      inputSchema: obj({ model: str('mã model (gpu_models)'), input: { type: 'object', description: 'đầu vào JSON của model' }, provider: str('tuỳ chọn: runpod, fal, replicate, modal, mock; bỏ trống = Socin tự chọn rẻ nhất'), source: str('nguồn gọi để ghi chi phí', { enum: ['studio', 'flow', 'agent', 'sdraw'] }) }, ['model']),
+      async run(a) { const r = await socin('POST', '/api/integration/creator/gpu/jobs', { model: a.model, input: a.input && typeof a.input === 'object' ? a.input : {}, provider: a.provider || undefined, source: a.source || 'studio', wait: 50 }, 70000); if (r.status >= 300) return { text: 'Socin: ' + ((r.data && (r.data.message || r.data.error)) || 'HTTP ' + r.status), isError: true }; return gpuText(r.data); } },
+    { name: 'gpu_job', title: 'Xem job GPU', access: 'read', plugin: 'socin', description: 'Trạng thái và kết quả một job GPU (chờ thêm tối đa 30 giây nếu chưa xong).', inputSchema: obj({ id: str('mã job (từ gpu_run)') }, ['id']),
+      async run({ id }) { if (!/^[0-9a-f-]{36}$/i.test(String(id || ''))) return { text: 'Mã job không hợp lệ', isError: true }; const r = await socin('GET', `/api/integration/creator/gpu/jobs/${id}?wait=30`, undefined, 45000); if (r.status >= 300) return { text: 'Socin: ' + ((r.data && (r.data.message || r.data.error)) || 'HTTP ' + r.status), isError: true }; return gpuText(r.data); } },
+    { name: 'gpu_jobs', title: 'Job GPU gần đây', access: 'read', plugin: 'socin', description: 'Các job GPU gần đây của bạn và chi phí từng job.', inputSchema: obj({ source: str('lọc theo nguồn: studio, flow, agent, sdraw') }),
+      async run({ source }) { const q = /^(studio|flow|agent|sdraw)$/.test(String(source || '')) ? '?source=' + source : ''; return short(((await socinOk('GET', '/api/integration/creator/gpu/jobs' + q)).jobs || []).map((j) => ({ id: j.id, model: j.model_name, provider: j.provider_name, status: j.status, source: j.source, cost_usd: j.cost_usd, created_at: j.created_at }))); } },
     { name: 'socin_remote_devices', title: 'Máy từ xa trên Socin', access: 'read', plugin: 'socin', description: 'Danh sách máy điều khiển từ xa đăng ký trên Socin (admin/chủ doanh nghiệp).', inputSchema: obj(), async run() { return short((await socinOk('GET', '/api/integration/creator/remote-devices')).devices); } },
   ];
   const BY = new Map(TOOLS.map((t) => [t.name, t]));

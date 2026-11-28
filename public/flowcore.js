@@ -233,11 +233,19 @@ Nhu cầu: ${String(request).slice(0, 1500)}`;
         { id: 'acc', type: 'tool', name: 'Tài khoản MXH', cfg: { tool: 'socin_accounts', args: '{}' } },
         { id: 'out', type: 'output', name: 'Bài đã duyệt', cfg: { template: '{{Soạn bài}}' } },
       ], edges: [{ from: 'start', to: 'write' }, { from: 'write', to: 'ok' }, { from: 'ok', to: 'acc', port: 'ok' }, { from: 'acc', to: 'out' }] },
+    { id: 'tpl-gpu-image', icon: '⚡', name: 'Tạo ảnh bằng GPU', summary: 'AI viết prompt từ ý tưởng, bạn duyệt chi phí, Socin chạy Flux trên GPU thuê theo giây (RunPod, fal.ai, Replicate hoặc giả lập).',
+      nodes: [
+        { id: 'start', type: 'trigger', name: 'Ý tưởng ảnh', cfg: { sample: 'Phòng khách phong cách Indochine, ánh sáng chiều' } },
+        { id: 'prompt', type: 'ai', name: 'Viết prompt', cfg: { system: 'Bạn viết prompt tạo ảnh bằng tiếng Anh, một đoạn, cụ thể về bố cục, vật liệu, ánh sáng. Chỉ trả prompt.', prompt: '{{input}}', model: 'auto' } },
+        { id: 'gpu', type: 'tool', name: 'Chạy Flux trên GPU', cfg: { tool: 'gpu_run', args: '{"model":"flux-dev","input":{"prompt":"{{input}}"},"source":"flow"}' } },
+        { id: 'out', type: 'output', name: 'Ảnh', cfg: { template: '{{input}}' } },
+      ], edges: [{ from: 'start', to: 'prompt' }, { from: 'prompt', to: 'gpu' }, { from: 'gpu', to: 'out' }] },
   ];
   const AGENT_TEMPLATES = [
     { name: 'Vận hành máy', icon: '🛠', role: 'Theo dõi S Hub, Zoom worker và VPS; báo việc bất thường.', instructions: 'Luôn xem hub_status trước. Chỉ bật/tắt dịch vụ khi được giao rõ. Báo kết quả gạch đầu dòng.', mode: 'edit', tools: ['hub_status', 'list_apps', 'zoom_status', 'zoom_start', 'zoom_restart', 'vps_servers', 'vps_status', 'vps_logs'] },
     { name: 'Triển khai', icon: '🚀', role: 'Kiểm thử repo và triển khai lên VPS an toàn.', instructions: 'Chạy run_tests và đọc test_reports trước. Chỉ triển khai khi kiểm thử đạt. Việc triển khai luôn chờ người duyệt.', mode: 'full', tools: ['list_repos', 'run_tests', 'test_reports', 'vps_servers', 'vps_status', 'vps_deploy', 'vps_logs'] },
     { name: 'Nội dung', icon: '✍️', role: 'Soạn bài mạng xã hội và tạo bài nháp trên Socin.', instructions: 'Viết tiếng Việt tự nhiên. Chỉ tạo bài NHÁP, không bao giờ tự đăng.', mode: 'full', tools: ['socin_accounts', 'socin_create_draft', 'creator_projects'] },
+    { name: 'Dựng hình GPU', icon: '⚡', role: 'Tạo ảnh và mô hình 3D bằng GPU thuê qua Socin.', instructions: 'Xem gpu_models trước để biết model, đầu vào và chi phí. Nói rõ chi phí ước tính trước khi chạy gpu_run (luôn chờ người duyệt). Job dài thì theo dõi bằng gpu_job.', mode: 'full', tools: ['gpu_models', 'gpu_run', 'gpu_job', 'gpu_jobs'] },
   ];
   function fromTemplate(t) { return layout(cleanFlow({ ...t, id: undefined, nodes: t.nodes.map((n) => ({ ...n })), edges: t.edges.map((e) => ({ port: 'out', ...e })) }, '')); }
 
