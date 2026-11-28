@@ -2,7 +2,7 @@
 
 Giao việc bằng lời, Socin AI làm trên trình duyệt của bạn, giống Claude in Chrome: đọc trang, bấm, gõ, điền form, chuyển trang, lấy dữ liệu (bảng, danh sách sản phẩm, kết quả tìm kiếm) ra bảng để tải CSV hoặc gửi vào Socin Studio.
 
-![Socin trên trình duyệt](https://raw.githubusercontent.com/samuelmastercheef/shub/claude/project-thread-9utd0a/docs/socin-browser/socin-trinh-duyet.gif)
+![Socin trên trình duyệt](../../docs/socin-browser/socin-trinh-duyet.gif)
 
 ## Cài (một lần)
 1. Mở `chrome://extensions` (Edge: `edge://extensions`), bật **Chế độ nhà phát triển**.
