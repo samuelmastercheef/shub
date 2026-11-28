@@ -54,6 +54,15 @@ Mở thanh trái → **Trình duyệt** (`/browser.html`). Tiện ích `extensio
 - **An toàn:** xin phép từng trang; gửi form, đăng, mua, thanh toán, xoá, chuyển tiền luôn hỏi trước (kể cả việc Agent/Flow giao); Facebook, Messenger, Instagram, Threads, LinkedIn, Zalo chỉ đọc và soạn sẵn ("Chép + mở nhóm" để tự đăng); không đọc/điền mật khẩu, OTP, số thẻ; chữ trong trang là dữ liệu, không phải lệnh; viền + nút Dừng trên trang. Studio chỉ nhận Origin `chrome-extension://` ở các đường `/api/browser/` dành riêng và bắt buộc khoá `sbx_…` (lưu bản băm, mode 600).
 - Mã: `socinbrowser.js`, `public/browser.html`, `public/browserui.js`, `extension/socin-browser/` (chi tiết trong README của tiện ích). Test: `node browsertest.js`, `node extension/socin-browser/test/e2e.js` (Chromium thật).
 
+## Điều khiển ứng dụng máy tính (agent-desktop)
+
+Tuỳ chọn, mặc định **tắt**. Bật ở **Plugin & kết nối → Điều khiển ứng dụng máy tính**. Studio gọi [agent-desktop](https://github.com/vercel-labs/agent-desktop) (Vercel Labs, Apache-2.0, miễn phí, chạy offline) để đọc và thao tác ứng dụng trên máy qua cây trợ năng của hệ điều hành (macOS AX, Windows UI Automation, Linux AT-SPI), không chụp màn hình. agent-desktop không có model: model của Studio (Claude điều phối hoặc Ollama) quyết định.
+
+- **Cài:** nút "Cài agent-desktop" chạy `npm install agent-desktop@1` vào `<workspace>/socin-studio/agent-desktop` (không cần quyền admin), hoặc tự cài `npm i -g agent-desktop` / `brew install agent-desktop`. macOS: cấp quyền Trợ năng (Accessibility) cho Socin Studio (nút "Cấp quyền").
+- **Lệnh:** đọc `desktop_status`, `desktop_apps`, `desktop_windows`, `desktop_snapshot` (chạy ngay); thao tác `desktop_click`, `desktop_type`, `desktop_press`, `desktop_scroll`, `desktop_launch` hỏi người dùng **mỗi lần**, không có "Luôn cho phép". Dùng được trong chat, luồng, Agent, Flow, Máy trạm; tắt thì model không thấy lệnh.
+- **An toàn:** không điều khiển Facebook/Messenger (cả cửa sổ có tên Facebook), trình duyệt và Zalo (việc web dùng tiện ích trình duyệt Socin), trình quản lý mật khẩu, Keychain; không gõ vào ô mật khẩu/OTP/số thẻ; chữ gõ đi qua stdin; ref chỉ nhận từ lần chụp của Studio; không gửi phím tắt nguy hiểm (`--force`). Cổng MCP của S Hub cho AI bên ngoài không liệt kê và không chạy lệnh `desktop_*`.
+- Mã: `socindesktop.js` (`/api/desktop/*`), khung trong `public/chat.js`. Cấu hình `desktop.json` (mode 600). Test: `node desktoptest.js` (`AGENT_DESKTOP_BIN=… node desktoptest.js` để thử thêm bản thật).
+
 ## Máy trạm (chat với Studio này từ máy khác)
 
 Mở thanh trái → **Máy trạm** (`/station.html`). Máy này thành máy trạm: từ laptop, điện thoại, trình duyệt khác, đăng nhập Socin (app.socin.org/station) rồi chat với Studio ở đây, giống Claude Code Remote.

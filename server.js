@@ -381,6 +381,8 @@ const importHandle = require('./socinimport')({ json, ai: aiHandle, proj: projHa
 const stationHandle = require('./station')({ WS, cfg, json, body, ai: aiHandle, code: codeHandle });
 // Tiện ích Socin trên Chrome/Edge (extension/socin-browser): ghép cặp, hỏi model, nhận việc từ chat/Agent/Flow/MCP
 const browserHandle = require('./socinbrowser')({ WS, json, body, ai: aiHandle });
+// Điều khiển ứng dụng máy tính qua agent-desktop (tuỳ chọn, mặc định tắt, mỗi thao tác hỏi người dùng)
+const desktopHandle = require('./socindesktop')({ WS, json, body, ai: aiHandle });
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   // Chặn truy cập từ trang web lạ / DNS rebinding: chỉ nhận Host và Origin là local
@@ -406,6 +408,7 @@ const server = http.createServer(async (req, res) => {
     if (await rolesHandle(req, res, u)) return;
     if (await stationHandle(req, res, u)) return;
     if (await browserHandle(req, res, u)) return;
+    if (await desktopHandle(req, res, u)) return;
     if (await projHandle(req, res, u)) return;
     if (await threadHandle(req, res, u)) return;
     if (await importHandle(req, res, u)) return;

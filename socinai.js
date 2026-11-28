@@ -161,7 +161,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   /** Lệnh hiện cho model/MCP. withMcp: thêm lệnh của máy chủ MCP khác (chỉ dùng trong chat, không mở lại qua cổng MCP của S Hub). */
   async function allTools(withMcp, { includeOff = false } = {}) {
     const off = includeOff ? new Set() : libOff().tools;
-    const own = TOOLS.filter((t) => (t.plugin !== 'socin' || socinLink()) && !off.has(t.name)).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, access: t.access, plugin: t.plugin }));
+    const own = TOOLS.filter((t) => (t.plugin !== 'socin' || socinLink()) && !off.has(t.name) && (typeof t.when !== 'function' || t.when())).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, access: t.access, plugin: t.plugin, ...(t.noAlways ? { noAlways: true } : {}), ...(t.gateway === false ? { gateway: false } : {}) }));
     return withMcp ? [...own, ...(await mcp.allTools()).filter((t) => !off.has(t.name)).map((t) => ({ ...t, plugin: 'mcp:' + t.server }))] : own;
   }
   async function callTool(name, args, { confirmed, mode = 'edit', via = 'chat', ctx = {} } = {}) {
@@ -334,9 +334,9 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     switch (msg.method) {
       case 'initialize': return reply({ protocolVersion: typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'socin-hub', title: 'Socin (S Hub)', version: '1.0.0' }, instructions: INSTRUCTIONS });
       case 'ping': return reply({});
-      case 'tools/list': return reply({ tools: mcpVisible(await allTools(false), c.mode).map((d) => ({ name: d.name, title: d.title, description: d.description, inputSchema: d.inputSchema, annotations: { readOnlyHint: d.access === 'read', destructiveHint: d.access === 'files' } })) });
+      case 'tools/list': return reply({ tools: mcpVisible((await allTools(false)).filter((d) => d.gateway !== false), c.mode).map((d) => ({ name: d.name, title: d.title, description: d.description, inputSchema: d.inputSchema, annotations: { readOnlyHint: d.access === 'read', destructiveHint: d.access === 'files' } })) });
       case 'tools/call': {
-        const name = String(msg.params?.name || ''); const def = (await allTools(false)).find((d) => d.name === name);
+        const name = String(msg.params?.name || ''); const def = (await allTools(false)).find((d) => d.name === name && d.gateway !== false);
         if (!def || !mcpVisible([def], c.mode).length) return reply({ content: [{ type: 'text', text: `Không có lệnh "${name}" hoặc cổng MCP đang để quyền thấp hơn (đổi ở S Hub → Plugin → Cổng MCP).` }], isError: true });
         const r = await callTool(name, msg.params?.arguments || {}, { confirmed: true, mode: 'full', via: 'mcp' });
         mcpLog.unshift({ at: Date.now(), tool: name, ok: !r.isError }); mcpLog.length = Math.min(mcpLog.length, 20);
