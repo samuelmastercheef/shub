@@ -368,6 +368,7 @@ const codeHandle = require('./socincode')({ WS, json, body });
 const projHandle = require('./socinproject')({ WS, json, ai: aiHandle });
 aiHandle.proj = projHandle; aiHandle.projectContext = projHandle.contextFor;
 const threadHandle = require('./socinthreads')({ WS, json, body, ai: aiHandle, proj: projHandle, flow: flowHandle });
+const stationHandle = require('./station')({ WS, cfg, json, body, ai: aiHandle, code: codeHandle });
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   // Chặn truy cập từ trang web lạ / DNS rebinding: chỉ nhận Host và Origin là local
@@ -388,6 +389,7 @@ const server = http.createServer(async (req, res) => {
     if (await aiHandle(req, res, u)) return;
     if (await flowHandle(req, res, u)) return;
     if (await codeHandle(req, res, u)) return;
+    if (await stationHandle(req, res, u)) return;
     if (await projHandle(req, res, u)) return;
     if (await threadHandle(req, res, u)) return;
     if (u.pathname === '/api/apps') {
