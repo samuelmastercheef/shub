@@ -16,6 +16,7 @@ Mở S Hub là vào **Socin Studio**: trò chuyện với trợ lý **Socin AI**
 - **Luồng:** việc lớn chạy song song ở server, trạng thái đang làm / chờ bạn / xong / lỗi, kết quả báo về khung chính, tin nhắn mới tự nhận diện thuộc luồng nào.
 - **Định kỳ:** hằng ngày, hằng tuần, mỗi giờ, mỗi N phút, cron cho một yêu cầu, flow hoặc agent; mỗi lần chạy là một luồng.
 - **Agent trong chat:** `create_agent` tạo bằng lời, `@tên agent` để gọi, trợ lý tự gọi `ask_agent`.
+- **Nhập từ AI khác:** Dự án → 📥 Nhập từ AI khác, đọc file xuất của Claude, ChatGPT, Gemini (Takeout) hoặc dán tay; xem trước, chọn mục, ẩn khoá/mật khẩu, rồi thành dự án Socin (hướng dẫn, tệp, trí nhớ, luồng). Test: `node importtest.js`.
 - Chi tiết thiết kế: [docs/socin-studio/ngu-canh-du-an.md](docs/socin-studio/ngu-canh-du-an.md). Test: `node projtest.js`.
 
 ## Socin Code (lập trình kiểu Claude Code)

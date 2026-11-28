@@ -163,3 +163,6 @@ textarea.artcode{width:100%;height:calc(100vh - 250px);resize:vertical}
 .ragbox{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;display:flex;flex-direction:column;gap:6px}
 .ragbox input[type=range]{width:100%;padding:0}
 .raghit{border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-top:6px}
+/* nhập từ AI khác */
+.imsrc p{font-size:12.5px}.improj pre{max-height:140px;overflow:auto}.imconv{cursor:pointer}.imconv input{margin:0}.imconv b{flex:1;font-weight:500}
+.improj input[type=checkbox],.box label.row input[type=checkbox]{width:auto}

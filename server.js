@@ -368,6 +368,8 @@ const codeHandle = require('./socincode')({ WS, json, body });
 const projHandle = require('./socinproject')({ WS, json, ai: aiHandle });
 aiHandle.proj = projHandle; aiHandle.projectContext = projHandle.contextFor;
 const threadHandle = require('./socinthreads')({ WS, json, body, ai: aiHandle, proj: projHandle, flow: flowHandle });
+// Nhập dự án từ AI khác (Claude, ChatGPT, Gemini, dán tay)
+const importHandle = require('./socinimport')({ json, ai: aiHandle, proj: projHandle, threads: threadHandle });
 const stationHandle = require('./station')({ WS, cfg, json, body, ai: aiHandle, code: codeHandle });
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -392,6 +394,7 @@ const server = http.createServer(async (req, res) => {
     if (await stationHandle(req, res, u)) return;
     if (await projHandle(req, res, u)) return;
     if (await threadHandle(req, res, u)) return;
+    if (await importHandle(req, res, u)) return;
     if (u.pathname === '/api/apps') {
       const out = await Promise.all(APPS.map(async (a) => ({ id: a.id, name: a.name, icon: a.icon, type: a.type, desc: a.desc, canStart: !!startCmdOf(a), ...(await appStatus(a)) })));
       return json(res, 200, { apps: out });

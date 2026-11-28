@@ -36,6 +36,14 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
     for (const id of cur.keys()) if (!list.some((p) => p.id === id)) { try { fs.rmSync(dataDir(id), { recursive: true, force: true }); } catch {} }
     wj(F.projects, list); migrateNotes(); return all();
   }
+  /** Tạo dự án mới ở server (nhập từ AI khác...). */
+  function createProject(o = {}) {
+    const list = all(); const p = P.cleanProject({ id: P.rid('p'), name: o.name, icon: o.icon || '📥', description: o.description, instructions: o.instructions, memory: [], files: [], artifacts: [], createdAt: Date.now(), updatedAt: Date.now() });
+    wj(F.projects, [p, ...list]); return p;
+  }
+  function addMemory(pid, texts, by = 'ai') {
+    let n = 0; update(pid, (x) => { let mem = x.memory; for (const t of texts) { const r = P.applyMemory(mem, { action: 'add', text: t, by }); if (r.changed) { mem = r.memory; n++; } } return { ...x, memory: mem }; }); return n;
+  }
   const dataDir = (pid) => { if (pid !== NONE && !ID.test(pid)) bad('Mã dự án không hợp lệ'); return path.join(F.data, pid); };
 
   // ---------- tệp ----------
@@ -264,6 +272,6 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
     } catch (e) { return json(res, [404, 413].includes(e.code) ? e.code : 400, { error: String(e.message || e) }), true; }
   };
   try { migrateNotes(); } catch {}
-  Object.assign(handler, { all, get, find, saveFromBrowser, contextFor, search, ragStatus, embedProject, addFile, createArt, editArt, readArt, listArts, NONE });
+  Object.assign(handler, { all, get, find, update, createProject, addMemory, saveFromBrowser, contextFor, search, ragStatus, embedProject, addFile, createArt, editArt, readArt, listArts, NONE });
   return handler;
 };
