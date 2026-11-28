@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><title>Trình duyệt · Socin Studio</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/brand/socin-icon.svg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="/brand.css">
+<link rel="stylesheet" href="/chat.css">
+<style>
+.stbig{display:flex;gap:16px;align-items:center}.stbig .ic{font-size:40px}.stbig b{font-size:17px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#9aa9b2;margin-right:6px;vertical-align:middle}.dot.on{background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,.2)}
+.code{font:700 30px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.18em;color:var(--acc-t)}
+.log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:320px;overflow:auto}.log li{font-size:13px;display:flex;gap:8px}.log time{color:var(--mut);flex:none;width:44px}.log .error,.log .timeout{color:var(--bad)}.log .ok,.log .save,.log .pair{color:var(--ok)}
+.how{margin:0;padding-left:18px;color:var(--mut);font-size:13px}.how li{margin:3px 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+.path{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--in);border:1px solid var(--line);border-radius:8px;padding:6px 8px;word-break:break-all}
+.brs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.brs li{display:flex;align-items:center;gap:8px;font-size:13.5px}
+code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
+</style>
+</head><body>
+<aside class="rail">
+ <div class="brand"><img class="wm" src="/brand/socin-logo-dark.svg" alt="Socin"><span><b>Studio</b><small>Trợ lý Socin AI</small></span></div>
+ <nav class="railnav">
+  <a href="/"><span class="i">💬</span>Trò chuyện</a>
+  <a href="/code.html"><span class="i">⌨️</span>Socin Code</a>
+  <a href="/#projects"><span class="i">📁</span>Dự án</a>
+  <a class="on"><span class="i">🌐</span>Trình duyệt</a>
+  <a href="/station.html"><span class="i">🛰</span>Máy trạm</a>
+  <a href="/apps.html"><span class="i">🧭</span>Ứng dụng</a>
+ </nav>
+</aside>
+<main class="main">
+ <header class="top"><div class="tt"><div class="crumb">Socin Studio</div><h1>Trình duyệt</h1></div><div class="topact"><span class="pill" id="pill">…</span></div></header>
+ <div class="page"><div class="pagein" id="root"><p class="mut">Đang tải…</p></div></div>
+</main>
+<script src="/browserui.js"></script>
+</body></html>

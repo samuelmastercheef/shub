@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><title>Socin</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="sidepanel.css">
+</head><body>
+<header class="top">
+  <img class="logo" src="icons/icon48.png" alt="">
+  <div class="tt"><b>Socin</b><small id="who">Trợ lý trình duyệt</small></div>
+  <span class="pill" id="pill" title="Kết nối">…</span>
+  <button class="ic" id="newTask" title="Việc mới" aria-label="Việc mới">＋</button>
+  <button class="ic" id="openSettings" title="Cài đặt" aria-label="Cài đặt">⚙</button>
+</header>
+
+<section id="chatView" class="view">
+  <div class="site" id="site"><img id="fav" alt=""><span class="host" id="host">…</span><span class="tag" id="siteTag"></span></div>
+  <div class="feed" id="feed">
+    <div class="empty" id="empty">
+      <h2>Giao việc cho Socin trên trang này</h2>
+      <p>Socin đọc trang, bấm, gõ, điền form và lấy dữ liệu ra bảng. Gửi, đăng, mua, xoá luôn hỏi bạn trước.</p>
+      <div class="sugs" id="sugs">
+        <button data-q="Tóm tắt trang này trong 5 ý.">Tóm tắt trang này</button>
+        <button data-q="Lấy bảng hoặc danh sách chính trên trang này ra bảng để tôi tải CSV.">Lấy dữ liệu ra CSV</button>
+        <button data-q="Điền form trên trang này với thông tin sau: ">Điền form với…</button>
+        <button data-q="Tìm trên trang này: ">Tìm trên trang…</button>
+      </div>
+    </div>
+  </div>
+  <form class="composer" id="composer">
+    <textarea id="input" rows="2" placeholder="Ví dụ: lấy tên, giá, link của các sản phẩm trên trang này" aria-label="Yêu cầu"></textarea>
+    <div class="row">
+      <select id="mode" aria-label="Chế độ" title="Chế độ an toàn">
+        <option value="ask_risky">🛡 Hỏi trước khi gửi, đăng, mua, xoá</option>
+        <option value="ask_all">✋ Hỏi trước mọi thao tác</option>
+        <option value="read_only">👁 Chỉ đọc</option>
+      </select>
+      <button type="submit" class="send" id="send">Gửi</button>
+      <button type="button" class="stop" id="stop" hidden>■ Dừng</button>
+    </div>
+  </form>
+</section>
+
+<section id="setView" class="view" hidden>
+  <div class="sethead"><button class="ic" id="back" aria-label="Quay lại">←</button><b>Cài đặt</b></div>
+  <div class="set">
+    <h3>Kết nối Socin</h3>
+    <div class="seg" role="tablist">
+      <button type="button" data-k="studio" class="on">Socin Studio trên máy</button>
+      <button type="button" data-k="socin">Socin trực tiếp</button>
+    </div>
+    <div id="kStudio" class="box">
+      <p class="mut">Khuyên dùng. Dùng AI Socin hoặc model trên máy qua Studio, và cho trợ lý chat, Agent, Flow của Studio dùng trình duyệt này.</p>
+      <label>Địa chỉ Studio<input id="studioUrl" value="http://127.0.0.1:4777" spellcheck="false"></label>
+      <label>Mã ghép (Studio → Trình duyệt → Tạo mã ghép)<input id="pairCode" placeholder="VD: K7Q2MX" maxlength="12" spellcheck="false" autocomplete="off"></label>
+      <div class="btns"><button type="button" id="pair">Ghép với Studio</button><button type="button" class="ghost" id="unpair" hidden>Gỡ ghép</button></div>
+      <label>Model<select id="pref"><option value="auto">Tự động (AI Socin, mất mạng thì trên máy)</option><option value="socin">Chỉ AI Socin</option><option value="local">Chỉ model trên máy</option></select></label>
+      <label class="chk"><input type="checkbox" id="bridge" checked> Cho trợ lý chat, Agent, Flow của Studio dùng trình duyệt này</label>
+      <p class="mut small" id="bridgeStatus"></p>
+    </div>
+    <div id="kSocin" class="box" hidden>
+      <p class="mut">Không cần Studio. Đăng nhập tài khoản Socin để dùng AI Socin của doanh nghiệp. Mật khẩu không lưu lại.</p>
+      <label>Địa chỉ Socin<input id="socinUrl" value="https://app.socin.org" spellcheck="false"></label>
+      <label>Tên đăng nhập<input id="user" autocomplete="username"></label>
+      <label>Mật khẩu<input id="pass" type="password" autocomplete="current-password"></label>
+      <div class="btns"><button type="button" id="login">Đăng nhập</button><button type="button" class="ghost" id="logout" hidden>Đăng xuất</button></div>
+    </div>
+    <p class="msg" id="setMsg" role="status"></p>
+
+    <h3>Trang đã cho phép</h3>
+    <p class="mut small">Socin chỉ đọc và thao tác trên trang bạn đã cho phép. Gỡ để thu hồi.</p>
+    <ul class="list" id="allowed"></ul>
+
+    <h3>Trang chỉ đọc</h3>
+    <p class="mut small">Socin chỉ đọc và soạn sẵn, không bấm hay gõ thay bạn. Có sẵn các mạng xã hội cấm bot (không gỡ được); bạn thêm được trang khác.</p>
+    <ul class="list" id="readonly"></ul>
+    <div class="add"><input id="roAdd" placeholder="vd: shopee.vn" spellcheck="false"><button type="button" id="roAddBtn">Thêm</button></div>
+
+    <h3>Phím tắt</h3>
+    <p class="mut small">Mở Socin: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd> (Mac: <kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd>). Đổi ở chrome://extensions/shortcuts.</p>
+  </div>
+</section>
+<script src="policy.js"></script>
+<script src="agentcore.js"></script>
+<script src="sidepanel.js"></script>
+</body></html>

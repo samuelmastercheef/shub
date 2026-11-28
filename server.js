@@ -22,6 +22,7 @@ const DEFAULT_APPS = [
   { id: 'zoom', name: 'S Zoom worker', icon: '🎥', type: 'internal', path: '/zoom.html', desc: 'Chạy zoom-worker cho Zoom giữ phòng của Socin ngay trên máy này' },
   { id: 'remote', name: 'S Remote', icon: '🖱', type: 'internal', path: '/remote.html', desc: 'Điều khiển máy Windows của bạn từ Mac này: bấm Kết nối là vào (RustDesk qua Tailscale)' },
   { id: 'sgame', name: 'S Game', icon: '🎮', type: 'internal', path: '/sgame.html', desc: 'Kiểm tra máy đủ công cụ làm game, dựng nhân vật 3D, video 3D chibi vinyl chưa; thiếu thì bấm là cài' },
+  { id: 'browser', name: 'Trình duyệt Socin', icon: '🌐', type: 'internal', path: '/browser.html', desc: 'Tiện ích Chrome/Edge: AI đọc trang, bấm, điền form, lấy dữ liệu ra CSV theo lời bạn' },
   { id: 'skills', name: 'Skill & MCP', icon: '🧩', type: 'internal', path: '/skills.html', desc: 'Thư viện skill và lệnh MCP theo từng sản phẩm Socin: xem, tìm, bật tắt' },
   { id: 'xpub', name: 'S Xpub', icon: '🔑', type: 'internal', path: '/xpub.html', desc: 'Tạo cụm 12 từ, xpub và địa chỉ nạp USDT BEP20/TRC20 cho S Prime (offline), QR, in, gom tiền BEP20' },
   { id: 'chat', name: 'S Chat', icon: '💬', type: 'launch', command: 'open -a "S Chat"', desc: 'Chat Telegram đa tài khoản' },
@@ -31,7 +32,7 @@ const DEFAULT_APPS = [
 ];
 const APPS = Array.isArray(cfg.apps) && cfg.apps.length ? [...cfg.apps] : [...DEFAULT_APPS];
 if (!APPS.some((a) => a.id === 'vps')) APPS.splice(2, 0, DEFAULT_APPS.find((a) => a.id === 'vps'));
-for (const id of ['github', 'files', 'claude', 'creator', 'xpub', 'zoom', 'remote', 'sgame', 'skills']) if (!APPS.some((a) => a.id === id)) { const i = APPS.findIndex((a) => a.id === 'vps'); APPS.splice(i >= 0 ? i + 1 : APPS.length, 0, DEFAULT_APPS.find((a) => a.id === id)); }
+for (const id of ['github', 'files', 'claude', 'creator', 'xpub', 'zoom', 'remote', 'sgame', 'browser', 'skills']) if (!APPS.some((a) => a.id === id)) { const i = APPS.findIndex((a) => a.id === 'vps'); APPS.splice(i >= 0 ? i + 1 : APPS.length, 0, DEFAULT_APPS.find((a) => a.id === id)); }
 const appById = (id) => APPS.find((a) => a.id === id);
 const WS = expand(cfg.workspace);
 const REPOS = path.join(WS, 'repos');
@@ -369,13 +370,17 @@ const projHandle = require('./socinproject')({ WS, json, ai: aiHandle });
 aiHandle.proj = projHandle; aiHandle.projectContext = projHandle.contextFor;
 const threadHandle = require('./socinthreads')({ WS, json, body, ai: aiHandle, proj: projHandle, flow: flowHandle });
 const stationHandle = require('./station')({ WS, cfg, json, body, ai: aiHandle, code: codeHandle });
+// Tiện ích Socin trên Chrome/Edge (extension/socin-browser): ghép cặp, hỏi model, nhận việc từ chat/Agent/Flow/MCP
+const browserHandle = require('./socinbrowser')({ WS, json, body, ai: aiHandle });
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   // Chặn truy cập từ trang web lạ / DNS rebinding: chỉ nhận Host và Origin là local
   const hostOk = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '');
   const origin = req.headers.origin;
-  const originOk = !origin || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin);
-  if (!hostOk || (req.method !== 'GET' && !originOk)) return json(res, 403, { error: 'forbidden' });
+  // Tiện ích Socin (chrome-extension://) chỉ được gọi các đường /api/browser/ dành riêng và phải có khoá ghép cặp (socinbrowser.js kiểm tra).
+  const extOk = !!origin && /^(chrome|moz)-extension:\/\/[a-z0-9-]{10,64}$/i.test(origin) && browserHandle.extPath(u.pathname);
+  const originOk = !origin || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin) || extOk;
+  if (!hostOk || (req.method !== 'GET' && !originOk) || (origin && /-extension:/.test(origin) && !extOk)) return json(res, 403, { error: 'forbidden' });
   try {
     if (await vpsHandle(req, res, u)) return;
     if (await ghHandle(req, res, u)) return;
@@ -390,6 +395,7 @@ const server = http.createServer(async (req, res) => {
     if (await flowHandle(req, res, u)) return;
     if (await codeHandle(req, res, u)) return;
     if (await stationHandle(req, res, u)) return;
+    if (await browserHandle(req, res, u)) return;
     if (await projHandle(req, res, u)) return;
     if (await threadHandle(req, res, u)) return;
     if (u.pathname === '/api/apps') {
