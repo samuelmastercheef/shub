@@ -117,6 +117,7 @@ module.exports = function socinCode({ WS, json, body }) {
 
   // ---------- chạy lệnh ----------
   const running = new Map(); // phiên → tiến trình
+  let delegateFn = null, killDelegate = null; // thợ phụ (socinroles.js) gắn sau
   function runCommand(w, sid, command, timeoutSec) {
     const cmd = String(command || '').trim(); if (!cmd) bad('Thiếu lệnh.');
     const t = Math.min(600, Math.max(5, Number(timeoutSec) || 120)) * 1000;
@@ -230,6 +231,8 @@ module.exports = function socinCode({ WS, json, body }) {
         const c = git(w, ['commit', '-m', msg]);
         return { text: c.out.trim(), isError: c.code !== 0 };
       } },
+    { name: 'delegate_task', title: 'Giao việc cho thợ phụ', access: 'run', description: 'Giao một việc code trọn gói, rõ phạm vi (viết test, sửa lặt vặt, việc lặp lại, đổi tên hàng loạt) cho thợ phụ để đỡ token: jcode hoặc Codex sẽ tự sửa file trong thư mục dự án; Gemini hoặc model trên máy chỉ trả mã đề xuất. engine: auto (theo cài đặt Vai trò), jcode, codex, gemini, device. Xong nhớ xem git_diff và chạy test để kiểm tra.', inputSchema: obj({ task: str('việc cần làm, ghi rõ file và tiêu chí xong'), engine: str('auto | jcode | codex | gemini | device', { enum: ['auto', 'jcode', 'codex', 'gemini', 'device'] }), files: { type: 'array', items: { type: 'string' }, description: 'file liên quan' }, timeout: { type: 'number', description: 'giây, mặc định 900, tối đa 1800' } }, ['task']),
+      run: async (w, a, session) => (delegateFn ? delegateFn(w, a, session) : { text: 'Chưa bật thợ phụ (Vai trò model).', isError: true }) },
     { name: 'todo_write', title: 'Kế hoạch', access: 'read', description: 'Ghi/cập nhật danh sách việc của nhiệm vụ hiện tại (thay cả danh sách). status: todo, doing, done. Chỉ một việc "doing" một lúc.', inputSchema: obj({ todos: { type: 'array', items: obj({ content: str('việc cần làm'), status: str('todo | doing | done', { enum: ['todo', 'doing', 'done'] }) }, ['content', 'status']) } }, ['todos']),
       run(w, a) { const t = C.cleanTodos(a.todos); return { text: `Đã cập nhật kế hoạch: ${t.filter((x) => x.status === 'done').length}/${t.length} việc xong.`, meta: { kind: 'todos', todos: t } }; } },
   ];
@@ -250,6 +253,7 @@ module.exports = function socinCode({ WS, json, body }) {
     const w = wsById(ws);
     if (name === 'edit_file' || name === 'write_file') { const p = editPreview(w, input || {}, name); return { kind: 'diff', file: p.rel, diff: p.diff, added: p.added, removed: p.removed, isNew: p.isNew }; }
     if (name === 'run_command') return { kind: 'term', command: String((input || {}).command || '') };
+    if (name === 'delegate_task') return { kind: 'delegate', engine: String((input || {}).engine || 'auto'), task: String((input || {}).task || '').slice(0, 4000) };
     if (name === 'git_commit') return { kind: 'commit', message: String((input || {}).message || ''), status: isRepo(w) ? git(w, ['status', '--short']).out.trim() : '' };
     return {};
   }
@@ -323,12 +327,13 @@ module.exports = function socinCode({ WS, json, body }) {
       if (r === 'call' && post) { const b = await bigBody(req); return json(res, 200, await callTool(String(b.name || ''), b.input || {}, { ws: String(b.ws || ''), session: String(b.session || ''), mode: b.mode, confirmed: b.confirmed === true })), true; }
       if (r === 'preview' && post) { const b = await bigBody(req); try { return json(res, 200, { ok: true, ...preview(String(b.name || ''), b.input || {}, String(b.ws || '')) }), true; } catch (e) { return json(res, 200, { ok: false, error: e.message }), true; } }
       if (r === 'undo' && post) { const b = await body(req); return json(res, 200, undo(String(b.session || ''), String(b.snap || ''))), true; }
-      if (r === 'kill' && post) { const b = await body(req); const p = running.get(String(b.session || '')); if (p) p.kill2('người dùng bấm Dừng'); return json(res, 200, { ok: true, killed: !!p }), true; }
+      if (r === 'kill' && post) { const b = await body(req); const p = running.get(String(b.session || '')); if (p) p.kill2('người dùng bấm Dừng'); const k2 = killDelegate ? killDelegate(String(b.session || '')) : false; return json(res, 200, { ok: true, killed: !!p || k2 }), true; }
       if (r === 'sessions' && !post) return json(res, 200, { sessions: C.cleanSessions(rj(F.sessions, [])) }), true;
       if (r === 'sessions' && post) { const b = await bigBody(req); wj(F.sessions, C.cleanSessions(b.sessions)); return json(res, 200, { ok: true }), true; }
       return json(res, 404, { error: 'not found' }), true;
     } catch (e) { return json(res, e.code === 413 ? 413 : e.code === 404 ? 404 : 400, { error: String(e.message || e) }), true; }
   };
   handler.callTool = callTool; handler.workspaces = workspaces; handler.addWorkspace = addWorkspace; handler.preview = preview; handler.undo = undo; handler.context = context; handler.TOOLS = TOOLS;
+  handler.setDelegate = (fn, kill) => { delegateFn = fn; killDelegate = kill; };
   return handler;
 };

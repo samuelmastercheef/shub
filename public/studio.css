@@ -380,3 +380,14 @@ body:has(#side:not([hidden])) .pjpane{display:none}
 #v-chat .foot,#v-code .foot{display:none}
 .ppstrip:empty{display:none}
 .pjpane.docked .ppbody{padding-bottom:20px}
+/* Vai trò model (Socin Code): Điều phối / Thư ký / Thợ phụ */
+.modelpop{max-height:78vh;overflow:auto}
+.roles{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}
+.roles h4{display:flex;gap:8px;align-items:center}
+.roles .role{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px dashed var(--line)}
+.roles .ri{font-size:18px;line-height:1.2}
+.roles .rt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.roles .rt small{color:var(--mut);font-size:11.5px}
+.roles select{font-size:12px;padding:3px 6px;max-width:150px}
+.roles .row{display:flex;gap:6px;align-items:center;margin:8px 0;flex-wrap:wrap}
+.roles .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin:0 4px 1px 0;background:var(--line2)}.roles .dot.on{background:#2fa36b}
