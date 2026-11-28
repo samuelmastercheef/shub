@@ -73,8 +73,8 @@
   <label>Tên đăng nhập<input id="lgUser" autocomplete="username"></label>
   <label>Mật khẩu<input id="lgPw" type="password" autocomplete="current-password"></label>
   <details class="sm"><summary>Dùng khoá S Creator thay cho mật khẩu</summary><label>Khoá S Creator<input id="lgKey" type="password" placeholder="spcr_…" autocomplete="off"></label><p class="mut">Tạo khoá ở Socin → Nội dung &amp; Đăng bài → Khoá S Creator.</p></details>
-  <p class="err" id="lgErr"></p>
-  <div class="row"><button class="ghost" value="offline">Dùng offline</button><span class="flex"></span><button class="cta" id="lgSave" value="save">Đăng nhập</button></div>
+  <p class="err" id="lgErr" role="alert"></p>
+  <div class="row"><button type="button" class="ghost" id="lgOff">Dùng offline</button><span class="flex"></span><button class="cta" id="lgSave" value="save">Đăng nhập</button></div>
  </form>
 </dialog>
 

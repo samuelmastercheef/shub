@@ -9,6 +9,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const AI = require('./public/aicore.js');
+const { socinBase } = require('./socinurl.js');
 const mcpClients = require('./mcpclient.js');
 
 const PLUGINS_OFFLINE = [
@@ -45,7 +46,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
     if (!r.ok || (j && j.error && !j.ok)) throw new Error((j && (j.error || j.message)) || `S Hub trả lỗi ${r.status}`);
     return j;
   }
-  const socinLink = () => { const s = (rj(F.creator, {}).socin) || {}; return s.baseUrl && s.token ? { baseUrl: s.baseUrl, token: s.token } : null; };
+  const socinLink = () => { const s = (rj(F.creator, {}).socin) || {}; return s.baseUrl && s.token ? { baseUrl: socinBase(s.baseUrl), token: s.token } : null; };
   async function socin(method, p, data, timeout = 30000) {
     const l = socinLink(); if (!l) bad('Chưa đăng nhập Socin. Bấm "Đăng nhập Socin" ở góc trái dưới.', 409);
     if (!/^https:\/\/[\w.-]+(:\d+)?$/.test(l.baseUrl) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(l.baseUrl)) bad('Địa chỉ Socin phải là https://…');
@@ -327,7 +328,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl }) {
       // Đăng nhập bằng tên + mật khẩu Socin: máy chủ cấp khoá S Creator riêng cho máy này. Mật khẩu không lưu lại.
       if (r === 'login' && post) {
         const b = await body(req);
-        const baseUrl = String(b.baseUrl || '').trim().replace(/\/+$/, '');
+        const baseUrl = socinBase(b.baseUrl);
         if (!/^https:\/\/[\w.-]+(:\d+)?$/.test(baseUrl) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(baseUrl)) bad('Địa chỉ Socin phải là https://…');
         const username = String(b.username || '').trim().slice(0, 100), password = String(b.password || '').slice(0, 200);
         if (!username || !password) bad('Nhập tên đăng nhập và mật khẩu');
