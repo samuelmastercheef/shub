@@ -250,6 +250,8 @@ function renderMsgs(force) {
     else if (it.kind === 'mark') { openAi(); html += markHtml(it, lastText); closeAi(); }
   });
   closeAi();
+  const live = S.busy ? A.liveVisible(S.live) : '';
+  if (live) html += `<div class="msg-ai live"><div class="md">${md(live)}</div></div>`;
   html += statusHtml();
   box.innerHTML = html;
   tick();
@@ -352,6 +354,27 @@ function setMsgs(sessId, messages) {
   S.sessions = [{ ...c, updatedAt: Date.now(), messages }, ...S.sessions.filter((x) => x.id !== sessId)];
   persist(); if (S.currentId === sessId) renderMsgs();
 }
+/** Hỏi model kiểu chạy chữ dần: chữ đang viết vào S.live và hiện ngay trên khung trả lời cuối; bấm Dừng thì huỷ yêu cầu. */
+async function streamAsk(path, data, sessId, signal) {
+  S.live = '';
+  try {
+    return await A.streamPost(path, data, (t) => { S.live += t; if (S.currentId === sessId) renderLive(); }, signal);
+  } catch (e) { if (signal && signal.aborted) return { ok: false, error: 'Đã dừng' }; throw e; }
+  finally { S.live = ''; }
+}
+let liveRaf = 0;
+function renderLive() {
+  if (liveRaf) return;
+  liveRaf = requestAnimationFrame(() => {
+    liveRaf = 0;
+    const t = A.liveVisible(S.live); if (!t || !S.busy) return;
+    const stick = nearBottom(); const box = $('msgs');
+    let el = box.querySelector('.msg-ai.live');
+    if (!el) { el = document.createElement('div'); el.className = 'msg-ai live'; el.innerHTML = '<div class="md"></div>'; const st = box.querySelector('#status'); box.insertBefore(el, st); }
+    el.firstElementChild.innerHTML = md(t);
+    if (stick) { const sc = $('scroll'); sc.scrollTop = sc.scrollHeight; }
+  });
+}
 /** Một lượt: hỏi model → chạy từng lệnh (hiện ngay khi xong) → lặp đến khi model trả lời không gọi lệnh. Tin nhắn gõ thêm khi đang chạy được nối vào bước sau. */
 async function agentLoop(sessId, model) {
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -432,11 +455,11 @@ async function send(text) {
         S.offline = !!r.offline; return { ok: false, fallback: false, error: r.error || 'lỗi' };
       }
       const msgs = A.trimHistory(K.forModel(messages));
-      const r = await api('POST', '/api/ai/socin', codeProfile ? { messages: msgs, tools: apiTools, context: ctxText(22000), profile: 'code' } : { messages: msgs, tools: apiTools, context: K.socinContext(ctxText()) }, signal);
+      const r = await streamAsk('/api/ai/socin', codeProfile ? { messages: msgs, tools: apiTools, context: ctxText(22000), profile: 'code' } : { messages: msgs, tools: apiTools, context: K.socinContext(ctxText()) }, sessId, signal);
       return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: !!r.fallback, error: r.error || 'lỗi' };
     } : null;
     const device = llm && llm.ready && pref !== 'socin' ? async (messages) => {
-      const r = await api('POST', '/api/ai/llm/chat', { messages: K.forModel(messages), tools: apiTools, context: ctxText(), profile: 'code' }, signal);
+      const r = await streamAsk('/api/ai/llm/chat', { messages: K.forModel(messages), tools: apiTools, context: ctxText(), profile: 'code' }, sessId, signal);
       return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: false, error: r.error };
     } : null;
     let onDevice = !socin;

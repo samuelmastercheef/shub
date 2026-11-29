@@ -3,6 +3,7 @@
 (() => {
 'use strict';
 const A = window.AICore;
+const CC = window.ConvCore;
 const PC = window.ProjCore;
 const UI = window.ProjUI;
 const $ = (id) => document.getElementById(id);
@@ -294,7 +295,12 @@ function renderMsgs() {
       if (!parts.length) return;
       pend = [];
       if (th && idx === 0) { html += `<div class="thrtask"><b>Việc của luồng</b>${md(A.textOf(m))}</div>`; return; }
-      html += `<div class="msg-user">${parts.map((b) => b.type === 'image' ? `<img src="data:${esc(b.source.media_type)};base64,${b.source.data}" alt="">` : esc(b.text)).join('')}</div>`;
+      if (!th && c.compact && idx === c.compact.cut) html += compactHtml(c.compact);
+      const bubble = `<div class="msg-user">${parts.map((b) => b.type === 'image' ? `<img src="data:${esc(b.source.media_type)};base64,${b.source.data}" alt="">` : esc(b.text)).join('')}</div>`;
+      if (th) { html += bubble; return; }
+      if (S.editIdx === idx && !busy) { html += `<div class="urow editing"><div class="uedit"><textarea id="ueText" rows="3" aria-label="Sửa câu hỏi">${esc(A.textOf(m))}</textarea><div class="ueb"><span class="mut">Câu trả lời cũ được giữ thành phiên bản trước.</span><button class="ghost sm" data-uecancel>Huỷ</button><button class="sm" data-uesend="${idx}">Gửi</button></div></div></div>`; return; }
+      const vi = CC.versionInfo(c, idx);
+      html += `<div class="urow">${bubble}<div class="uacts">${vi ? `<span class="vnav"><button class="ghost xs" data-ver="${idx}:${vi.cur - 1}" ${vi.cur === 0 || busy ? 'disabled' : ''} aria-label="Phiên bản trước">‹</button>${vi.cur + 1}/${vi.total}<button class="ghost xs" data-ver="${idx}:${vi.cur + 1}" ${vi.cur === vi.total - 1 || busy ? 'disabled' : ''} aria-label="Phiên bản sau">›</button></span>` : ''}${busy ? '' : `<a data-ucopy="${idx}">Sao chép</a><a data-uedit="${idx}" title="Sửa câu này rồi gửi lại; câu trả lời cũ giữ thành phiên bản trước">Sửa</a>`}</div></div>`;
       return;
     }
     html += '<div class="msg-ai">';
@@ -306,10 +312,13 @@ function renderMsgs() {
       else if (b.type === 'tool_use') { html += toolHtml(b, results.get(b.id)); pend.push(...sourcesOf(b, results.get(b.id))); }
     }
     if (m.content.some((b) => b.type === 'text') && !m.content.some((b) => b.type === 'tool_use') && pend.length) { html += sourcesHtml(pend); pend = []; anySrc = true; }
-    if (idx === lastAi && !busy && !th) html += `<div class="actions"><a data-act="copy">Sao chép</a><a data-act="retry">Hỏi lại</a>${S.account.linked ? `<a data-act="learn" title="Nhờ Socin AI soạn đề xuất lưu điều dùng lại được vào kho tri thức (admin duyệt trước)">📚 Đề xuất lưu</a>` : ''}</div>`;
+    if (idx === lastAi && !busy && !th) html += `<div class="actions"><a data-act="copy">Sao chép</a><a data-act="retry" title="Hỏi lại câu vừa rồi; câu trả lời này giữ thành phiên bản trước">Hỏi lại</a><a data-branch="${idx}" title="Mở cuộc trò chuyện mới chứa phần hội thoại tới đây">Rẽ nhánh</a>${S.account.linked ? `<a data-act="learn" title="Nhờ Socin AI soạn đề xuất lưu điều dùng lại được vào kho tri thức (admin duyệt trước)">📚 Đề xuất lưu</a>` : ''}</div>`;
+    else if (!th && !busy && m.content.some((b) => b.type === 'text') && CC.isAsk(c.messages[idx + 1])) html += `<div class="actions hov"><a data-acopy="${idx}">Sao chép</a><a data-branch="${idx}" title="Mở cuộc trò chuyện mới chứa phần hội thoại tới đây">Rẽ nhánh</a></div>`;
     html += '</div>';
   });
-  if (busy) html += `<div class="thinking">${th ? (th.queued ? 'Luồng đang xếp hàng…' : 'Luồng đang làm…') : S.running ? 'Đang chạy: ' + esc(S.running) : 'Socin AI đang nghĩ…'}</div>`;
+  const live = !th && busy && !S.running ? A.liveVisible(S.live) : '';
+  if (live) html += `<div class="msg-ai live"><div class="md">${md(live)}</div></div>`;
+  else if (busy) html += `<div class="thinking">${th ? (th.queued ? 'Luồng đang xếp hàng…' : 'Luồng đang làm…') : S.running ? 'Đang chạy: ' + esc(S.running) : 'Socin AI đang nghĩ…'}</div>`;
   if (th && th.status === 'failed' && th.error) html += `<div class="msg-ai"><div class="md err">Lỗi: ${esc(th.error)}</div></div>`;
   if (th && th.status === 'stopped' && th.error) html += `<div class="msg-ai"><div class="md mut">${esc(th.error)}</div></div>`;
   box.innerHTML = html;
@@ -322,8 +331,61 @@ function renderMsgs() {
   box.querySelectorAll('[data-act=copy]').forEach((el) => { el.onclick = () => { const m = c.messages[lastAi]; navigator.clipboard?.writeText(A.textOf(m)); el.textContent = 'Đã chép'; }; });
   box.querySelectorAll('[data-act=retry]').forEach((el) => { el.onclick = retry; });
   box.querySelectorAll('[data-act=learn]').forEach((el) => { el.onclick = () => send('Từ câu trả lời trên, hãy chọn điều dùng lại được lâu dài (cách làm, luật, thông số) và soạn thành một đề xuất tri thức ngắn, viết lại bằng lời của bạn, kèm sources là các trang đã đọc. Gửi bằng knowledge_propose (mình sẽ bấm Cho phép). Nếu không có gì đáng lưu thì nói vậy.'); });
+  bindMsgActions(box, c);
   void anySrc;
   const sc = $('scroll'); sc.scrollTop = sc.scrollHeight;
+}
+/** Vạch "đã nén": phần phía trên model chỉ đọc bản tóm tắt; bấm để xem tóm tắt. */
+function compactHtml(k) {
+  return `<div class="compacted"><details><summary>Đã nén ${k.cut} tin nhắn phía trên thành bản tóm tắt${k.by === 'rough' ? ' (tóm tắt thô, chưa có model trên máy)' : ''}. Model chỉ đọc tóm tắt, màn hình vẫn giữ nguyên.</summary><div class="md">${md(k.summary)}</div></details></div>`;
+}
+/** Sửa câu đã gửi, chuyển phiên bản, sao chép, rẽ nhánh. */
+function bindMsgActions(box, c) {
+  const on = (sel, fn) => box.querySelectorAll(sel).forEach((el) => { el.onclick = () => fn(el); });
+  on('[data-uedit]', (el) => { S.editIdx = +el.dataset.uedit; renderMsgs(); const t = $('ueText'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } });
+  on('[data-uecancel]', () => { S.editIdx = null; renderMsgs(); });
+  on('[data-uesend]', () => editSend(+box.querySelector('[data-uesend]').dataset.uesend));
+  const ta = $('ueText'); if (ta) ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); editSend(S.editIdx); } if (e.key === 'Escape') { S.editIdx = null; renderMsgs(); } };
+  on('[data-ucopy]', (el) => { navigator.clipboard?.writeText(A.textOf(c.messages[+el.dataset.ucopy])); el.textContent = 'Đã chép'; });
+  on('[data-acopy]', (el) => { navigator.clipboard?.writeText(A.textOf(c.messages[+el.dataset.acopy])); el.textContent = 'Đã chép'; });
+  on('[data-ver]', (el) => { if (S.busy) return; const [at, k] = el.dataset.ver.split(':').map(Number); const ch = current(); if (ch) { putChat({ ...CC.switchVersion(ch, at, k) }); renderMsgs(); } });
+  on('[data-branch]', (el) => { const ch = current(); if (!ch || S.busy) return; const nc = CC.branchOut(ch, +el.dataset.branch, 'c' + Date.now().toString(36)); putChat(nc); openChat(nc.id); });
+}
+/** Ảnh trong một tin → data URL để gửi lại khi sửa / hỏi lại. */
+const imagesOf = (m) => (m.content || []).filter((b) => b.type === 'image').map((b) => `data:${b.source.media_type};base64,${b.source.data}`);
+/** Gửi câu đã sửa: phần từ câu đó trở đi giữ thành phiên bản cũ, câu mới gửi như bình thường. */
+async function editSend(idx) {
+  const c = current(); const t = $('ueText'); if (!c || S.busy || !t) return;
+  const q = t.value.trim(); const imgs = imagesOf(c.messages[idx] || {});
+  if (!q && !imgs.length) return;
+  S.editIdx = null; putChat({ ...CC.fork(c, idx, []), updatedAt: Date.now() });
+  await send(q, { stay: true, images: imgs, keepInput: true });
+}
+/** Nén hội thoại: nhờ thư ký (model trên máy, không có thì tóm tắt thô) tóm tắt phần cũ. force: người dùng bấm "Nén ngay". */
+async function compactChat(chatId, force) {
+  const c = S.chats.find((x) => x.id === chatId); if (!c) return null;
+  const base = CC.forModel(c.messages, c.compact); const off = base !== c.messages ? c.compact.cut - 2 : 0;
+  const r = await api('POST', '/api/roles/compress', { messages: base, kind: 'chat', force: !!force }).catch(() => null);
+  if (!r || !r.compressed || !r.summary) return r;
+  const c2 = S.chats.find((x) => x.id === chatId); const cut = off + r.cut;
+  if (!c2 || !CC.isAsk(c2.messages[cut])) return null;
+  putChat({ ...c2, compact: { cut, summary: r.summary, by: r.by || '', at: Date.now(), saved: ((c2.compact && c2.compact.saved) || 0) + (r.saved || 0) } });
+  return r;
+}
+/** Chữ đang chạy: chỉ vẽ lại khung trả lời cuối (không vẽ cả cuộc trò chuyện), tối đa mỗi khung hình một lần; giữ cuộn ở đáy nếu đang ở đáy. */
+let liveRaf = 0;
+function renderLive() {
+  if (liveRaf) return;
+  liveRaf = requestAnimationFrame(() => {
+    liveRaf = 0;
+    if (S.threadId || S.view !== 'chat') return;
+    const box = $('msgs'); const sc = $('scroll'); const atBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
+    const t = A.liveVisible(S.live); if (!t) return;
+    let el = box.querySelector('.msg-ai.live');
+    if (!el) { const th = box.querySelector('.thinking'); el = document.createElement('div'); el.className = 'msg-ai live'; el.innerHTML = '<div class="md"></div>'; if (th) th.replaceWith(el); else box.appendChild(el); }
+    el.firstElementChild.innerHTML = md(t);
+    if (atBottom) sc.scrollTop = sc.scrollHeight;
+  });
 }
 /** Nguồn web trong kết quả lệnh web_search ("[1] tiêu đề — địa chỉ") và web_read ("Nguồn: tiêu đề — địa chỉ"). */
 function sourcesOf(b, r) {
@@ -421,9 +483,14 @@ async function showContext() {
     </ul>
     <div class="bar"><i style="width:${pct}%"></i></div>
     <details><summary>Xem đúng văn bản trợ lý nhận (${budget() === 'small' ? 'bản gọn cho model trên máy' : 'bản đầy đủ'})</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--soft);border-radius:8px;padding:8px;max-height:46vh;overflow:auto;margin:8px 0 0">${esc(ctx)}</pre></details>
-    <button class="ghost sm" id="ctxEdit">${p0 ? 'Sửa hướng dẫn, trí nhớ, tệp của dự án' : 'Mở Dự án'}</button>`;
+    <button class="ghost sm" id="ctxEdit">${p0 ? 'Sửa hướng dẫn, trí nhớ, tệp của dự án' : 'Mở Dự án'}</button>
+    ${c && c.messages.length ? `<p class="lbl" style="margin-top:14px">Hội thoại</p><ul class="ctxsum"><li>Tin nhắn<span>${c.messages.length}</span></li><li>Đã nén<span>${c.compact ? `${c.compact.cut} tin cũ → tóm tắt` : 'chưa'}</span></li></ul>
+    <p class="mut" style="font-size:12.5px;margin:4px 0 8px">Hội thoại dài sẽ tự nén: phần cũ được tóm tắt để model đọc nhanh và đỡ token, màn hình vẫn giữ đủ.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ghost sm" id="ctxCompact" ${S.busy || c.messages.length < 6 ? 'disabled' : ''}>Nén ngay</button>${c.compact ? '<button class="ghost sm" id="ctxUncompact">Bỏ nén</button>' : ''}</div><p class="mut" id="ctxCmsg" style="font-size:12.5px"></p>` : ''}`;
   $('ctxProj').onchange = (e) => { const v = e.target.value || null; const ch = current(); if (ch) { ch.projectId = v; putChat({ ...ch }); } S.projectId = v; store.set('sc.project', v); renderHead(); showContext(); };
   $('ctxEdit').onclick = () => { const v = $('ctxProj').value; go('projects', v || undefined); };
+  const cb = $('ctxCompact'); if (cb) cb.onclick = async () => { cb.disabled = true; $('ctxCmsg').textContent = 'Đang nén…'; const r = await compactChat(c.id, true); $('ctxCmsg').textContent = r && r.compressed ? `Đã nén, bớt khoảng ${(r.saved || 0).toLocaleString('vi-VN')} token mỗi lượt.` : 'Chưa nén được: hội thoại còn ngắn.'; renderMsgs(); setTimeout(showContext, 1200); };
+  const ub = $('ctxUncompact'); if (ub) ub.onclick = () => { const ch = current(); if (ch) { putChat({ ...ch, compact: null }); renderMsgs(); showContext(); } };
 }
 
 // ---------- quyền và lệnh ----------
@@ -496,7 +563,7 @@ async function followRun(run0) {
 let abort = false;
 async function send(text, opt = {}) {
   const q = String(text ?? $('input').value).trim();
-  const images = S.images.slice();
+  const images = opt.images || S.images.slice();
   if (S.threadId) return sendThread(q);
   if (S.draftThread) return startDraftThread(q);
   if ((!q && !images.length) || S.busy) return;
@@ -509,7 +576,7 @@ async function send(text, opt = {}) {
     if (hit) { showRouteHint(hit, q); return; }
   }
   hideRouteHint();
-  $('input').value = ''; S.images = []; renderThumbs(); autosize(); closeSlash();
+  if (!opt.keepInput) { $('input').value = ''; S.images = []; renderThumbs(); autosize(); closeSlash(); }
   abort = false;
   let chat = current();
   if (!chat) { chat = { id: 'c' + Date.now().toString(36), title: A.titleFrom(q || 'Ảnh'), updatedAt: Date.now(), projectId: S.projectId || null, messages: [] }; S.currentId = chat.id; }
@@ -518,20 +585,31 @@ async function send(text, opt = {}) {
   putChat({ ...chat, updatedAt: Date.now(), messages: A.appendUser(chat.messages, content) });
   S.busy = true; setBusy(); renderAll();
   try {
+    // hội thoại dài: nén phần cũ trước khi hỏi (thư ký tự quyết theo ngưỡng token trong Vai trò model)
+    if ((current() || {}).messages.length >= 12 && !opt.model) { S.running = 'Đang nén phần hội thoại cũ'; renderMsgs(); await compactChat(chatId, false); S.running = null; }
     await Promise.all([loadTools(), loadApps()]);
     const visible = S.tools.filter((d) => A.allowedBy(S.mode, d.access));
     const apiTools = visible.map((d) => ({ name: d.name, description: d.description, input_schema: d.inputSchema }));
     const context = await contextNow(q);
     const llm = await refreshLlm();
     const pref = llm ? llm.config.mode : 'auto';
-    const socin = S.account.linked && pref !== 'local' ? async (messages) => {
-      const r = await api('POST', '/api/ai/socin', { messages: A.trimHistory(messages), tools: apiTools, context });
-      return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: !!r.fallback, error: r.error || 'lỗi' };
-    } : null;
-    const device = llm && llm.ready && pref !== 'socin' ? async (messages) => {
-      const r = await api('POST', '/api/ai/llm/chat', { messages, tools: apiTools, context });
-      return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: false, error: r.error };
-    } : null;
+    // Trả lời chạy chữ dần: chữ model đang viết vào S.live, vẽ ngay; xong lượt thì runTurn ghi khối đầy đủ vào cuộc trò chuyện.
+    // Bấm Dừng: huỷ yêu cầu (máy chủ huỷ luôn yêu cầu tới model), giữ phần chữ đã có.
+    const ask = async (path, data) => {
+      S.live = ''; const ctl = new AbortController(); S.ctl = ctl;
+      try {
+        const r = await A.streamPost(path, data, (t) => { S.live += t; if (S.currentId === chatId) renderLive(); }, ctl.signal);
+        return r;
+      } catch (e) {
+        if (ctl.signal.aborted) return { ok: false, aborted: true };
+        throw e;
+      } finally { if (S.ctl === ctl) S.ctl = null; }
+    };
+    const stopped = () => { const t = A.liveVisible(S.live); S.live = ''; return { ok: true, content: [{ type: 'text', text: (t ? t + '\n\n' : '') + '(đã dừng)' }] }; };
+    const finish = (r, fallbackOk) => { if (r.aborted || abort) return stopped(); S.live = ''; return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: fallbackOk && !!r.fallback, error: r.error || 'lỗi' }; };
+    const cmp = () => (S.chats.find((x) => x.id === chatId) || {}).compact; // phần cũ đã nén thì gửi bản tóm tắt thay cho phần đó
+    const socin = S.account.linked && pref !== 'local' ? async (messages) => finish(await ask('/api/ai/socin', { messages: A.trimHistory(CC.forModel(messages, cmp())), tools: apiTools, context }), true) : null;
+    const device = llm && llm.ready && pref !== 'socin' ? async (messages) => finish(await ask('/api/ai/llm/chat', { messages: CC.forModel(messages, cmp()), tools: apiTools, context }), false) : null;
     let onDevice = !socin;
     const real = opt.model ? opt.model : socin || device ? async (messages) => {
       if (!onDevice && socin) {
@@ -570,7 +648,7 @@ async function send(text, opt = {}) {
     }
   } catch (e) {
     const c = current(); if (c) putChat({ ...c, messages: [...c.messages, { role: 'assistant', content: [{ type: 'text', text: 'Lỗi: ' + e.message }] }] });
-  } finally { S.busy = false; S.running = null; setBusy(); renderAll(); }
+  } finally { S.busy = false; S.running = null; S.live = ''; S.ctl = null; setBusy(); renderAll(); }
 }
 // ---------- luồng ----------
 function hideRouteHint() { $('routeHint').hidden = true; }
@@ -648,13 +726,15 @@ function notify(text) { if (document.hidden && 'Notification' in window && Notif
 setInterval(() => { const active = S.threads.some((t) => t.status === 'working' || t.status === 'waiting'); if (active || Date.now() % 10000 < 2600) pollNow(); }, 2500);
 function setBusy() { const b = $('send'); b.innerHTML = S.busy ? STOP_ICON : SEND_ICON; b.className = S.busy ? 'busy' : ''; b.title = S.busy ? 'Dừng (Esc)' : 'Gửi (Enter)'; b.setAttribute('aria-label', S.busy ? 'Dừng' : 'Gửi'); }
 setBusy();
-$('send').onclick = () => { if (S.busy) { abort = true; if (answer) { const f = answer; answer = null; $('ask').hidden = true; f('deny'); } } else send(); };
+$('send').onclick = () => { if (S.busy) { abort = true; if (S.ctl) S.ctl.abort(); if (answer) { const f = answer; answer = null; $('ask').hidden = true; f('deny'); } } else send(); };
 async function retry() {
   const c = current(); if (!c || S.busy) return;
   let i = c.messages.length - 1;
   while (i >= 0 && !(c.messages[i].role === 'user' && c.messages[i].content.some((b) => b.type === 'text'))) i--;
   if (i < 0) return;
-  const q = A.textOf(c.messages[i]); putChat({ ...c, messages: c.messages.slice(0, i) }); await send(q);
+  // câu trả lời cũ giữ thành phiên bản trước (‹ 1/2 › dưới câu hỏi)
+  const q = A.textOf(c.messages[i]); const imgs = imagesOf(c.messages[i]);
+  putChat({ ...CC.fork(c, i, []), updatedAt: Date.now() }); await send(q, { stay: true, images: imgs, keepInput: true });
 }
 
 // ---------- ô nhập, lệnh "/" ----------
@@ -696,6 +776,7 @@ input.addEventListener('keydown', (e) => {
     if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { pickSlash(slashSel); e.preventDefault(); return; }
     if (e.key === 'Escape') { closeSlash(); return; }
   }
+  if (e.key === 'Escape' && S.busy) { $('send').click(); return; }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
 input.addEventListener('paste', (e) => { for (const it of e.clipboardData?.items || []) if (it.type.startsWith('image/')) { addImage(it.getAsFile()); e.preventDefault(); } });

@@ -458,3 +458,29 @@ kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px
 .roles select{font-size:12px;padding:3px 6px;max-width:150px}
 .roles .row{display:flex;gap:6px;align-items:center;margin:8px 0;flex-wrap:wrap}
 .roles .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin:0 4px 1px 0;background:var(--line2)}.roles .dot.on{background:#2fa36b}
+
+/* Trả lời chạy chữ dần: con trỏ nhấp nháy cuối đoạn đang viết */
+.msg-ai.live>.md>:last-child:not(ol):not(ul):not(pre)::after,.msg-ai.live>.md>:is(ol,ul):last-child>li:last-child::after{content:"";display:inline-block;width:.5em;height:1em;margin-left:2px;vertical-align:-2px;background:currentColor;opacity:.55;animation:sc-caret 1s steps(2) infinite}
+@keyframes sc-caret{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.msg-ai.live>.md>:last-child:not(ol):not(ul):not(pre)::after,.msg-ai.live>.md>:is(ol,ul):last-child>li:last-child::after{animation:none}}
+
+/* Trò chuyện: sửa câu đã gửi, phiên bản ‹ 1/2 ›, rẽ nhánh, vạch đã nén (học ý tưởng LibreChat/LobeChat) */
+.urow .uacts{display:flex;align-items:center;gap:2px;font-size:12.5px;color:var(--mut);min-height:22px}
+.urow .uacts a{padding:2px 8px;border-radius:7px;cursor:pointer;color:var(--mut);text-decoration:none;opacity:0;transition:opacity .12s}
+.urow:hover .uacts a,.urow:focus-within .uacts a{opacity:1}
+.urow .uacts a:hover{background:var(--soft);color:var(--acc-t)}
+.vnav{display:inline-flex;align-items:center;gap:2px;font-variant-numeric:tabular-nums;margin-right:4px}
+.vnav button{border:0;background:none;padding:0 6px;font-size:15px;line-height:20px;color:var(--mut);cursor:pointer;border-radius:6px}
+.vnav button:hover:not(:disabled){background:var(--soft);color:var(--ink,inherit)}
+.vnav button:disabled{opacity:.35;cursor:default}
+.urow.editing{align-items:stretch}
+.uedit{align-self:flex-end;width:min(100%,640px);border:1px solid var(--line);border-radius:14px;padding:8px 10px;background:var(--bg,#fff)}
+.uedit textarea{width:100%;border:0;outline:0;resize:vertical;font:inherit;background:transparent;color:inherit;min-height:60px}
+.uedit .ueb{display:flex;align-items:center;gap:8px;justify-content:flex-end;font-size:12.5px}
+.uedit .ueb .mut{margin-right:auto}
+.msg-ai .actions.hov{opacity:0;transition:opacity .12s}
+.msg-ai:hover .actions.hov,.msg-ai:focus-within .actions.hov{opacity:1}
+.compacted{margin:6px 0 10px;font-size:12.5px;color:var(--mut);border-top:1px dashed var(--line);padding-top:6px}
+.compacted summary{cursor:pointer}
+.compacted .md{margin-top:6px;padding:8px 10px;background:var(--soft);border-radius:10px;font-size:13px;color:inherit}
+@media (hover:none){.urow .uacts a,.msg-ai .actions.hov{opacity:1}}

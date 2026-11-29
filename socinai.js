@@ -278,26 +278,81 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     }
     return cur && typeof cur.brief === 'string' ? cur.brief : '';
   }
-  async function llmChat(messages, tools, context, profile) {
+  /** Một lượt model trên máy (Ollama). onDelta: hỏi kiểu stream, báo từng đoạn chữ (trả lời chạy chữ dần). signal: người dùng bấm Dừng. */
+  async function llmChat(messages, tools, context, profile, onDelta, signal) {
     const c = llmCfg();
     try {
       await startOllama();
       const brief = await knowledgeBrief();
       const ctx = [brief ? 'Luật cốt lõi của Socin (phải theo):\n' + brief : '', context || ''].filter(Boolean).join('\n\n');
-      const r = await doFetch(`${AI.OLLAMA_URL}/api/chat`, { method: 'POST', body: JSON.stringify(AI.ollamaBody(c.model, messages, tools, ctx, profile === 'code' ? CodeCore.CODE_SYSTEM : profile === 'browser' ? BROWSER_SYSTEM : undefined)), signal: AbortSignal.timeout(180000) });
+      const body = AI.ollamaBody(c.model, messages, tools, ctx, profile === 'code' ? CodeCore.CODE_SYSTEM : profile === 'browser' ? BROWSER_SYSTEM : undefined);
+      const names = new Set(AI.localTools(tools).map((t) => t.name));
+      const sig = anySignal(signal, 180000);
+      if (onDelta) {
+        const r = await doFetch(`${AI.OLLAMA_URL}/api/chat`, { method: 'POST', body: JSON.stringify({ ...body, stream: true }), signal: sig });
+        if (!r.ok) { const d = await r.json().catch(() => ({})); return { ok: false, error: d.error || 'Ollama trả về ' + r.status }; }
+        const acc = AI.ollamaStreamAcc();
+        await readLines(r, (line) => { const t = acc.push(line); if (t) onDelta(t); });
+        return { ok: true, content: AI.fromOllama(acc.message(), names) };
+      }
+      const r = await doFetch(`${AI.OLLAMA_URL}/api/chat`, { method: 'POST', body: JSON.stringify(body), signal: sig });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) return { ok: false, error: d.error || 'Ollama trả về ' + r.status };
-      return { ok: true, content: AI.fromOllama(d.message, new Set(AI.localTools(tools).map((t) => t.name))) };
-    } catch (e) { return { ok: false, error: `Model trên máy chưa chạy được (${e.message}). Mở nút Model để cài Ollama và tải model.` }; }
+      return { ok: true, content: AI.fromOllama(d.message, names) };
+    } catch (e) {
+      if (signal && signal.aborted) return { ok: false, aborted: true, error: 'Đã dừng' };
+      return { ok: false, error: `Model trên máy chưa chạy được (${e.message}). Mở nút Model để cài Ollama và tải model.` };
+    }
+  }
+  /** Tín hiệu huỷ khi người dùng bấm Dừng hoặc quá thời gian (Node cũ chưa có AbortSignal.any thì tự ghép). */
+  function anySignal(signal, ms) {
+    const t = AbortSignal.timeout(ms); if (!signal) return t;
+    if (typeof AbortSignal.any === 'function') return AbortSignal.any([signal, t]);
+    const c = new AbortController(); const stop = () => c.abort();
+    signal.addEventListener('abort', stop, { once: true }); t.addEventListener('abort', stop, { once: true }); return c.signal;
+  }
+  /** Đọc thân trả lời theo từng dòng (NDJSON của Ollama, SSE của Socin). Có body dạng stream thì đọc dần, không thì đọc một lần. */
+  async function readLines(r, onLine) {
+    let buf = '';
+    const flush = (all) => { const lines = buf.split(/\r?\n/); buf = all ? '' : lines.pop(); for (const l of lines) if (l.trim()) onLine(l); };
+    if (r.body && typeof r.body.getReader === 'function') {
+      const reader = r.body.getReader(); const dec = new TextDecoder();
+      for (;;) { const { done, value } = await reader.read(); if (done) break; buf += dec.decode(value, { stream: true }); flush(false); }
+      buf += dec.decode(); flush(true);
+    } else { buf = await r.text(); flush(true); }
   }
 
-  /** Một lượt AI Socin (máy chủ chọn Claude/GPT/Gemini theo admin). fallback=true: nên chuyển sang model trên máy. */
-  async function socinAgent(b) {
+  /** Một lượt AI Socin (máy chủ chọn Claude/GPT/Gemini theo admin). fallback=true: nên chuyển sang model trên máy.
+   *  onDelta: xin máy chủ trả kiểu stream (SSE) và báo từng đoạn chữ; máy chủ Socin cũ trả JSON thì vẫn chạy như trước. */
+  async function socinAgent(b, onDelta, signal) {
     if (!socinLink()) return { status: 409, error: 'Chưa đăng nhập Socin', fallback: true };
+    const payload = { messages: AI.trimHistory(b.messages || []), tools: AI.pickTools(b.tools || [], b.messages || []), context: String(b.context || ''), ...(b.profile === 'code' ? { profile: 'code' } : {}) };
+    const timeout = b.profile === 'code' ? 200000 : 150000;
+    const done = (status, d) => {
+      if (status === 200 && d && Array.isArray(d.content)) return { ok: true, content: d.content, provider: d.provider, model: d.model, usage: d.usage };
+      return { ok: false, status, error: (d && (d.message || d.error)) || 'HTTP ' + status, fallback: !!(d && d.fallback) || status === 404 || status === 501 };
+    };
+    if (onDelta) {
+      const l = socinLink();
+      if (!/^https:\/\/[\w.-]+(:\d+)?$/.test(l.baseUrl) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(l.baseUrl)) return { ok: false, error: 'Địa chỉ Socin phải là https://…' };
+      let r;
+      try { r = await doFetch(l.baseUrl + '/api/integration/creator/ai/agent', { method: 'POST', headers: { authorization: 'Bearer ' + l.token, 'content-type': 'application/json', accept: 'text/event-stream' }, body: JSON.stringify({ ...payload, stream: true }), signal: anySignal(signal, timeout) }); }
+      catch (e) { if (signal && signal.aborted) return { ok: false, aborted: true, error: 'Đã dừng' }; return { ok: false, error: 'Không kết nối được Socin (mất mạng?)', fallback: true, offline: true }; }
+      if (!/event-stream/.test(r.headers && r.headers.get ? r.headers.get('content-type') || '' : '')) { let j = null; try { j = await r.json(); } catch {} return done(r.status, j); }
+      let last = null;
+      try {
+        await readLines(r, (line) => {
+          const m = /^data:\s?(.*)$/.exec(line); if (!m) return;
+          let ev; try { ev = JSON.parse(m[1]); } catch { return; }
+          if (ev && typeof ev.d === 'string') onDelta(ev.d); else if (ev && ev.done) last = ev;
+        });
+      } catch (e) { if (signal && signal.aborted) return { ok: false, aborted: true, error: 'Đã dừng' }; return { ok: false, error: 'Mất kết nối với Socin giữa chừng', fallback: true, offline: true }; }
+      if (!last) return { ok: false, error: 'AI Socin ngắt giữa chừng', fallback: true };
+      return last.ok ? done(200, last) : done(last.status || 502, last);
+    }
     try {
-      const x = await socin('POST', '/api/integration/creator/ai/agent', { messages: AI.trimHistory(b.messages || []), tools: AI.pickTools(b.tools || [], b.messages || []), context: String(b.context || ''), ...(b.profile === 'code' ? { profile: 'code' } : {}) }, b.profile === 'code' ? 200000 : 150000);
-      if (x.status === 200 && x.data && Array.isArray(x.data.content)) return { ok: true, content: x.data.content, provider: x.data.provider, model: x.data.model, usage: x.data.usage };
-      return { ok: false, status: x.status, error: (x.data && (x.data.message || x.data.error)) || 'HTTP ' + x.status, fallback: !!(x.data && x.data.fallback) || x.status === 404 || x.status === 501 };
+      const x = await socin('POST', '/api/integration/creator/ai/agent', payload, timeout);
+      return done(x.status, x.data);
     } catch (e) { return { ok: false, error: e.message, fallback: true, offline: !!e.offline }; }
   }
   /** Có tới được máy chủ Socin không (kiểm tra mạng nhanh, 3 giây). */
@@ -398,6 +453,16 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
 
   // ---------- HTTP ----------
   const MAXB = 12 * 1024 * 1024;
+  /** Trả lời chạy chữ dần cho trình duyệt: NDJSON, mỗi dòng {d:"đoạn chữ"}, dòng cuối {done:true, ...kết quả}. Trình duyệt đóng kết nối (bấm Dừng) thì huỷ yêu cầu tới model. */
+  async function streamOut(req, res, run) {
+    const ctl = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) ctl.abort(); });
+    res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' });
+    const w = (o) => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(o) + '\n'); };
+    let r;
+    try { r = await run((t) => w({ d: t }), ctl.signal); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+    w({ done: true, ...r }); res.end();
+  }
   const bigBody = (req) => new Promise((resolve, reject) => { let n = 0; const parts = []; req.on('data', (d) => { n += d.length; if (n > MAXB) { reject(Object.assign(new Error('Gói gửi quá lớn'), { code: 413 })); req.destroy(); } else parts.push(d); }); req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(parts).toString('utf8') || '{}')); } catch { resolve({}); } }); });
 
   async function handleMcp(req, res) {
@@ -442,7 +507,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
         return json(res, 200, { ok: true, user: d.user || null }), true;
       }
       if (r === 'plugins') return json(res, 200, { ...(await catalog()), servers: mcp.list() }), true;
-      if (r === 'socin' && post) return json(res, 200, await socinAgent(await bigBody(req))), true;
+      if (r === 'socin' && post) { const b = await bigBody(req); if (b.stream) return streamOut(req, res, (onDelta, signal) => socinAgent(b, onDelta, signal)), true; return json(res, 200, await socinAgent(b)), true; }
       // thư viện skill + lệnh MCP theo sản phẩm (màn Skill & MCP)
       if (r === 'library' && !post) return json(res, 200, await library(u.searchParams.get('refresh') === '1')), true;
       if (r === 'library/toggle' && post) {
@@ -464,7 +529,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
       if (r === 'llm/install' && post) { installOllama(); return json(res, 200, await llmStatus()), true; }
       if (r === 'llm/start' && post) { await startOllama(); return json(res, 200, await llmStatus()), true; }
       if (r === 'llm/pull' && post) { const b = await body(req); await pull(AI.cleanLlmConfig({ model: b.model || llmCfg().model }).model); return json(res, 200, await llmStatus()), true; }
-      if (r === 'llm/chat' && post) { const b = await bigBody(req); return json(res, 200, await llmChat(b.messages || [], b.tools || [], String(b.context || ''), b.profile === 'code' ? 'code' : '')), true; }
+      if (r === 'llm/chat' && post) { const b = await bigBody(req); const prof = b.profile === 'code' ? 'code' : ''; if (b.stream) return streamOut(req, res, (onDelta, signal) => llmChat(b.messages || [], b.tools || [], String(b.context || ''), prof, onDelta, signal)), true; return json(res, 200, await llmChat(b.messages || [], b.tools || [], String(b.context || ''), prof)), true; }
       // máy chủ MCP khác
       if (r === 'mcp/servers' && !post) return json(res, 200, { servers: mcp.list() }), true;
       if (r === 'mcp/servers' && post) { const b = await body(req); return json(res, 200, { server: mcp.save(b) }), true; }

@@ -300,6 +300,43 @@ Quy tắc:
     for (const c of calls) out.push({ type: 'tool_use', id: `lc_${Date.now().toString(36)}_${(n++).toString(36)}`, name: c.name, input: c.input });
     return out;
   }
+  /** Gom các dòng NDJSON của Ollama khi stream: push(dòng) trả đoạn chữ mới (để hiện chạy dần), message() trả tin nhắn đủ để đưa vào fromOllama. */
+  function ollamaStreamAcc() {
+    let content = ''; const tool_calls = [];
+    return {
+      push(line) {
+        let j; try { j = JSON.parse(line); } catch { return ''; }
+        if (j && j.error) throw new Error(String(j.error));
+        const m = j && j.message; if (!m) return '';
+        if (Array.isArray(m.tool_calls)) tool_calls.push(...m.tool_calls);
+        const t = typeof m.content === 'string' ? m.content : '';
+        content += t; return t;
+      },
+      message() { return { role: 'assistant', content, tool_calls }; },
+    };
+  }
+  /** Chữ đang chạy có nên hiện không: model nhỏ đôi khi viết lệnh dạng JSON trong chữ, hoặc đang ở trong thẻ <think>, thì ẩn. */
+  function liveVisible(text) {
+    const t = String(text || '').replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim();
+    if (!t || /^(```(json)?\s*)?\{/.test(t)) return '';
+    return t;
+  }
+
+  /** Trình duyệt gọi API của Studio kiểu chạy chữ dần (NDJSON: {d} từng đoạn, dòng cuối {done:true,...}).
+   *  Máy chủ Studio cũ trả JSON thì đọc như thường. Trả kết quả cuối (không có trường done). */
+  async function streamPost(p, data, onDelta, signal, fetchFn) {
+    const f = fetchFn || fetch;
+    const r = await f(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...data, stream: true }), signal });
+    const ct = (r.headers && r.headers.get && r.headers.get('content-type')) || '';
+    if (!/ndjson/.test(ct) || !r.body) { let j = {}; try { j = await r.json(); } catch {} if (!r.ok && !('ok' in j)) throw new Error(j.error || 'HTTP ' + r.status); return j; }
+    const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = ''; let last = null;
+    const line = (l) => { if (!l.trim()) return; let o; try { o = JSON.parse(l); } catch { return; } if (typeof o.d === 'string') onDelta(o.d); else if (o.done) last = o; };
+    for (;;) { const { done, value } = await reader.read(); if (done) break; buf += dec.decode(value, { stream: true }); const ls = buf.split('\n'); buf = ls.pop(); ls.forEach(line); }
+    line(buf + dec.decode());
+    if (!last) throw new Error('Mất kết nối giữa chừng');
+    const { done: _d, ...rest } = last; return rest;
+  }
+
   /** system: lời nhắc hệ thống khác (Socin Code); mặc định trợ lý Socin AI. */
   function ollamaBody(model, messages, tools, context, system) {
     return {
@@ -312,6 +349,11 @@ Quy tắc:
 
   // ---------- Lưu trữ ----------
   const MAX_CHATS = 200, IMAGES_PER_CHAT = 4;
+  /** Lõi hội thoại (convcore.js): Node thì require, trình duyệt thì biến toàn cục ConvCore. */
+  function convCore() {
+    if (typeof self !== 'undefined' && self.ConvCore) return self.ConvCore;
+    try { return typeof require === 'function' ? require('./convcore.js') : null; } catch { return null; }
+  }
   function cleanChats(raw) {
     if (!Array.isArray(raw)) return [];
     return raw.filter((c) => isObj(c) && typeof c.id === 'string' && typeof c.title === 'string' && Array.isArray(c.messages))
@@ -324,7 +366,15 @@ Quy tắc:
           if (b.type === 'tool_result') return { ...b, content: (b.content || []).map((x) => (x.type === 'image' && keep-- <= 0 ? { type: 'text', text: '[ảnh]' } : x)) };
           return b;
         }) })).reverse();
-        return { id: c.id.slice(0, 40), title: c.title.slice(0, 120), updatedAt: Number(c.updatedAt) || 0, ...(c.projectId ? { projectId: String(c.projectId).slice(0, 40) } : {}), ...(c.pinned ? { pinned: true } : {}), messages: messages.slice(-400) };
+        // phiên bản câu hỏi, bản tóm tắt (nén) gắn theo vị trí tin: cắt bớt tin cũ thì dời vị trí theo
+        const cut = Math.max(0, messages.length - 400); const kept = messages.slice(cut);
+        const CC = convCore(); const ext = {};
+        if (CC && cut === 0) {
+          const forks = CC.cleanForks(c.forks, kept.length); if (forks.length) ext.forks = forks;
+          const compact = CC.cleanCompact(c.compact, kept.length); if (compact) ext.compact = compact;
+        }
+        if (c.branchOf && typeof c.branchOf.id === 'string') ext.branchOf = { id: c.branchOf.id.slice(0, 40), at: Number(c.branchOf.at) || 0 };
+        return { id: c.id.slice(0, 40), title: c.title.slice(0, 120), updatedAt: Number(c.updatedAt) || 0, ...(c.projectId ? { projectId: String(c.projectId).slice(0, 40) } : {}), ...(c.pinned ? { pinned: true } : {}), messages: kept, ...ext };
       });
   }
   function cleanProjects(raw) {
@@ -352,5 +402,5 @@ Quy tắc:
   }
 
   return { LIMITS, SYSTEM, MODES, pickTools, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn,
-    LOCAL_MODELS, DEFAULT_LOCAL_MODEL, OLLAMA_URL, LOCAL_NUM_CTX, cleanLlmConfig, localTools, toOllama, fromOllama, ollamaBody, cleanChats, cleanProjects, contextText };
+    LOCAL_MODELS, DEFAULT_LOCAL_MODEL, OLLAMA_URL, LOCAL_NUM_CTX, cleanLlmConfig, localTools, toOllama, fromOllama, ollamaBody, ollamaStreamAcc, liveVisible, streamPost, cleanChats, cleanProjects, contextText };
 });
