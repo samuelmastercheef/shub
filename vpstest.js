@@ -116,6 +116,9 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
   // ---- Docker ----
   const dk = await P('docker/list', { server: 'test' });
   ok(dk.ok && dk.containers.length === 2 && dk.images.length === 1 && dk.volumes.length === 1, 'docker: liệt kê container/image/volume');
+  const dc = await P('docker/check', { server: 'test' });
+  ok(dc.ok && !!dc.docker && typeof dc.memMB === 'number' && 'needSwap' in dc, 'docker: kiểm tra Docker/Compose trên VPS');
+  const st0 = await P('status', { server: 'test' }); ok(st0.ok && st0.kv.DOCKER && !st0.kv.NODOCKER, 'trạng thái: có Docker');
   o = await runJob('docker/act', { server: 'test', act: 'restart', id: 'web' }); ok(/restart web/.test(o), 'docker: restart container');
   r = await P('docker/act', { server: 'test', act: 'restart', id: 'web; rm -rf /' }); ok(!!r.error, 'docker: từ chối id nguy hiểm');
   r = await P('docker/act', { server: 'test', act: 'bash', id: 'web' }); ok(!!r.error, 'docker: từ chối thao tác lạ');

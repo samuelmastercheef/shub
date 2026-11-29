@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { shQ, exportsOf, PRE } = require('./vps-common');
+const DKI = require('./vps-docker');
 
 const BK_NAME = /^\d{8}-\d{6}_[\w-]{1,30}\.tar\.gz$/;
 const SAFE = /^[\w.-]{1,128}$/;
@@ -255,6 +256,16 @@ module.exports = function ext(c) {
         const sec = {}; let cur = null; r.out.split('\n').forEach((l) => { if (l.startsWith('@@')) { cur = l.slice(2); sec[cur] = []; } else if (cur && l.trim()) sec[cur].push(l); });
         const jl = (a) => (a || []).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
         return json(res, 200, { ok: r.code === 0 || !!sec.containers, containers: jl(sec.containers), stats: jl(sec.stats), images: jl(sec.images), dangling: Number((sec.dangling || ['0'])[0]) || 0, volumes: jl(sec.volumes), df: jl(sec.df), raw: sec.containers && !jl(sec.containers).length ? sec.containers.join('\n') : '' }), true;
+      }
+      if (route === 'docker/check') {
+        const r = await ssh(s, DKI.CHECK, () => {}, 45000);
+        const kv = DKI.parseKV(r.out);
+        if (!kv.ARCH) return json(res, 200, { ok: false, error: r.out.trim().slice(-400) || 'Không kết nối được VPS' }), true;
+        return json(res, 200, { ok: true, ...DKI.summarize(kv) }), true;
+      }
+      if (route === 'docker/install') {
+        const script = DKI.installScript(s, { swap: !!b.swap, group: b.group !== false });
+        return json(res, 200, { id: startJob((e) => ssh(s, script, e, 1200000)) }), true;
       }
       if (route === 'docker/act') {
         const act = String(b.act || '');
