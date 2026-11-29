@@ -172,3 +172,8 @@ textarea.artcode{width:100%;height:calc(100vh - 250px);resize:vertical}
 .srcs a{display:inline-flex;gap:6px;align-items:center;font-size:12px;padding:3px 9px 3px 4px;border-radius:999px;border:1px solid var(--line,rgba(127,127,127,.25));text-decoration:none;color:inherit;max-width:220px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .srcs a b{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:50%;background:#0B7F8F;color:#fff;font-size:11px}
 .srcs a:hover{border-color:#0B7F8F}
+/* chế độ duyệt từng lệnh */
+.pop .it select.pol{margin-left:auto;font-size:11.5px;padding:2px 6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);width:auto}
+.pop .it select.pol.always{border-color:var(--acc);color:var(--acc)}.pop .it select.pol.deny{border-color:var(--bad,#c0392b);color:var(--bad,#c0392b)}
+.pop .it.off code{text-decoration:line-through;opacity:.6}
+.pop .err{color:var(--bad,#c0392b);margin:0}

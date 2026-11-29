@@ -77,7 +77,9 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
     const def = (await toolDefs()).find((t) => t.name === name);
     if (!def) return { text: `Không có lệnh "${name}" trên máy này`, isError: true };
     if (!AI.allowedBy(mode, def.access)) return { text: `${who} đang để quyền "${FC.MODES[mode]}", lệnh ${name} chưa được phép.`, isError: true };
-    if (AI.needsAsk(def.access)) {
+    const pol = AI.decide(def, typeof ai.policies === 'function' ? ai.policies() : {});
+    if (pol === 'deny') return { text: `Người dùng đã chặn lệnh "${name}".`, isError: true };
+    if (pol === 'ask') {
       const d = await waitFor(run, { kind: 'tool', stepId: step.id, title: `${who} muốn chạy: ${def.title || name}`, detail: `${name} ${JSON.stringify(args)}`, paid: def.access === 'paid' });
       if (d !== 'ok') return { text: 'Người dùng đã từ chối lệnh này.', isError: true };
     }

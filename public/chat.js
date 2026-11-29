@@ -52,7 +52,11 @@ function md(src) {
 }
 
 // ---------- tải dữ liệu ----------
-async function loadTools() { try { S.tools = (await api('GET', '/api/ai/tools')).tools || []; } catch { S.tools = []; } await loadAgents(); }
+async function loadTools() { try { const r = await api('GET', '/api/ai/tools'); S.tools = r.tools || []; S.policies = r.policies || {}; } catch { S.tools = []; } await loadAgents(); }
+/** Đặt chế độ duyệt cho một lệnh (ask · always · deny), lưu ở máy. */
+async function setPolicy(name, policy) {
+  try { const r = await api('POST', '/api/ai/policy', { name, policy }); S.policies = r.policies || {}; return true; } catch (e) { S.policyErr = e.message; return false; }
+}
 async function loadAgents() { try { S.agents = (await api('GET', '/api/flow/agents')).agents || []; } catch { S.agents = S.agents || []; } return S.agents; }
 async function loadApps() { try { S.apps = (await api('GET', '/api/apps')).apps || []; } catch { S.apps = []; } }
 async function loadAccount() { try { S.account = await api('GET', '/api/ai/account'); } catch { S.account = { linked: false }; } renderAcct(); renderEngine(); }
@@ -484,25 +488,27 @@ async function showContext() {
     <div class="bar"><i style="width:${pct}%"></i></div>
     <details><summary>Xem đúng văn bản trợ lý nhận (${budget() === 'small' ? 'bản gọn cho model trên máy' : 'bản đầy đủ'})</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--soft);border-radius:8px;padding:8px;max-height:46vh;overflow:auto;margin:8px 0 0">${esc(ctx)}</pre></details>
     <button class="ghost sm" id="ctxEdit">${p0 ? 'Sửa hướng dẫn, trí nhớ, tệp của dự án' : 'Mở Dự án'}</button>
-    ${c && c.messages.length ? `<p class="lbl" style="margin-top:14px">Hội thoại</p><ul class="ctxsum"><li>Tin nhắn<span>${c.messages.length}</span></li><li>Đã nén<span>${c.compact ? `${c.compact.cut} tin cũ → tóm tắt` : 'chưa'}</span></li></ul>
+    ${c && c.messages.length ? `<p class="lbl" style="margin-top:14px">Hội thoại</p><ul class="ctxsum"><li>Tin nhắn<span>${c.messages.length}</span></li><li>Đã nén<span>${c.compact ? `${c.compact.cut} tin cũ → tóm tắt` : 'chưa'}</span></li>${(c.grants || []).length ? `<li>Cho phép trong cuộc này<span>${c.grants.map(esc).join(', ')} <a href="#" id="ctxGrants">bỏ</a></span></li>` : ''}</ul>
     <p class="mut" style="font-size:12.5px;margin:4px 0 8px">Hội thoại dài sẽ tự nén: phần cũ được tóm tắt để model đọc nhanh và đỡ token, màn hình vẫn giữ đủ.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ghost sm" id="ctxCompact" ${S.busy || c.messages.length < 6 ? 'disabled' : ''}>Nén ngay</button>${c.compact ? '<button class="ghost sm" id="ctxUncompact">Bỏ nén</button>' : ''}</div><p class="mut" id="ctxCmsg" style="font-size:12.5px"></p>` : ''}`;
   $('ctxProj').onchange = (e) => { const v = e.target.value || null; const ch = current(); if (ch) { ch.projectId = v; putChat({ ...ch }); } S.projectId = v; store.set('sc.project', v); renderHead(); showContext(); };
   $('ctxEdit').onclick = () => { const v = $('ctxProj').value; go('projects', v || undefined); };
   const cb = $('ctxCompact'); if (cb) cb.onclick = async () => { cb.disabled = true; $('ctxCmsg').textContent = 'Đang nén…'; const r = await compactChat(c.id, true); $('ctxCmsg').textContent = r && r.compressed ? `Đã nén, bớt khoảng ${(r.saved || 0).toLocaleString('vi-VN')} token mỗi lượt.` : 'Chưa nén được: hội thoại còn ngắn.'; renderMsgs(); setTimeout(showContext, 1200); };
+  const gb = $('ctxGrants'); if (gb) gb.onclick = (e) => { e.preventDefault(); const ch = current(); if (ch) { putChat({ ...ch, grants: [] }); showContext(); } };
   const ub = $('ctxUncompact'); if (ub) ub.onclick = () => { const ch = current(); if (ch) { putChat({ ...ch, compact: null }); renderMsgs(); showContext(); } };
 }
 
 // ---------- quyền và lệnh ----------
-const always = new Map();
+// Mỗi lệnh lớn có chế độ duyệt: Hỏi mỗi lần (mặc định) · Luôn cho phép (lưu ở máy) · Chặn. "Cho phép trong cuộc này" lưu vào cuộc trò chuyện (grants).
 let answer = null;
 function askPermission(def, input) {
   return new Promise((resolve) => {
     answer = resolve;
-    const paid = def.access === 'paid';
+    const paid = def.access === 'paid'; const more = A.canAlways(def);
     $('ask').hidden = false;
     $('ask').innerHTML = `<b>${def.noAlways ? esc(def.title) : `Socin AI muốn ${paid ? 'chạy lệnh tốn phí' : 'thực hiện thay đổi quan trọng'}: ${esc(def.title || def.name)}`}</b><code>${esc(def.name)} ${esc(typeof input === 'string' ? input : JSON.stringify(input))}</code>
-      <div class="row"><button class="cta sm" data-v="once">Cho phép</button>${paid || def.noAlways ? '' : '<button class="ghost sm" data-v="always">Luôn cho phép trong cuộc này</button>'}<button class="ghost sm" data-v="deny">Từ chối</button></div>`;
+      <div class="row"><button class="cta sm" data-v="once">Cho phép</button>${more ? '<button class="ghost sm" data-v="chat">Cho phép trong cuộc này</button><button class="ghost sm" data-v="always" title="Lưu ở máy này, đổi lại ở bảng lệnh">Luôn cho phép lệnh này</button>' : ''}<button class="ghost sm" data-v="deny">Từ chối</button>${def.noAlways ? '' : '<button class="ghost sm" data-v="block" title="Không hỏi nữa, model sẽ được báo là lệnh bị chặn">Chặn lệnh này</button>'}</div>
+      ${paid ? '<p class="mut sm">Lệnh tốn phí luôn hỏi trước.</p>' : ''}`;
     $('ask').querySelectorAll('button').forEach((b) => { b.onclick = () => { $('ask').hidden = true; const f = answer; answer = null; f && f(b.dataset.v); }; });
   });
 }
@@ -510,16 +516,17 @@ async function runTool(chatId, name, input) {
   const def = toolDef(name);
   if (!def) return { text: `Không có lệnh "${name}"`, isError: true };
   if (!A.allowedBy(S.mode, def.access)) return { text: `Trợ lý đang để quyền "${A.MODES[S.mode]}", lệnh ${name} chưa được phép. Nhờ người dùng đổi ô "Quyền" dưới khung chat.`, isError: true };
-  let confirmed = false;
-  if (A.needsAsk(def.access)) {
-    const set0 = always.get(chatId);
-    if (def.access === 'files' && !def.noAlways && set0 && set0.has(name)) confirmed = true;
-    else {
-      const v = await askPermission(def, input);
-      if (v === 'deny') return { text: 'Người dùng đã từ chối lệnh này.', isError: true };
-      if (v === 'always') always.set(chatId, new Set([...(set0 || []), name]));
-      confirmed = true;
-    }
+  const ch0 = S.chats.find((x) => x.id === chatId);
+  const d = A.decide(def, S.policies, ch0 && ch0.grants);
+  if (d === 'deny') return { text: `Người dùng đã chặn lệnh "${name}". Đừng gọi lại, hãy làm cách khác hoặc hỏi người dùng.`, isError: true };
+  let confirmed = d === 'run';
+  if (d === 'ask') {
+    const v = await askPermission(def, input);
+    if (v === 'deny') return { text: 'Người dùng đã từ chối lệnh này.', isError: true };
+    if (v === 'block') { await setPolicy(name, 'deny'); return { text: `Người dùng đã chặn lệnh "${name}". Đừng gọi lại.`, isError: true }; }
+    if (v === 'always') await setPolicy(name, 'always');
+    if (v === 'chat') { const ch = S.chats.find((x) => x.id === chatId); if (ch) putChat({ ...ch, grants: [...new Set([...(ch.grants || []), name])] }); }
+    confirmed = true;
   }
   S.running = def.title || name; renderMsgs();
   try {
@@ -796,10 +803,16 @@ $('toolsBtn').onclick = () => { if (!$('toolPop').hidden) { $('toolPop').hidden 
 function renderToolPop(q) {
   const k = A.norm(q); const groups = {};
   for (const t of S.tools) if (!k || A.norm(t.name + ' ' + t.title + ' ' + t.description).includes(k)) (groups[groupOf(t)] = groups[groupOf(t)] || []).push(t);
+  const pol = S.policies || {}; const nPol = Object.keys(pol).length;
+  const sel = (t) => { const v = pol[t.name] || 'ask'; const opts = A.canAlways(t) ? ['ask', 'always', 'deny'] : ['ask', 'deny'];
+    return `<select class="pol ${v}" data-n="${esc(t.name)}" title="Chế độ duyệt lệnh này">${opts.map((o) => `<option value="${o}"${o === v ? ' selected' : ''}>${o === 'ask' && !A.needsAsk(t.access) ? 'Cho chạy' : A.POLICIES[o]}</option>`).join('')}</select>`; };
   $('toolPop').hidden = false;
-  $('toolPop').innerHTML = `<input id="tpq" placeholder="Tìm lệnh (${S.tools.length})" value="${esc(q)}">${Object.entries(groups).map(([g, ts]) => `<h4>${esc(g)}</h4>${ts.map((t) => `<div class="it" data-n="${esc(t.name)}"><code>/${esc(t.name)}</code><span class="mut">${esc(t.title || '')}</span>${A.needsAsk(t.access) ? `<span class="acc ${t.access}">hỏi trước</span>` : ''}</div>`).join('')}`).join('') || '<p class="mut">Không có lệnh</p>'}<p class="mut sm">Thêm lệnh bằng cách cài plugin ở mục Plugin &amp; kết nối.</p>`;
+  $('toolPop').innerHTML = `<input id="tpq" placeholder="Tìm lệnh (${S.tools.length})" value="${esc(q)}">${S.policyErr ? `<p class="err sm">${esc(S.policyErr)}</p>` : ''}${Object.entries(groups).map(([g, ts]) => `<h4>${esc(g)}</h4>${ts.map((t) => `<div class="it${pol[t.name] === 'deny' ? ' off' : ''}" data-n="${esc(t.name)}"><code>/${esc(t.name)}</code><span class="mut">${esc(t.title || '')}</span>${A.needsAsk(t.access) ? `<span class="acc ${t.access}">${t.access === 'paid' ? 'tốn phí' : 'lớn'}</span>` : ''}${sel(t)}</div>`).join('')}`).join('') || '<p class="mut">Không có lệnh</p>'}<p class="mut sm">Ô bên phải mỗi lệnh: <b>Hỏi mỗi lần</b>, <b>Luôn cho phép</b> (lưu ở máy) hoặc <b>Chặn</b>. Lệnh tốn phí luôn hỏi.${nPol ? ` <a href="#" id="polReset">Đặt lại ${nPol} lệnh về mặc định</a>` : ''} Thêm lệnh bằng cách cài plugin ở mục Plugin &amp; kết nối.</p>`;
+  S.policyErr = '';
   const qi = $('tpq'); qi.oninput = () => { renderToolPop(qi.value); const n = $('tpq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
-  $('toolPop').querySelectorAll('.it').forEach((el) => { el.onclick = () => { input.value = '/' + el.dataset.n + ' '; $('toolPop').hidden = true; input.focus(); autosize(); }; });
+  $('toolPop').querySelectorAll('.it').forEach((el) => { el.onclick = (e) => { if (e.target.closest('select')) return; input.value = '/' + el.dataset.n + ' '; $('toolPop').hidden = true; input.focus(); autosize(); }; });
+  $('toolPop').querySelectorAll('select.pol').forEach((el) => { el.onclick = (e) => e.stopPropagation(); el.onchange = async () => { await setPolicy(el.dataset.n, el.value); renderToolPop($('tpq').value); }; });
+  const rs = $('polReset'); if (rs) rs.onclick = async (e) => { e.preventDefault(); try { S.policies = (await api('POST', '/api/ai/policy', { reset: true })).policies || {}; } catch (er) { S.policyErr = er.message; } renderToolPop($('tpq').value); };
 }
 
 // ---------- nút Model ----------
