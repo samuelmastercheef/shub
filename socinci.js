@@ -290,6 +290,9 @@ module.exports = function init({ WS, cfg, json, body }) {
   // ---------- Chạy ----------
   const SKIP_ACTIONS = /^(actions\/(cache|upload-artifact|download-artifact|github-script|labeler|stale|configure-pages|upload-pages-artifact|deploy-pages)|docker\/|softprops\/|peaceiris\/|codecov\/|github\/codeql-action)/i;
   const SETUP_ACTIONS = /^(actions\/setup-(node|python|go|java|dotnet)|pnpm\/action-setup|oven-sh\/setup-bun|subosito\/flutter-action|dtolnay\/rust-toolchain|ruby\/setup-ruby|denoland\/setup-deno|astral-sh\/setup-uv)/i;
+  // bước phát hành/triển khai: mặc định không chạy (CI chỉ kiểm tra), bật riêng từng repo bằng "Cho chạy bước phát hành"
+  const PUBLISH_NAME = /(release|publish|deploy|phát hành|triển khai|đăng lên|upload|tải lên|push image|đẩy lên)/i;
+  const PUBLISH_RUN = /(\bgh\s+release\b|\bnpm\s+publish\b|\byarn\s+(npm\s+)?publish\b|\bpnpm\s+publish\b|\bdocker\s+push\b|\bgit\s+push\b|\btwine\s+upload\b|\bcargo\s+publish\b|\bfastlane\b|\baltool\b|\bnotarytool\s+submit\b|\bvercel\b.*--prod|\bnetlify\s+deploy\b|\bwrangler\s+(deploy|publish)\b|\bfirebase\s+deploy\b|\bflyctl\s+deploy\b|\bgsutil\s+(cp|rsync)\b|\baws\s+s3\s+(cp|sync)\b|\brsync\b.*@|\bscp\b|\bssh\s+\S+@|uploads\.github\.com|\/releases\b)/i;
   const LINUX_ONLY = /(^|[;&|\s(])(sudo\s+)?(apt-get|apt|yum|dnf|apk)\s+(update|install|upgrade|add)\b/;
   function parseKV(file) {
     // định dạng GITHUB_ENV / GITHUB_OUTPUT: KEY=value hoặc KEY<<EOF ... EOF
@@ -368,6 +371,8 @@ module.exports = function init({ WS, cfg, json, body }) {
       if (!ok) { log(`\n[Socin CI] ── ${pj.name}: bỏ qua (điều kiện if không đạt)\n`); finish('skipped', 'điều kiện if không đạt'); continue; }
       let runsOn = ''; try { runsOn = [].concat(j['runs-on'] || '').map((x) => evalStr(x, ctx)).join(' ').toLowerCase(); } catch {}
       if (/windows/.test(runsOn) && RUNNER_OS !== 'Windows') { log(`\n[Socin CI] ── ${pj.name}: bỏ qua (cần máy Windows: ${runsOn})\n`); finish('skipped', 'cần máy Windows'); continue; }
+      // runner tự host có nhãn hệ điều hành khác máy này (vd [self-hosted, linux] trên Mac): bỏ qua, đó là việc của máy kia
+      if (/self-hosted/.test(runsOn) && ((/\blinux\b/.test(runsOn) && RUNNER_OS !== 'Linux') || (/\bmacos\b/.test(runsOn) && RUNNER_OS !== 'macOS'))) { log(`\n[Socin CI] ── ${pj.name}: bỏ qua (job dành cho runner tự host khác: ${runsOn})\n`); finish('skipped', `dành cho runner tự host ${runsOn}`); continue; }
       if (/macos/.test(runsOn) && RUNNER_OS !== 'macOS') { log(`\n[Socin CI] ── ${pj.name}: bỏ qua (cần máy Mac: ${runsOn})\n`); finish('skipped', 'cần máy Mac'); continue; }
       if (/(ubuntu|linux)/.test(runsOn) && RUNNER_OS !== 'Linux') jr.note = `job viết cho ${runsOn}, chạy trên ${RUNNER_OS}`;
       log(`\n[Socin CI] ══ Job: ${pj.name}${pj.wfFile ? ` (${pj.wfFile})` : ''}${jr.note ? ' · ' + jr.note : ''}\n`);
@@ -409,6 +414,7 @@ module.exports = function init({ WS, cfg, json, body }) {
           cwd = wd ? path.resolve(dir, evalStr(wd, sctx)) : dir;
         } catch (e) { log(`[Socin CI] ${sname}: biểu thức lỗi (${e.message})\n`); stepDone('failure', 'biểu thức lỗi: ' + e.message); jobStatus = 'failure'; failedAt = failedAt || sname; continue; }
         if (!cwd.startsWith(dir)) { stepDone('failure', 'working-directory ra ngoài repo'); jobStatus = 'failure'; failedAt = failedAt || sname; continue; }
+        if (!rs.allowPublish && (PUBLISH_RUN.test(script) || PUBLISH_NAME.test(sname))) { log(`[Socin CI] ▸ ${sname}: bỏ qua (bước phát hành/triển khai, Socin CI chỉ kiểm tra; bật "Cho chạy bước phát hành" ở ⚙ repo nếu muốn)\n`); stepDone('skipped', 'bước phát hành, chưa cho phép'); continue; }
         if (RUNNER_OS !== 'Linux' && LINUX_ONLY.test(script)) { log(`[Socin CI] ▸ ${sname}: bỏ qua (lệnh cài gói của Linux, trên ${RUNNER_OS} hãy cài sẵn bằng tay)\n`); stepDone('skipped', 'lệnh cài gói của Linux'); continue; }
         let argv; const sf = path.join(tmp, `step${r.jobs.length}_${si}`);
         if (!shell) { fs.writeFileSync(sf + '.sh', script); argv = ['bash', '-e', sf + '.sh']; }
@@ -418,6 +424,11 @@ module.exports = function init({ WS, cfg, json, body }) {
         else { log(`[Socin CI] ▸ ${sname}: bỏ qua (shell ${shell} chưa hỗ trợ trên máy này)\n`); stepDone('skipped', `shell ${shell}`); continue; }
         for (const k of Object.values(files)) try { fs.writeFileSync(k, ''); } catch {}
         const env = { ...process.env, ...ctx.env, ...dynEnv, ...stepEnv, CI: 'true', GITHUB_SHA: r.sha, GITHUB_REF: github.ref, GITHUB_REF_NAME: github.ref_name, GITHUB_HEAD_REF: github.head_ref, GITHUB_BASE_REF: github.base_ref, GITHUB_REPOSITORY: r.full, GITHUB_REPOSITORY_OWNER: github.repository_owner, GITHUB_EVENT_NAME: github.event_name, GITHUB_WORKSPACE: dir, GITHUB_JOB: pj.id, GITHUB_RUN_ID: r.id, GITHUB_SERVER_URL: 'https://github.com', RUNNER_OS, RUNNER_TEMP: tmp, SOCIN_CI: '1', ...files };
+        // không cho lệnh của repo dùng đăng nhập GitHub có sẵn trên máy (gh CLI, git credential) khi chưa cho phép phát hành
+        if (!rs.allowPublish) {
+          env.GH_CONFIG_DIR = path.join(tmp, 'gh-empty'); fs.mkdirSync(env.GH_CONFIG_DIR, { recursive: true });
+          const n = Number(env.GIT_CONFIG_COUNT) || 0; env[`GIT_CONFIG_KEY_${n}`] = 'credential.helper'; env[`GIT_CONFIG_VALUE_${n}`] = ''; env.GIT_CONFIG_COUNT = String(n + 1); env.GIT_TERMINAL_PROMPT = '0';
+        }
         // token GitHub của Socin Studio không lọt vào lệnh của repo (workflow cần thì nhập ở secrets)
         if (process.env.GITHUB_TOKEN && env.GITHUB_TOKEN === process.env.GITHUB_TOKEN) delete env.GITHUB_TOKEN;
         if (process.env.GH_TOKEN && env.GH_TOKEN === process.env.GH_TOKEN) delete env.GH_TOKEN;
@@ -546,7 +557,7 @@ module.exports = function init({ WS, cfg, json, body }) {
       ok: true, enabled: !!s.enabled, intervalSec: s.intervalSec, concurrency: s.concurrency, allBranches: !!s.allBranches, buildPRs: !!s.buildPRs, forkPRs: !!s.forkPRs, timeoutMinutes: s.timeoutMinutes, context: s.context, targetUrl: s.targetUrl || '',
       host: os.hostname(), os: RUNNER_OS, accounts: acc, hasToken: acc.length > 0, rate, lastPoll: S.lastPoll, nextPoll: S.nextPoll, polling: S.polling, lastError: S.lastError || repoErr || (repoCache.errs || []).join(' · '),
       queue: queue.length, running: [...active.values()].map((a) => brief(a.run)),
-      repos: repos.map((r) => { const o = s.repos[r.full] || {}; return { full: r.full, acct: r.acct, private: r.private, archived: r.archived, fork: r.fork, branch: r.branch, pushed: r.pushed, on: repoOn(r, s), commands: o.commands || '', onlyJobs: o.onlyJobs || '', vars: o.vars || {}, secretNames: Object.keys(sec.repos[r.full] || {}), last: last[r.full] || null }; }),
+      repos: repos.map((r) => { const o = s.repos[r.full] || {}; return { full: r.full, acct: r.acct, private: r.private, archived: r.archived, fork: r.fork, branch: r.branch, pushed: r.pushed, on: repoOn(r, s), commands: o.commands || '', onlyJobs: o.onlyJobs || '', allowPublish: !!o.allowPublish, vars: o.vars || {}, secretNames: Object.keys(sec.repos[r.full] || {}), last: last[r.full] || null }; }),
       runs: [...runs.values()].sort((a, b) => b.created - a.created).slice(0, 40).map(brief),
     };
   }
@@ -573,6 +584,7 @@ module.exports = function init({ WS, cfg, json, body }) {
         const s = settings(); const o = { ...(s.repos[full] || {}) };
         if (b.on !== undefined) o.enabled = !!b.on;
         if (b.commands !== undefined) { const c = String(b.commands); if (c.length > 20000) bad('Lệnh quá dài'); o.commands = c; }
+        if (b.allowPublish !== undefined) o.allowPublish = !!b.allowPublish;
         if (b.onlyJobs !== undefined) o.onlyJobs = String(b.onlyJobs).slice(0, 500);
         if (b.vars !== undefined) {
           if (!b.vars || typeof b.vars !== 'object' || Array.isArray(b.vars)) bad('Biến phải là danh sách TÊN=giá trị');

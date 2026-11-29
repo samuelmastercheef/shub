@@ -120,6 +120,7 @@ function renderRepos(){
   <label>Lệnh riêng (mỗi dòng một lệnh) <small>để trống = dùng workflow / .socin-ci.yml / tự nhận</small><textarea id="eCmd" placeholder="npm ci&#10;npm run typecheck&#10;npm test">${esc(r.commands)}</textarea></label>
   <div class="grid"><label>Chỉ chạy job <small>tên job cách nhau dấu phẩy, trống = mọi job</small><input id="eJobs" value="${esc(r.onlyJobs)}" placeholder="check-mac"></label>
   <label>Biến vars.X <small>mỗi dòng TÊN=giá trị</small><textarea id="eVars" style="min-height:60px" placeholder="CI_RUNNER=mac">${esc(Object.entries(r.vars||{}).map(([k,v])=>k+'='+v).join('\n'))}</textarea></label></div>
+  <label class="chk"><input type="checkbox" id="ePub" ${r.allowPublish?'checked':''}> Cho chạy bước phát hành/triển khai (gh release, npm publish, docker push, git push, deploy…) <small class="err">&nbsp;mặc định tắt: CI chỉ kiểm tra</small></label>
   <div><b style="font-size:13px">Khoá secrets.X</b> <span class="mut" style="font-size:12px">lưu trên máy này (mode 600), không hiện lại, được che trong nhật ký</span></div>
   <div class="row">${r.secretNames.map(n=>`<span class="st">${esc(n)} <a href="#" data-unsec="${esc(n)}" title="Xoá">×</a></span>`).join('')||'<span class="mut">chưa có</span>'}</div>
   <div class="row"><input id="eSecK" placeholder="TÊN_KHOÁ" style="max-width:200px"><input id="eSecV" type="password" placeholder="giá trị" autocomplete="off" style="max-width:300px"></div>
@@ -147,7 +148,7 @@ document.body.addEventListener('click',e=>{
  if(t.dataset.unsec){e.preventDefault();return act(null,async()=>{await api('/api/ci/repo',{full:open,secrets:{[t.dataset.unsec]:null}});await load()})}
  if(t.dataset.rm)return act(t,async()=>{await api('/api/ci/account',{remove:t.dataset.rm});await load()});
  if(t.dataset.save)return act(t,async()=>{const vars={};for(const ln of $('eVars').value.split('\n')){const i=ln.indexOf('=');if(i>0)vars[ln.slice(0,i).trim()]=ln.slice(i+1).trim()}
-  const b={full:t.dataset.save,commands:$('eCmd').value,onlyJobs:$('eJobs').value,vars};const k=$('eSecK').value.trim();if(k)b.secrets={[k]:$('eSecV').value};
+  const b={full:t.dataset.save,commands:$('eCmd').value,onlyJobs:$('eJobs').value,vars,allowPublish:$('ePub').checked};const k=$('eSecK').value.trim();if(k)b.secrets={[k]:$('eSecV').value};
   await api('/api/ci/repo',b);msg('Đã lưu');await load()});
  if(t.classList.contains('run')){sel=t.dataset.id;renderRuns();loadRun(true)}
 });

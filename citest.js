@@ -121,6 +121,19 @@ jobs:
     runs-on: macos-latest
     steps:
       - run: echo "ver=\${{ needs.check-mac.outputs.ver }}"
+  linuxbox:
+    runs-on: [self-hosted, linux]
+    steps:
+      - run: echo SHOULD_NOT_RUN_SELFHOSTED_LINUX
+  ship:
+    runs-on: macos-latest
+    steps:
+      - name: Đăng lên Releases
+        run: echo SHOULD_NOT_RUN_RELEASE_STEP
+      - name: Bước ba
+        run: gh release create v9 && echo SHOULD_NOT_RUN_GH_RELEASE
+      - name: Thử
+        run: echo "ghcfg=$GH_CONFIG_DIR"
   win:
     runs-on: windows-latest
     steps:
@@ -207,6 +220,8 @@ api.listen(0, async () => {
     ok(/ver=1\.2\.3/.test(log), 'outputs của bước → outputs của job → needs.<job>.outputs');
     ok(!log.includes(SECRET) && /postgres:\/\/u:\*\*\*@/.test(log) && !log.includes(TOKEN) && /app=socin tok=\[\]/.test(log), 'secrets được thay vào lệnh nhưng che *** trong nhật ký, env cấp workflow có hiệu lực, token GitHub không lọt vào lệnh');
     ok(j.run.jobs.find((x) => x.name === 'Kiểm tra trên Mac').steps.some((s) => s.state === 'skipped' && /Linux/.test(s.note)), 'bỏ qua lệnh apt-get trên Mac');
+    ok(!/SHOULD_NOT_RUN_SELFHOSTED_LINUX/.test(log) && /runner tự host/.test(log), 'job [self-hosted, linux] không chạy trên Mac');
+    ok(!/SHOULD_NOT_RUN_RELEASE_STEP|SHOULD_NOT_RUN_GH_RELEASE/.test(log) && /ghcfg=.*gh-empty/.test(log) && j.run.jobs.find((x) => x.name === 'ship').steps.filter((x) => /phát hành/.test(x.note)).length === 2, 'mặc định chặn bước phát hành (tên hoặc lệnh gh release), gh CLI không dùng đăng nhập có sẵn');
     let ss = statuses.filter((x) => x.sha === sha1);
     ok(ss.length === 2 && ss[0].state === 'pending' && ss[1].state === 'success' && ss.every((x) => x.context === 'Socin CI'), 'báo GitHub: pending rồi success, tên "Socin CI"');
 
@@ -242,7 +257,10 @@ api.listen(0, async () => {
     await req('/api/ci/repo', { full: 'lucid/alpha', vars: { CI_RUNNER: 'github' } });
     x = (await req('/api/ci/run', { full: 'lucid/alpha' })).j; j = await waitRun(x.id);
     ok(/SHOULD_NOT_RUN_GITHUB_JOB/.test(j.log) && j.run.jobs.find((y) => y.name === 'Kiểm tra trên Mac').state === 'skipped', 'vars.CI_RUNNER=github → đổi sang job kia');
-    await req('/api/ci/repo', { full: 'lucid/alpha', vars: {} });
+    await req('/api/ci/repo', { full: 'lucid/alpha', vars: {}, allowPublish: true });
+    x = (await req('/api/ci/run', { full: 'lucid/alpha' })).j; j = await waitRun(x.id);
+    ok(/SHOULD_NOT_RUN_RELEASE_STEP/.test(j.log), 'bật "Cho chạy bước phát hành" thì bước phát hành mới chạy');
+    await req('/api/ci/repo', { full: 'lucid/alpha', allowPublish: false });
 
     // dừng giữa chừng
     await req('/api/ci/repo', { full: 'lucid/beta', commands: 'echo bat-dau\nsleep 30' });
