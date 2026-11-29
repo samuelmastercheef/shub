@@ -1,0 +1,18 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Tạo tài khoản · Mộc</title><link rel="stylesheet" href="base.css">
+<style>.cap{display:flex;align-items:center;gap:10px;border:1px solid #d3d3d3;background:#f9f9f9;border-radius:4px;padding:12px 14px;width:300px;margin:10px 0;font-size:14px}.cap input{width:22px;height:22px}.cap small{margin-left:auto;color:#888;font-size:10px;text-align:center}.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}fieldset{border:0;padding:0;margin:8px 0}fieldset label{display:inline-flex;gap:6px;margin-right:16px}</style></head><body>
+<header><b>Mộc</b><nav><a href="/shop.html">Sản phẩm</a><a href="/signup.html">Tạo tài khoản</a></nav></header>
+<main><h1>Tạo tài khoản Mộc</h1><div class="mut">Nhận ưu đãi khoá học và theo dõi đơn hàng</div>
+<form id="f" action="/verify.html" method="get">
+<label>Họ và tên<input name="fullname" autocomplete="name" required></label>
+<div class="row2"><label>Email<input name="email" type="email" required></label><label>Số điện thoại<input name="phone" type="tel"></label></div>
+<div class="row2"><label>Ngày sinh<input name="dob" type="date"></label><label>Tỉnh/Thành<select name="city"><option value="">Chọn</option><option>Hà Nội</option><option>Đà Nẵng</option><option>TP. Hồ Chí Minh</option></select></label></div>
+<fieldset><legend>Giới tính</legend><label><input type="radio" name="gender" value="m"> Nam</label><label><input type="radio" name="gender" value="f"> Nữ</label></fieldset>
+<label>Mật khẩu<input name="password" type="password" autocomplete="new-password"></label>
+<label>Mã giới thiệu (nếu có)<input name="ref"></label>
+<div class="cap g-recaptcha" data-sitekey="test"><input type="checkbox" id="robot" aria-label="Tôi không phải là người máy"> Tôi không phải là người máy <small>reCAPTCHA<br>(giả lập)</small></div>
+<label class="c"><input type="checkbox" name="agree"> Tôi đồng ý điều khoản</label>
+<button type="submit">Tạo tài khoản</button>
+</form></main>
+<p id="err" style="color:#b00020"></p>
+<script>document.getElementById('f').addEventListener('submit',(e)=>{if(!document.getElementById('robot').checked){e.preventDefault();document.getElementById('err').textContent='Chưa xác minh CAPTCHA';}});</script>
+</body></html>

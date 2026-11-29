@@ -5,14 +5,14 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
 
-let S = { conn: null, mode: 'ask_risky', readOnlyExtra: [], bridge: true, sites: [] };
+let S = { conn: null, mode: 'ask_risky', readOnlyExtra: [], bridge: true, sites: [], profiles: [], profileActive: '' };
 let history = [];
 let tabId = null;
 let job = null; // { aborted, ctl: AbortController, cards:Set, once:Set }
 
 async function load() {
-  const s = await chrome.storage.local.get(['conn', 'mode', 'readOnlyExtra', 'bridge', 'sites']);
-  S = { conn: s.conn || null, mode: P.cleanMode(s.mode), readOnlyExtra: Array.isArray(s.readOnlyExtra) ? s.readOnlyExtra : [], bridge: s.bridge !== false, sites: Array.isArray(s.sites) ? s.sites : [] };
+  const s = await chrome.storage.local.get(['conn', 'mode', 'readOnlyExtra', 'bridge', 'sites', 'profiles', 'profileActive']);
+  S = { conn: s.conn || null, mode: P.cleanMode(s.mode), readOnlyExtra: Array.isArray(s.readOnlyExtra) ? s.readOnlyExtra : [], bridge: s.bridge !== false, sites: Array.isArray(s.sites) ? s.sites : [], profiles: Array.isArray(s.profiles) ? s.profiles : [], profileActive: s.profileActive || '' };
   $('mode').value = S.mode;
   renderConn();
 }
@@ -99,7 +99,39 @@ $('roAddBtn').onclick = async () => {
   if (!S.readOnlyExtra.includes(h)) await save({ readOnlyExtra: [...S.readOnlyExtra, h].slice(0, 100) });
   $('roAdd').value = ''; renderSites(); refreshSite();
 };
-$('openSettings').onclick = () => { $('chatView').hidden = true; $('setView').hidden = false; renderSites(); chrome.runtime.sendMessage({ type: 'socin:pending' }).then((r) => r && renderConn(r.status)).catch(() => {}); };
+// ---------- cài đặt: hồ sơ tự điền ----------
+const pfCur = () => S.profiles.find((p) => p.id === S.profileActive) || S.profiles[0] || null;
+function pickProfile(name) {
+  if (name) { const n = P.norm(name); const f = S.profiles.find((p) => P.norm(p.name) === n) || S.profiles.find((p) => P.norm(p.name).includes(n)); if (f) return f.data; }
+  const c = pfCur(); return c && Object.values(c.data || {}).some((v) => String(v || '').trim()) ? c.data : null;
+}
+function renderProfile() {
+  const sel = $('pfSel'); const cur = pfCur();
+  sel.innerHTML = S.profiles.length ? S.profiles.map((p) => `<option value="${esc(p.id)}"${cur && p.id === cur.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('') : '<option value="">Hồ sơ của tôi (chưa lưu)</option>';
+  $('pfDel').hidden = !cur;
+  const d = (cur && cur.data) || {};
+  const box = $('pfForm');
+  box.innerHTML = `<label>Tên hồ sơ<input id="pf__name" value="${esc(cur ? cur.name : 'Hồ sơ của tôi')}" autocomplete="off" spellcheck="false"></label>` + P.PROFILE_FIELDS.map(([k, lb]) => {
+    if (k === 'gender') return `<label>${esc(lb)}<select id="pf_${k}"><option value="">Không điền</option>${[['nam', 'Nam'], ['nu', 'Nữ'], ['khac', 'Khác']].map(([v, t]) => `<option value="${v}"${P.genderKey(d[k]) === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
+    const type = k === 'birthday' ? 'date' : k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text';
+    return `<label>${esc(lb)}<input id="pf_${k}" type="${type}" value="${esc(d[k] || '')}" autocomplete="off" spellcheck="false"></label>`;
+  }).join('');
+}
+$('pfSel').onchange = async () => { await save({ profileActive: $('pfSel').value }); renderProfile(); };
+$('pfNew').onclick = async () => { const id = 'pf' + Date.now().toString(36); await save({ profiles: [...S.profiles, { id, name: 'Hồ sơ ' + (S.profiles.length + 1), data: {} }].slice(0, 10), profileActive: id }); renderProfile(); $('pf__name').focus(); };
+$('pfDel').onclick = async () => { const c = pfCur(); if (!c) return; await save({ profiles: S.profiles.filter((p) => p.id !== c.id), profileActive: '' }); renderProfile(); pfMsg('Đã xoá hồ sơ.', true); };
+function pfMsg(t, ok) { const m = $('pfMsg'); m.textContent = t || ''; m.className = 'msg ' + (ok ? 'ok' : t ? 'bad' : ''); }
+$('pfSave').onclick = async () => {
+  const data = {}; for (const [k] of P.PROFILE_FIELDS) data[k] = String($('pf_' + k).value || '').trim().slice(0, 200);
+  if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) return pfMsg('Email chưa đúng dạng.');
+  const name = String($('pf__name').value || '').trim().slice(0, 40) || 'Hồ sơ của tôi';
+  const c = pfCur();
+  const id = c ? c.id : 'pf' + Date.now().toString(36);
+  const list = c ? S.profiles.map((p) => (p.id === id ? { ...p, name, data } : p)) : [...S.profiles, { id, name, data }];
+  await save({ profiles: list, profileActive: id }); renderProfile(); pfMsg('✓ Đã lưu hồ sơ.', true);
+};
+
+$('openSettings').onclick = () => { $('chatView').hidden = true; $('setView').hidden = false; renderSites(); renderProfile(); pfMsg(''); chrome.runtime.sendMessage({ type: 'socin:pending' }).then((r) => r && renderConn(r.status)).catch(() => {}); };
 $('back').onclick = () => { $('setView').hidden = true; $('chatView').hidden = false; };
 
 // ---------- thẻ đang làm ----------
@@ -179,6 +211,24 @@ function confirmCard({ label, detail, host, from }) {
     if (job) job.cards.add(() => finish(false, 'Đã dừng.'));
   });
 }
+// thẻ "Đến lượt bạn": CAPTCHA, mật khẩu, đồng ý điều khoản... người dùng tự làm trên trang rồi bấm Tiếp tục
+function waitCard({ reason, host, from }) {
+  return new Promise((resolve) => {
+    const c = add(el('div', 'card warn turn', `<h4>🧩 Đến lượt bạn</h4><div class="mut small">Trên ${esc(host || 'trang này')}${from === 'studio' ? ' · việc do Socin Studio giao' : ''}</div><div>${esc(reason)}</div><div class="mut small">Socin đã dừng và không chạm vào phần này (CAPTCHA, mật khẩu…). Làm xong trên trang rồi bấm Tiếp tục.</div><div class="btns"><button data-a="1">Tiếp tục</button><button data-a="0" class="ghost">Dừng việc</button></div>`));
+    const finish = (ok, text) => { const b = c.querySelector('.btns'); if (!b) return; b.replaceWith(el('div', 'done', text)); c.classList.remove('warn'); resolve(ok); };
+    c.querySelectorAll('button').forEach((b) => b.onclick = () => finish(b.dataset.a === '1', b.dataset.a === '1' ? '✓ Bạn đã làm xong, Socin chạy tiếp' : 'Đã dừng'));
+    if (job) job.cards.add(() => finish(false, 'Đã dừng.'));
+  });
+}
+/** Hỏi Socin Studio tìm mail xác minh (IMAP, cấu hình ở Studio). */
+async function askMail({ domain, waitSeconds }) {
+  if (!S.conn || S.conn.kind !== 'studio') return { ok: false, error: 'Đọc mail xác minh cần ghép tiện ích với Socin Studio (⚙ Cài đặt). Nhờ người dùng tự mở mail, hoặc wait_for_user.' };
+  try {
+    const r = await fetch(S.conn.url + '/api/browser/mail', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + S.conn.token }, body: JSON.stringify({ domain, waitSeconds }), signal: job && job.ctl.signal });
+    const d = await r.json().catch(() => ({}));
+    return r.ok ? d : { ok: false, error: d.error || 'Studio trả ' + r.status };
+  } catch (e) { return { ok: false, error: e && e.name === 'AbortError' ? 'Đã dừng.' : 'Không kết nối được Socin Studio.' }; }
+}
 // thẻ dữ liệu
 function dataCard(t, from) {
   const head = t.columns.map((c) => `<th>${esc(c)}</th>`).join('');
@@ -228,6 +278,9 @@ async function send(text) {
     blockedOrigins: () => (S.conn && S.conn.kind === 'studio' ? [S.conn.url] : []),
     onData: async (tb) => { dataCard(tb); return ''; },
     onDraft: async (d) => draftCard(d),
+    profile: async (name) => pickProfile(name),
+    waitUser: waitCard,
+    mail: askMail,
     aborted: () => !job || job.aborted,
   });
   const model = A.createModel(S.conn);
@@ -268,7 +321,7 @@ $('newTask').onclick = () => { if (job) return; history = []; calls.clear(); fee
 const shownCards = new Set();
 function studioCard(card) {
   if (shownCards.has(card.id)) return; shownCards.add(card.id);
-  const p = card.kind === 'site' ? siteCard({ ...card, from: 'studio' }) : confirmCard({ ...card, from: 'studio' });
+  const p = card.kind === 'site' ? siteCard({ ...card, from: 'studio' }) : card.kind === 'wait' ? waitCard({ ...card, from: 'studio' }) : confirmCard({ ...card, from: 'studio' });
   p.then((ok) => chrome.runtime.sendMessage({ type: 'socin:answer', id: card.id, ok }));
 }
 chrome.runtime.onMessage.addListener((msg) => {
@@ -282,4 +335,4 @@ chrome.runtime.onMessage.addListener((msg) => {
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && job) stop(); });
 
 load().then(() => { refreshSite(); chrome.runtime.sendMessage({ type: 'socin:pending' }).then((r) => { if (r) { renderConn(r.status); (r.cards || []).forEach(studioCard); } }).catch(() => {}); });
-chrome.storage.onChanged.addListener((ch) => { if (ch.conn || ch.readOnlyExtra || ch.mode || ch.bridge || ch.sites) load().then(refreshSite); });
+chrome.storage.onChanged.addListener((ch) => { if (ch.conn || ch.readOnlyExtra || ch.mode || ch.bridge || ch.sites || ch.profiles || ch.profileActive) load().then(refreshSite); });

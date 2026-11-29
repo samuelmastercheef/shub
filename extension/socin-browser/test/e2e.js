@@ -1,5 +1,6 @@
 // Chạy thử tiện ích Socin trên Chromium thật (Playwright): ghép với Studio (socinbrowser.js thật + model giả theo kịch bản),
-// lấy dữ liệu sản phẩm ra bảng, điền form + thẻ hỏi trước khi gửi, trang Facebook chỉ soạn sẵn, Studio giao việc qua browser_task.
+// lấy dữ liệu sản phẩm ra bảng, điền form + thẻ hỏi trước khi gửi, trang Facebook chỉ soạn sẵn, Studio giao việc qua browser_task,
+// đăng ký tài khoản: hồ sơ tự điền, CAPTCHA để người dùng tự bấm (thẻ "Đến lượt bạn"), mã xác minh lấy từ mail (Studio, mail giả).
 // Chạy: node extension/socin-browser/test/e2e.js [thư mục ảnh]   (cần playwright; trang thử chạy trên máy, không ra mạng)
 const http = require('http'); const https = require('https'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const { execSync } = require('child_process');
@@ -63,6 +64,20 @@ function plan(messages) {
     if (n === 2) return [{ type: 'text', text: 'Trang này chỉ cho soạn sẵn, mình soạn để bạn tự đăng.' }, tu('draft_for_manual_post', { text: 'Xưởng Mộc nhận đóng tủ bếp gỗ sồi ở Đà Nẵng 🌳\n• 4.200.000đ/mét dài, xong trong 10 ngày\n• Thiết kế 3D miễn phí khi đặt\nNhắn mình để được tư vấn nhé!', url: 'https://www.facebook.com/groups/demo' })];
     return [{ type: 'text', text: 'Đã soạn sẵn. Bấm "Chép + mở nhóm", dán vào ô đăng rồi tự bấm Đăng.' }];
   }
+  if (/Đăng ký tài khoản/.test(first)) {
+    const R = results(messages).map((r) => r.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n'));
+    if (n === 0) return [{ type: 'text', text: 'Mình đọc trang đăng ký.' }, tu('read_page', { mode: 'interactive' })];
+    if (n === 1) return [{ type: 'text', text: 'Điền từ hồ sơ của bạn.' }, tu('fill_profile', {})];
+    if (n === 2) return [tu('click', { ref: refBy(R[0], /^\[r\d+\].*CAPTCHA/) })];
+    if (n === 3) return [{ type: 'text', text: 'Phần này Socin không làm thay, bạn tự làm nhé.' }, tu('wait_for_user', { reason: 'Bấm ô "Tôi không phải là người máy", gõ mật khẩu và tích đồng ý điều khoản' })];
+    if (n === 4) return [tu('click', { ref: refBy(R[0], /button "Tạo tài khoản"/) })];
+    if (n === 5) return [tu('get_verification_email', { wait_seconds: 10 })];
+    if (n === 6) return [tu('read_page', { mode: 'interactive' })];
+    if (n === 7) return [tu('fill_code', { ref: refBy(R[6], /textbox "Mã xác minh"/) })];
+    if (n === 8) return [tu('click', { ref: refBy(R[6], /button "Xác nhận"/) })];
+    if (n === 9) return [tu('read_page', {})];
+    return [{ type: 'text', text: /đã kích hoạt/.test(last) ? 'Xong: tài khoản Mộc đã kích hoạt bằng mã trong mail.' : 'Chưa xong: ' + last.slice(0, 200) }];
+  }
   if (/bảng giá/.test(first)) {
     if (n === 0) return [tu('extract_tables', {})];
     if (n === 1) { const j = JSON.parse(last.split('\nMuốn')[0]); const t = j.tables[0]; return [tu('save_data', { name: 'Bảng giá Mộc', columns: t.headers, rows: t.rows })]; }
@@ -75,7 +90,12 @@ const ai = { register: (d) => reg.push(...d), ask: async (q) => { asks.push(q); 
 const json = (res, code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
 const body = (req) => new Promise((r) => { let b = ''; req.on('data', (d) => (b += d)); req.on('end', () => { try { r(JSON.parse(b || '{}')); } catch { r({}); } }); });
 const WS = path.join(tmp, 'ws');
-const H = socinBrowser({ WS, json, body, ai });
+// Mail xác minh giả: đã bật ở Studio, hộp thư "có" mail mã 483920 từ trang thử.
+fs.mkdirSync(path.join(WS, 'socin-studio'), { recursive: true });
+fs.writeFileSync(path.join(WS, 'socin-studio', 'mail.json'), JSON.stringify({ host: 'imap.test', port: 993, user: 'lucid@example.com', pass: 'x' }), { mode: 0o600 });
+const mailAsked = [];
+const mail = { ...require('../../../socinmail.js'), waitVerification: async (conf, o) => { mailAsked.push(o.domain); await sleep(400); return { found: true, code: '483920', link: '', from: 'no-reply@socin.test', subject: 'Mã xác minh Mộc: 483920', at: Date.now() }; } };
+const H = socinBrowser({ WS, json, body, ai, mail });
 const studio = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'); const origin = req.headers.origin;
   const extOk = !!origin && /^(chrome|moz)-extension:\/\/[a-z0-9-]{10,64}$/i.test(origin) && H.extPath(u.pathname);
@@ -201,10 +221,50 @@ const studio = http.createServer(async (req, res) => {
   await panel.waitForFunction(() => document.getElementById('stop').hidden, null, { timeout: 8000 });
   ok(/Đã dừng/.test(await panel.textContent('#feed')), 'nút Dừng dừng việc');
 
-  // ---- cài đặt ----
+  // ---- 6: đăng ký tài khoản bằng hồ sơ + CAPTCHA người dùng tự bấm + mã từ mail ----
   await panel.click('#openSettings'); await sleep(300);
   await shot('8-cai-dat', { keep: false });
+  await panel.fill('#pf__name', 'Cá nhân'); await panel.fill('#pf_fullName', 'Hoàng Minh Lucid'); await panel.fill('#pf_email', 'lucid@example.com');
+  await panel.fill('#pf_phone', '0901234567'); await panel.fill('#pf_birthday', '1990-03-05'); await panel.selectOption('#pf_gender', 'nam'); await panel.fill('#pf_city', 'Đà Nẵng');
+  await panel.click('#pfSave');
+  await panel.waitForFunction(() => /Đã lưu/.test(document.getElementById('pfMsg').textContent), null, { timeout: 5000 });
+  await panel.evaluate(() => document.getElementById('pfForm').scrollIntoView({ block: 'center' }));
+  ok(true, 'lưu hồ sơ tự điền trong Cài đặt');
+  await shot('9-ho-so-tu-dien');
   await panel.click('#back');
+  await panel.click('#newTask');
+  await pageW.goto('http://shop.socin.test/signup.html'); await pageW.bringToFront();
+  await panel.fill('#input', 'Đăng ký tài khoản trên trang này bằng hồ sơ của tôi.'); await panel.press('#input', 'Enter');
+  await panel.waitForSelector('.card.warn h4:has-text("Điền hồ sơ")', { timeout: 15000 });
+  ok(/Họ và tên: Hoàng Minh Lucid/.test(await panel.textContent('.card.warn .det')), 'hỏi trước khi điền hồ sơ, hiện đúng thông tin sẽ điền');
+  ok(!(await pageW.inputValue('[name=email]')), 'chưa điền khi người dùng chưa cho phép');
+  await shot('10-xin-phep-dien-ho-so');
+  await panel.click('.card.warn [data-a="1"]');
+  await panel.waitForSelector('.card.turn .btns', { timeout: 15000 });
+  const pv = await pageW.evaluate(() => ({ n: document.querySelector('[name=fullname]').value, e: document.querySelector('[name=email]').value, p: document.querySelector('[name=phone]').value, d: document.querySelector('[name=dob]').value, c: document.querySelector('[name=city]').value, g: (document.querySelector('[name=gender]:checked') || {}).value, pw: document.querySelector('[name=password]').value, ref: document.querySelector('[name=ref]').value, agree: document.querySelector('[name=agree]').checked, robot: document.getElementById('robot').checked }));
+  ok(pv.n === 'Hoàng Minh Lucid' && pv.e === 'lucid@example.com' && pv.p === '0901234567' && pv.d === '1990-03-05' && pv.c === 'Đà Nẵng' && pv.g === 'm', 'điền hồ sơ: họ tên, email, SĐT, ngày sinh, tỉnh (ô chọn), giới tính (radio)');
+  ok(pv.pw === '' && pv.ref === '' && !pv.agree && !pv.robot, 'không điền mật khẩu, mã giới thiệu, không tích đồng ý, không chạm CAPTCHA');
+  ok((await panel.$$eval('.call.bad', (x) => x.map((n) => n._res || '').join('\n'))).includes('CAPTCHA'), 'AI thử bấm CAPTCHA bị chặn');
+  ok(/Đến lượt bạn/.test(await pageW.evaluate(() => { const o = document.getElementById('socin-overlay'); return o ? 'Đến lượt bạn' : ''; })), 'trang hiện "Đến lượt bạn"');
+  await shot('11-den-luot-ban-captcha');
+  // người dùng tự bấm CAPTCHA, gõ mật khẩu, đồng ý điều khoản
+  await pageW.check('#robot'); await pageW.fill('[name=password]', 'MatKhauManh#2026'); await pageW.check('[name=agree]');
+  await panel.click('.card.turn [data-a="1"]');
+  await panel.waitForSelector('.card.warn h4:has-text("Socin muốn: Đăng ký")', { timeout: 15000 });
+  ok(true, 'bấm "Tạo tài khoản" phải hỏi trước');
+  await panel.click('.card.warn [data-a="1"]');
+  await pageW.waitForURL(/verify\.html/, { timeout: 10000 });
+  await panel.waitForSelector('.card.warn h4:has-text("Socin muốn: Xác nhận")', { timeout: 20000 });
+  const codeNow = await pageW.evaluate(() => [...document.querySelectorAll('.otp input')].map((i) => i.value).join(''));
+  ok(codeNow === '483920', 'lấy mã từ mail (qua Studio) và điền vào 6 ô mã');
+  ok(mailAsked.includes('socin.test'), 'Studio chỉ tìm mail của đúng tên miền trang đang đăng ký');
+  ok(!asks.some((q) => JSON.stringify(q.messages).includes('483920')), 'mã xác minh không gửi cho AI');
+  await shot('12-dien-ma-tu-mail');
+  await panel.click('.card.warn [data-a="1"]');
+  await pageW.waitForURL(/welcome\.html/, { timeout: 10000 });
+  await panel.waitForFunction(() => document.getElementById('stop').hidden, null, { timeout: 15000 });
+  ok(/Mã đúng/.test(await pageW.textContent('#who')), 'kích hoạt tài khoản xong');
+  await shot('13-dang-ky-xong');
 
   // GIF
   try {

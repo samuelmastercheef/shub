@@ -16,6 +16,12 @@ chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'socin-poll') startPol
 
 const store = {
   async get() { const s = await chrome.storage.local.get(['conn', 'mode', 'readOnlyExtra', 'bridge', 'sites']); return { conn: s.conn || null, mode: P.cleanMode(s.mode), readOnlyExtra: Array.isArray(s.readOnlyExtra) ? s.readOnlyExtra : [], bridge: s.bridge !== false, sites: Array.isArray(s.sites) ? s.sites : [] }; },
+  async profile(name) {
+    const s = await chrome.storage.local.get(['profiles', 'profileActive']); const list = Array.isArray(s.profiles) ? s.profiles : [];
+    let p = null; if (name) { const n = P.norm(name); p = list.find((x) => P.norm(x.name) === n) || list.find((x) => P.norm(x.name).includes(n)); }
+    if (!p) p = list.find((x) => x.id === s.profileActive) || list[0];
+    return p && Object.values(p.data || {}).some((v) => String(v || '').trim()) ? p.data : null;
+  },
 };
 chrome.storage.onChanged.addListener((ch) => { if (ch.conn || ch.bridge) { pollGen++; startPoll(); } });
 
@@ -29,7 +35,7 @@ function ask(card, timeoutMs = 3 * 60 * 1000) {
     pending.set(id, { card: { ...card, id }, resolve, timer });
     chrome.runtime.sendMessage({ type: 'socin:card', card: { ...card, id } }).catch(() => {});
     badge();
-    try { chrome.notifications.create(id, { type: 'basic', iconUrl: 'icons/icon128.png', title: 'Socin cần bạn xác nhận', message: card.kind === 'site' ? `Cho phép Socin trên ${card.host}? Bấm biểu tượng Socin để trả lời.` : `${card.label || 'Thao tác'} trên ${card.host || 'trang'}. Bấm biểu tượng Socin để trả lời.`, priority: 2 }); } catch {}
+    try { chrome.notifications.create(id, { type: 'basic', iconUrl: 'icons/icon128.png', title: 'Socin cần bạn xác nhận', message: card.kind === 'site' ? `Cho phép Socin trên ${card.host}? Bấm biểu tượng Socin để trả lời.` : card.kind === 'wait' ? `Đến lượt bạn trên ${card.host || 'trang'}: ${card.reason}. Làm xong thì bấm Tiếp tục trong khung Socin.` : `${card.label || 'Thao tác'} trên ${card.host || 'trang'}. Bấm biểu tượng Socin để trả lời.`, priority: 2 }); } catch {}
   });
 }
 function answer(id, ok) { const p = pending.get(id); if (!p) return; clearTimeout(p.timer); pending.delete(id); p.resolve(!!ok); badge(); try { chrome.notifications.clear(id); } catch {} }
@@ -57,6 +63,14 @@ async function runJob(job, conn) {
     confirm: async ({ label, detail, host }) => ask({ kind: 'confirm', label, detail, host, from: 'studio' }),
     onData: async (t) => { tables.push(t); chrome.runtime.sendMessage({ type: 'socin:data', table: t, from: 'studio' }).catch(() => {}); return ''; },
     onDraft: async (d) => { chrome.runtime.sendMessage({ type: 'socin:draft', draft: d, from: 'studio' }).catch(() => {}); },
+    profile: (name) => store.profile(name),
+    waitUser: async ({ reason, host }) => ask({ kind: 'wait', reason, host, from: 'studio' }, 15 * 60 * 1000),
+    mail: async ({ domain, waitSeconds }) => {
+      try {
+        const r = await fetch(conn.url.replace(/\/+$/, '') + '/api/browser/mail', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + conn.token }, body: JSON.stringify({ domain, waitSeconds }) });
+        const d = await r.json().catch(() => ({})); return r.ok ? d : { ok: false, error: d.error || 'Studio trả ' + r.status };
+      } catch { return { ok: false, error: 'Không kết nối được Socin Studio.' }; }
+    },
     aborted: () => ctl.aborted,
   });
   note({ kind: 'job', tool: job.tool, title: job.title || '' });

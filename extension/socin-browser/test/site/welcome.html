@@ -1,0 +1,3 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Tài khoản đã kích hoạt · Mộc</title><link rel="stylesheet" href="base.css"></head><body>
+<header><b>Mộc</b></header><main><div class="ok"><h1>Tài khoản đã kích hoạt</h1><p id="who"></p></div></main>
+<script>const q=new URLSearchParams(location.search);const code=['c1','c2','c3','c4','c5','c6'].map((k)=>q.get(k)||'').join('');document.getElementById('who').textContent=`Chào mừng ${q.get('email')||''}. Mã ${code==='483920'?'đúng':'sai ('+code+')'}.`;</script></body></html>

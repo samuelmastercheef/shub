@@ -21,6 +21,7 @@
         <button data-q="Tóm tắt trang này trong 5 ý.">Tóm tắt trang này</button>
         <button data-q="Lấy bảng hoặc danh sách chính trên trang này ra bảng để tôi tải CSV.">Lấy dữ liệu ra CSV</button>
         <button data-q="Điền form trên trang này với thông tin sau: ">Điền form với…</button>
+        <button data-q="Đăng ký tài khoản trên trang này bằng hồ sơ của tôi.">Đăng ký tài khoản</button>
         <button data-q="Tìm trên trang này: ">Tìm trên trang…</button>
       </div>
     </div>
@@ -64,6 +65,14 @@
       <div class="btns"><button type="button" id="login">Đăng nhập</button><button type="button" class="ghost" id="logout" hidden>Đăng xuất</button></div>
     </div>
     <p class="msg" id="setMsg" role="status"></p>
+
+    <h3>Hồ sơ tự điền</h3>
+    <p class="mut small">Dùng khi bạn nhờ Socin đăng ký tài khoản hay điền form. Lưu trên trình duyệt này; Socin tự khớp ô nên không gửi cả hồ sơ cho AI, và chỉ điền sau khi bạn bấm Cho phép. Không lưu mật khẩu: dùng mật khẩu mạnh trình duyệt gợi ý.</p>
+    <div class="add"><select id="pfSel" aria-label="Hồ sơ"></select><button type="button" class="ghost" id="pfNew">Thêm</button><button type="button" class="ghost" id="pfDel">Xoá</button></div>
+    <div class="box" id="pfForm"></div>
+    <div class="btns" style="margin-top:8px"><button type="button" id="pfSave">Lưu hồ sơ</button></div>
+    <p class="msg" id="pfMsg" role="status"></p>
+    <p class="mut small">Mail xác minh: ghép với Socin Studio rồi bật ở Studio → Trình duyệt → Mail xác minh. CAPTCHA luôn để bạn tự bấm, Socin dừng chờ rồi chạy tiếp.</p>
 
     <h3>Trang đã cho phép</h3>
     <p class="mut small">Socin chỉ đọc và thao tác trên trang bạn đã cho phép. Gỡ để thu hồi.</p>
