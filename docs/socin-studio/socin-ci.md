@@ -1,0 +1,63 @@
+# Socin CI: CI riêng thay GitHub Actions
+
+Socin CI chạy ngay trong Socin Studio trên máy của bạn (Mac). Nó tự hỏi GitHub xem có commit mới không, kéo đúng commit đó về, chạy test rồi báo dấu kiểm **Socin CI** xanh/đỏ lên commit và PR. Không dùng phút GitHub Actions, không cần runner tự host, không cần VPS.
+
+![Socin CI](socin-ci/1-socin-ci.png)
+
+## Bật lần đầu
+
+1. Có token GitHub một lần: dán ở **S GitHub** (quyền `repo`) hoặc chạy `gh auth login`. Token này dùng cho **mọi repo** của tài khoản và các tổ chức bạn là thành viên. Không phải tạo khoá hay đăng ký runner ở từng repo.
+2. Mở **Ứng dụng → Dựng & kiểm thử → Socin CI**, bấm **Bật theo dõi**.
+3. Lần hỏi đầu chỉ ghi mốc commit hiện tại. Từ commit hoặc PR mới tiếp theo, Socin CI tự chạy. Muốn chạy ngay một repo thì bấm **▶ Chạy**.
+
+Có tài khoản GitHub khác: mục **Tài khoản GitHub → Thêm tài khoản GitHub khác**, dán token của tài khoản đó. Token cổ điển cần quyền `repo`; token chi tiết cần All repositories với Contents: Read, Commit statuses: Read and write, Pull requests: Read.
+
+## Chạy khi nào
+
+- Commit mới trên nhánh mặc định (bật "mọi nhánh" trong Cài đặt nếu muốn).
+- PR đang mở (cả PR nháp) khi có commit mới. PR từ fork của người lạ mặc định **không** chạy vì mã lạ sẽ chạy thẳng trên máy bạn.
+- Commit mới thay commit cũ cùng nhánh/PR: lượt cũ bị dừng, chạy lượt mới.
+
+Băng thông: mỗi lần hỏi dùng ETag, khi không có gì mới GitHub trả 304 (vài trăm byte, không tính vào giới hạn gọi API). Mã nguồn kéo thẳng từ GitHub về Mac, không đi qua VPS.
+
+## Chạy lệnh gì
+
+Theo thứ tự, gặp cái nào trước thì dùng:
+
+1. **Lệnh riêng** nhập ở nút ⚙ của repo (mỗi dòng một lệnh).
+2. File **`.socin-ci.yml`** (hoặc `.socin-ci.json`) trong repo:
+   ```yaml
+   env:
+     NODE_ENV: test
+   steps:
+     - npm ci
+     - npm run typecheck
+     - name: Test
+       run: npm test
+   ```
+   Có thể dùng `on:` và `jobs:` giống workflow GitHub.
+3. **Workflow có sẵn** trong `.github/workflows`: Socin CI đọc file, chọn workflow chạy cho push/pull_request (hiểu `branches`, `paths`), chạy các bước `run:` theo `needs`, `if`, `env`, `matrix`, `working-directory`, `continue-on-error`, `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `vars.X`, `secrets.X`.
+   - `actions/checkout` và `setup-node/python/go…` coi như có sẵn (dùng công cụ cài trên máy).
+   - Action khác (cache, upload-artifact, docker…) bỏ qua, ghi rõ trong nhật ký.
+   - Job `runs-on: windows-*` bỏ qua trên Mac. Lệnh `apt-get` bỏ qua trên Mac (cài sẵn bằng Homebrew).
+   - Job có `services:` (Postgres…) thì cài sẵn dịch vụ đó trên máy.
+4. **Tự nhận**: `package.json` có script typecheck/lint/build/test, `pytest`, `go test`.
+
+Biến `vars.X` và khoá `secrets.X` nhập ở nút ⚙ của repo. Khoá lưu trong `~/TestHubWorkspace/ci/secrets.json` (mode 600), không bao giờ hiện lại và được che `***` trong nhật ký. Token GitHub **không** đưa vào lệnh chạy.
+
+Ví dụ repo `social`: workflow `ci.yml` có job `check` (máy GitHub, `if: vars.CI_RUNNER == 'github'`) và `check-mac` (`if: vars.CI_RUNNER != 'github'`). Socin CI không có `CI_RUNNER` nên tự chọn `check-mac`, đúng như runner tự host trước đây.
+
+![Cài đặt repo](socin-ci/3-cai-dat-repo.png)
+
+## Chuyển hẳn từ GitHub Actions
+
+1. Chạy thử vài commit, thấy dấu **Socin CI** trên PR.
+2. Tắt Actions ở repo: Settings → Actions → General → Disable actions. Repo dùng runner tự host thì gỡ ở Settings → Actions → Runners.
+3. Branch protection bắt buộc kiểm tra cũ thì đổi sang tên **Socin CI** (đổi được tên này trong Cài đặt).
+
+## Socin AI
+
+- `ci_status`: trạng thái, repo đang theo dõi, các lượt gần đây.
+- `ci_run`: chạy ngay một repo (nhánh hoặc PR).
+
+Máy phải bật và Socin Studio phải mở thì Socin CI mới chạy. Máy tắt thì commit mới sẽ được chạy khi mở lại (chỉ commit mới nhất của mỗi nhánh/PR).

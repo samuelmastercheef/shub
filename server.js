@@ -18,6 +18,7 @@ try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(process.env.SHUB_CONFIG || p
 cfg.githubToken = process.env.GITHUB_TOKEN || cfg.githubToken;
 const DEFAULT_APPS = [
   { id: 'build', name: 'S Build Hub', icon: '🛠', type: 'web', titleMatch: 'Build Hub', url: '', startCommand: '', desc: 'Build app Mac / Win / Android / iOS từ repo GitHub' },
+  { id: 'ci', name: 'Socin CI', icon: '🚦', type: 'internal', path: '/ci.html', desc: 'CI riêng thay GitHub Actions: tự chạy test mọi repo khi có commit/PR, báo xanh/đỏ lên GitHub, một token cho mọi repo' },
   { id: 'test', name: 'S Test Hub', icon: '🧪', type: 'internal', path: '/test.html', desc: 'Lint, build, test, bảo mật, giao diện cho repo GitHub' },
   { id: 'vps', name: 'S VPS', icon: '🖥', type: 'internal', path: '/vps.html', desc: 'Quản lý VPS: deploy từ GitHub, tự cập nhật, dọn rác tự động' },
   { id: 'github', name: 'S GitHub', icon: '🐙', type: 'internal', path: '/github.html', desc: 'Quản lý repo: tạo, public/private, thống kê' },
@@ -37,6 +38,7 @@ const DEFAULT_APPS = [
 ];
 const APPS = Array.isArray(cfg.apps) && cfg.apps.length ? [...cfg.apps] : [...DEFAULT_APPS];
 if (!APPS.some((a) => a.id === 'vps')) APPS.splice(2, 0, DEFAULT_APPS.find((a) => a.id === 'vps'));
+if (!APPS.some((a) => a.id === 'ci')) { const i = APPS.findIndex((a) => a.id === 'test'); APPS.splice(i >= 0 ? i : 0, 0, DEFAULT_APPS.find((a) => a.id === 'ci')); }
 for (const id of ['github', 'files', 'claude', 'creator', 'xpub', 'zoom', 'remote', 'sgame', 'browser', 'skills']) if (!APPS.some((a) => a.id === id)) { const i = APPS.findIndex((a) => a.id === 'vps'); APPS.splice(i >= 0 ? i + 1 : APPS.length, 0, DEFAULT_APPS.find((a) => a.id === id)); }
 const appById = (id) => APPS.find((a) => a.id === id);
 const WS = expand(cfg.workspace);
@@ -360,6 +362,8 @@ const MIME = { '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.p
 
 const vpsHandle = require('./vps')({ WS, json, body });
 const ghHandle = require('./github')({ WS, cfg, json, body });
+// Socin CI: CI riêng chạy trên máy này thay GitHub Actions (hỏi GitHub định kỳ, báo commit status)
+const ciHandle = require('./socinci')({ WS, cfg, json, body });
 const filesHandle = require('./files')({ WS, cfg, json, body });
 const claudeHandle = require('./claude')({ WS, json, body });
 const creatorHandle = require('./creator')({ WS, json, body });
@@ -397,6 +401,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (await vpsHandle(req, res, u)) return;
     if (await ghHandle(req, res, u)) return;
+    if (await ciHandle(req, res, u)) return;
     if (await filesHandle(req, res, u)) return;
     if (await claudeHandle(req, res, u)) return;
     if (await creatorHandle(req, res, u)) return;

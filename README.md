@@ -104,7 +104,7 @@ Socin Studio có bản app cài được trên nhiều máy, không cần Node h
 
 ## Giao diện
 - Menu chính chỉ có **Tổng quan** và các **danh mục**; bấm vào danh mục mới hiện bảng công cụ thuộc nhóm đó (tên, mô tả, trạng thái, nút Mở). Đang ở trong công cụ thì có đường dẫn `Tổng quan › Danh mục` và nút quay lại.
-  - 🚀 Dựng & kiểm thử: S Test Hub, S Build Hub
+  - 🚀 Dựng & kiểm thử: Socin CI, S Test Hub, S Build Hub
   - 🖥 Máy chủ & thiết bị: S VPS, S Remote, S Zoom worker
   - 🧠 Mã nguồn & AI: S GitHub, S Claude, Kho file
   - 🎮 Game & 3D: S Game
@@ -119,6 +119,7 @@ Socin Studio có bản app cài được trên nhiều máy, không cần Node h
   - **Kết nối & cấu hình chung**: đăng nhập **Socin** ngay tại đây (địa chỉ + khoá S Creator, tạo ở Socin → menu Khoá S Creator), dùng chung cho S Creator, S Zoom worker, S Remote; trạng thái GitHub; công cụ cần có trên máy (Node, git, gh, Playwright, ffmpeg, Claude) và thư mục làm việc; dịch vụ nền (Zoom worker, Build Hub, số server VPS).
   - **Tổng quan**: số lần kiểm thử, lỗi, server VPS, tài khoản MXH trên Socin, kiểm thử gần đây.
 - S Build Hub: tự dò app đang chạy trên máy theo tiêu đề trang "Build Hub" và nhúng vào đây. Chưa chạy thì S Hub tự khởi động: nó tìm chỗ cài theo thứ tự thư mục đã chọn trên giao diện → `buildHubDir` trong config.json → các chỗ hay đặt (`~/SPrimeBuilds/build-hub`, `~/sprime-build-hub`, `~/sbuildapp`…) → `S Build Hub.app` trong Applications. Không tìm thấy thì màn S Build Hub có ô để dán thư mục (hoặc file `.app`), S Hub nhớ cho lần sau. Nhật ký khởi động ở `<workspace>/buildhub.log`. Vẫn có thể tự điền `url` và `startCommand` trong config.json. Test: `node buildhubtest.js`.
+- Socin CI: CI riêng thay GitHub Actions cho mọi repo, một token, báo xanh/đỏ lên GitHub. Xem [docs/socin-studio/socin-ci.md](docs/socin-studio/socin-ci.md).
 - S Test Hub: tích hợp sẵn (lint, build, test, bảo mật, giao diện).
 - App khác: bấm là mở app trên máy bằng lệnh `command` trong config.json (sửa tên app cho đúng).
 

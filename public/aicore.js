@@ -148,6 +148,7 @@ Quy tắc:
     }
     const rules = [
       [/^(giup|tro giup|help|lenh|cac lenh|ban lam duoc gi)/, () => help()],
+      [/\b(socin )?ci\b.*(xanh|do|loi|trang thai|ket qua)|(trang thai|ket qua) (socin )?ci\b/, () => has('ci_status') && { text: '', calls: [{ name: 'ci_status', input: {} }] }],
       [/(trang thai|tong quan|dang chay gi|tinh hinh)/, () => has('hub_status') && { text: 'Mình xem trạng thái S Hub.', calls: [{ name: 'hub_status', input: {} }] }],
       [/(bat|chay|khoi dong) .*zoom/, () => has('zoom_start') && { text: 'Bật Zoom worker.', calls: [{ name: 'zoom_start', input: {} }] }],
       [/(tat|dung) .*zoom/, () => has('zoom_stop') && { text: 'Tắt Zoom worker.', calls: [{ name: 'zoom_stop', input: {} }] }],
