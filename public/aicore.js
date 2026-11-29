@@ -395,6 +395,7 @@ Quy tắc:
           const compact = CC.cleanCompact(c.compact, kept.length); if (compact) ext.compact = compact;
         }
         const grants = cleanGrants(c.grants); if (grants.length) ext.grants = grants;
+        if (Number.isInteger(c.memAt) && c.memAt > 0 && cut === 0) ext.memAt = Math.min(c.memAt, kept.length);
         if (c.branchOf && typeof c.branchOf.id === 'string') ext.branchOf = { id: c.branchOf.id.slice(0, 40), at: Number(c.branchOf.at) || 0 };
         return { id: c.id.slice(0, 40), title: c.title.slice(0, 120), updatedAt: Number(c.updatedAt) || 0, ...(c.projectId ? { projectId: String(c.projectId).slice(0, 40) } : {}), ...(c.pinned ? { pinned: true } : {}), messages: kept, ...ext };
       });

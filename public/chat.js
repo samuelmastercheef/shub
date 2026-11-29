@@ -327,6 +327,7 @@ function renderMsgs() {
   });
   const live = !th && busy && !S.running ? A.liveVisible(S.live) : '';
   if (live) html += `<div class="msg-ai live"><div class="md">${md(live)}</div></div>`;
+  if (!live && !th) html += memNoteHtml(c);
   else if (busy) html += `<div class="thinking">${th ? (th.queued ? 'Luồng đang xếp hàng…' : 'Luồng đang làm…') : S.running ? 'Đang chạy: ' + esc(S.running) : 'Socin AI đang nghĩ…'}</div>`;
   if (th && th.status === 'failed' && th.error) html += `<div class="msg-ai"><div class="md err">Lỗi: ${esc(th.error)}</div></div>`;
   if (th && th.status === 'stopped' && th.error) html += `<div class="msg-ai"><div class="md mut">${esc(th.error)}</div></div>`;
@@ -472,10 +473,12 @@ async function contextNow(query) {
   const thr = open.length ? `\nLuồng gần đây: ${open.map((t) => `${t.title} [${t.id}] ${PC.THREAD_STATUS[t.status]}${t.summary ? ': ' + t.summary.slice(0, 100) : ''}`).join('; ')}. Việc mới lớn/lâu → thread_start; nói về việc của một luồng → thread_message.` : '\nViệc lớn, nhiều bước hoặc chạy lâu → mở luồng riêng bằng thread_start. Nội dung dài để dùng lại → artifact_create.';
   const ags = (S.agents || []).filter((g) => !g.projectId || g.projectId === pid).slice(0, 8);
   const agt = ags.length ? `\nAgent có sẵn (tự giao việc khớp vai trò bằng ask_agent): ${ags.map((g) => `${g.name}: ${g.role.slice(0, 80)}`).join('; ')}.` : '';
-  if (!p) return (base + thr + agt).slice(0, A.LIMITS.contextChars);
+  let um = ''; try { um = (await api('GET', `/api/memory/context?budget=${budget()}&q=${encodeURIComponent(String(query || '').slice(0, 300))}`)).text || ''; } catch {}
+  if (um) um = '\n' + um;
+  if (!p) return (base + um + thr + agt).slice(0, A.LIMITS.contextChars);
   let pc = '';
   try { pc = (await api('GET', `/api/proj/context?project=${encodeURIComponent(p.id)}&budget=${budget()}&q=${encodeURIComponent(String(query || '').slice(0, 300))}`)).text || ''; } catch { pc = A.contextText({ project: p }); }
-  return `${base}\n${pc}${thr}${agt}`.slice(0, A.LIMITS.contextChars);
+  return `${base}${um}\n${pc}${thr}${agt}`.slice(0, A.LIMITS.contextChars);
 }
 async function showContext() {
   const c = current(); const pid = c ? c.projectId || '' : S.projectId || '';
@@ -487,6 +490,7 @@ async function showContext() {
   $('sideBody').innerHTML = `<p class="lbl">Dự án</p><select id="ctxProj"><option value="">Không thuộc dự án</option>${S.projects.map((p) => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(p.icon + ' ' + p.name)}</option>`).join('')}</select>
     <ul class="ctxsum">
       ${p0 ? `<li>Hướng dẫn<span>${p0.instructions ? p0.instructions.length + ' ký tự' : 'chưa có'}</span></li><li>Trí nhớ<span>${p0.memory.length} điều</span></li><li>Tệp<span>${p0.files.length} tệp · lấy đoạn khớp câu hỏi</span></li><li>Artifacts<span>${p0.artifacts.length}</span></li>` : '<li>Ngữ cảnh dự án<span>không có</span></li>'}
+      <li>Trí nhớ về bạn<span id="ctxUmem">…</span></li>
       <li>Lệnh dùng được<span>${S.tools.length}${mcpN ? ` · ${mcpN} từ MCP` : ''}</span></li>
       <li>Gửi kèm mỗi lượt<span>${ctx.length.toLocaleString('vi-VN')} / ${A.LIMITS.contextChars.toLocaleString('vi-VN')} ký tự</span></li>
     </ul>
@@ -499,6 +503,7 @@ async function showContext() {
   $('ctxProj').onchange = (e) => { const v = e.target.value || null; const ch = current(); if (ch) { ch.projectId = v; putChat({ ...ch }); } S.projectId = v; store.set('sc.project', v); renderHead(); showContext(); };
   $('ctxEdit').onclick = () => { const v = $('ctxProj').value; go('projects', v || undefined); };
   const cb = $('ctxCompact'); if (cb) cb.onclick = async () => { cb.disabled = true; $('ctxCmsg').textContent = 'Đang nén…'; const r = await compactChat(c.id, true); $('ctxCmsg').textContent = r && r.compressed ? `Đã nén, bớt khoảng ${(r.saved || 0).toLocaleString('vi-VN')} token mỗi lượt.` : 'Chưa nén được: hội thoại còn ngắn.'; renderMsgs(); setTimeout(showContext, 1200); };
+  api('GET', '/api/memory').then((m) => { const el = $('ctxUmem'); if (el) el.innerHTML = `${m.on ? m.items.length + ' điều' : 'đang tắt'} · <a href="#" data-usermem="1">quản lý</a>`; }).catch(() => { const el = $('ctxUmem'); if (el) el.textContent = 'không đọc được'; });
   const gb = $('ctxGrants'); if (gb) gb.onclick = (e) => { e.preventDefault(); const ch = current(); if (ch) { putChat({ ...ch, grants: [] }); showContext(); } };
   const ub = $('ctxUncompact'); if (ub) ub.onclick = () => { const ch = current(); if (ch) { putChat({ ...ch, compact: null }); renderMsgs(); showContext(); } };
 }
@@ -655,6 +660,7 @@ async function send(text, opt = {}) {
       aborted: () => abort,
     });
     if (res.source === 'local') S.engine = 'rules';
+    else if (!abort) memoryAfterTurn(chatId);
     if (res.source === 'local' && !model && !current().messages.some((m) => m.role === 'assistant' && m.hinted)) {
       // gợi ý bật model lần đầu
     }
@@ -662,6 +668,50 @@ async function send(text, opt = {}) {
     const c = current(); if (c) putChat({ ...c, messages: [...c.messages, { role: 'assistant', content: [{ type: 'text', text: 'Lỗi: ' + e.message }] }] });
   } finally { S.busy = false; S.running = null; S.live = ''; S.ctl = null; setBusy(); renderAll(); }
 }
+// ---------- trí nhớ về bạn (chung mọi cuộc trò chuyện, public/memcore.js) ----------
+/** Sau mỗi vài câu hỏi: nhờ thư ký rút điều đáng nhớ về người dùng (chạy nền, không chặn chat). */
+async function memoryAfterTurn(chatId) {
+  const c = S.chats.find((x) => x.id === chatId); if (!c || !window.MemCore || !MemCore.dueExtract(c.messages, c.memAt)) return;
+  const at = c.messages.length; putChat({ ...c, memAt: at });
+  const msgs = c.messages.slice(-MemCore.LIMITS.extractMessages).map((m) => ({ role: m.role, content: (m.content || []).filter((b) => b.type === 'text').map((b) => ({ type: 'text', text: String(b.text).slice(0, 2000) })) })).filter((m) => m.content.length);
+  let r; try { r = await api('POST', '/api/memory/extract', { messages: msgs, chatId }); } catch { return; }
+  if (r && r.applied && r.applied.length) { S.memNote = { chatId, at: Date.now(), items: r.applied }; if (S.currentId === chatId) renderMsgs(); }
+}
+function memNoteHtml(c) {
+  const n = S.memNote; if (!n || !c || n.chatId !== c.id || Date.now() - n.at > 10 * 60e3) return '';
+  const what = n.items.map((x) => (x.action === 'remove' ? 'quên một điều cũ' : esc(x.text))).slice(0, 3).join(' · ');
+  return `<div class="mut sm memnote">🧠 Đã nhớ về bạn: ${what}${n.items.length > 3 ? ` (+${n.items.length - 3})` : ''} · <a data-usermem="1">xem / sửa</a></div>`;
+}
+async function openUserMemory(editId) {
+  const sd = side('🧠 Trí nhớ về bạn');
+  let st; try { st = await api('GET', '/api/memory'); } catch (e) { sd.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const cats = st.cats || MemCore.CATS;
+  const item = (m) => editId === m.id
+    ? `<li class="umem edit"><select id="umCat">${Object.entries(cats).map(([k, v]) => `<option value="${k}" ${k === m.cat ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select><textarea id="umText" rows="2">${esc(m.text)}</textarea><div class="row"><button class="cta sm" data-umsave="${esc(m.id)}">Lưu</button><button class="ghost sm" data-umcancel="1">Huỷ</button></div></li>`
+    : `<li class="umem${m.pinned ? ' pin' : ''}"><span>${m.pinned ? '📌 ' : ''}${esc(m.text)}<small>${esc(MemCore.BY[m.by] || '')} · ${new Date(m.at).toLocaleDateString('vi-VN')}</small></span><span class="umacts"><a data-umpin="${esc(m.id)}" title="${m.pinned ? 'Bỏ ghim' : 'Ghim: luôn gửi kèm'}">${m.pinned ? 'Bỏ ghim' : 'Ghim'}</a><a data-umedit="${esc(m.id)}">Sửa</a><a data-umdel="${esc(m.id)}">Quên</a></span></li>`;
+  const groups = Object.keys(cats).map((k) => { const list = st.items.filter((m) => m.cat === k); return list.length ? `<p class="lbl">${esc(cats[k])} <span class="mut">${list.length}</span></p><ul class="umlist">${list.map(item).join('')}</ul>` : ''; }).join('');
+  sd.innerHTML = `<p class="mut" style="font-size:12.5px;margin:0 0 8px">Những điều Socin AI nhớ về bạn, dùng cho mọi cuộc trò chuyện để trả lời hợp ý. Lưu ở máy này; mỗi lượt chỉ gửi kèm vài điều liên quan. Không bao giờ lưu mật khẩu, khoá, mã OTP, số thẻ.</p>
+    <label class="row sm"><input type="checkbox" id="umOn" ${st.on ? 'checked' : ''}> Dùng trí nhớ về bạn</label>
+    <label class="row sm"><input type="checkbox" id="umAuto" ${st.auto ? 'checked' : ''} ${st.on ? '' : 'disabled'}> Thư ký tự rút điều đáng nhớ sau mỗi ${MemCore.LIMITS.every} câu hỏi (model trên máy)</label>
+    <div class="row" style="margin:10px 0"><select id="umNewCat">${Object.entries(cats).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select><input id="umNew" placeholder="Thêm một điều, ví dụ: Gọi tôi là anh, trả lời ngắn gọn" style="flex:1"><button class="cta sm" id="umAdd">Thêm</button></div>
+    <p class="err sm" id="umErr" hidden></p>
+    ${groups || '<p class="mut">Chưa nhớ điều gì. Cứ trò chuyện bình thường, hoặc nói "nhớ giúp…".</p>'}
+    ${st.items.length ? `<p style="margin-top:14px"><a class="mut sm" href="#" id="umClear">Quên hết ${st.items.length} điều</a></p>` : ''}`;
+  const err = (m) => { const e = $('umErr'); e.hidden = !m; e.textContent = m || ''; };
+  const call = async (p, b, keep) => { try { const r = await api('POST', p, b); if (r.ok === false && r.note) return err(r.note); openUserMemory(keep); } catch (e) { err(e.message); } };
+  $('umOn').onchange = (e) => call('/api/memory/settings', { on: e.target.checked });
+  $('umAuto').onchange = (e) => call('/api/memory/settings', { auto: e.target.checked });
+  $('umAdd').onclick = () => { const t = $('umNew').value.trim(); if (t) call('/api/memory/op', { action: 'add', cat: $('umNewCat').value, text: t }); };
+  $('umNew').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) $('umAdd').click(); };
+  sd.querySelectorAll('[data-umpin]').forEach((a) => { a.onclick = () => call('/api/memory/op', { action: 'pin', id: a.dataset.umpin }); });
+  sd.querySelectorAll('[data-umedit]').forEach((a) => { a.onclick = () => openUserMemory(a.dataset.umedit); });
+  sd.querySelectorAll('[data-umdel]').forEach((a) => { a.onclick = () => call('/api/memory/op', { action: 'remove', id: a.dataset.umdel }); });
+  sd.querySelectorAll('[data-umcancel]').forEach((a) => { a.onclick = () => openUserMemory(); });
+  sd.querySelectorAll('[data-umsave]').forEach((a) => { a.onclick = () => call('/api/memory/op', { action: 'update', id: a.dataset.umsave, text: $('umText').value, cat: $('umCat').value }); });
+  const cl = $('umClear'); if (cl) cl.onclick = (e) => { e.preventDefault(); if (confirm('Quên hết mọi điều Socin AI nhớ về bạn?')) call('/api/memory/clear', {}); };
+}
+document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('[data-usermem]'); if (a) { e.preventDefault(); openUserMemory(); } });
+
 // ---------- luồng ----------
 function hideRouteHint() { $('routeHint').hidden = true; }
 function showRouteHint(hit, q) {
