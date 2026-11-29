@@ -169,9 +169,9 @@ module.exports = function station({ WS, cfg, json, body, ai, code, fetchImpl, au
         if (!def) return { text: `Lệnh "${name}" không có hoặc vượt mức quyền đang chọn.`, isError: true };
         let confirmed = false;
         if (AI.needsAsk(def.access)) {
-          if (def.access === 'files' && S.always.includes(name)) confirmed = true;
+          if (def.access === 'files' && !def.noAlways && S.always.includes(name)) confirmed = true;
           else {
-            const d = await ask(sid, { name, title: def.title || name, kind: def.access === 'paid' ? 'paid' : 'tool', preview: `${name} ${JSON.stringify(input || {}, null, 1)}`.slice(0, 4000), always: def.access !== 'paid' });
+            const d = await ask(sid, { name, title: def.title || name, kind: def.access === 'paid' ? 'paid' : 'tool', preview: `${name} ${JSON.stringify(input || {}, null, 1)}`.slice(0, 4000), always: def.access !== 'paid' && !def.noAlways });
             if (d !== 'once' && d !== 'always') return { text: d === 'timeout' ? 'Hết giờ chờ người dùng duyệt nên không chạy.' : 'Người dùng đã từ chối lệnh này.', isError: true };
             if (d === 'always' && def.access === 'files') S.always.push(name);
             confirmed = true;

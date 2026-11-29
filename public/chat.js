@@ -446,7 +446,7 @@ async function runTool(chatId, name, input) {
   let confirmed = false;
   if (A.needsAsk(def.access)) {
     const set0 = always.get(chatId);
-    if (def.access === 'files' && set0 && set0.has(name)) confirmed = true;
+    if (def.access === 'files' && !def.noAlways && set0 && set0.has(name)) confirmed = true;
     else {
       const v = await askPermission(def, input);
       if (v === 'deny') return { text: 'Người dùng đã từ chối lệnh này.', isError: true };
@@ -772,10 +772,30 @@ $('artBtn').onclick = async () => {
 };
 
 // ---------- plugin & kết nối ----------
+// Điều khiển ứng dụng máy tính (agent-desktop): tuỳ chọn, mặc định tắt, mỗi thao tác hỏi người dùng.
+function desktopBox(d) {
+  const perm = d.permissions && d.permissions.accessibility ? d.permissions.accessibility.state : '';
+  const permTxt = { granted: 'đã cấp quyền Trợ năng', denied: 'chưa cấp quyền Trợ năng', not_required: 'không cần cấp quyền' }[perm] || (perm ? 'quyền: ' + perm : '');
+  return `<h2>Điều khiển ứng dụng máy tính</h2>
+    <div class="box form">
+      <div class="row"><div style="flex:1"><b>🖥 Cho Socin AI đọc và thao tác ứng dụng trên máy</b><div class="mut sm">Finder, Excel, phần mềm kế toán... qua cây trợ năng của hệ điều hành (agent-desktop của Vercel Labs, Apache-2.0, chạy offline, không chụp màn hình). Đọc thì chạy ngay; mỗi lần bấm, gõ, nhấn phím, mở ứng dụng đều hỏi bạn. Không điều khiển Facebook, trình duyệt (dùng tiện ích trình duyệt Socin), trình quản lý mật khẩu; không gõ mật khẩu, OTP.</div></div>
+        <span class="tag ${d.enabled ? 'ok' : ''}">${d.enabled ? 'Đang bật' : 'Đang tắt'}</span><button class="${d.enabled ? 'ghost' : 'cta'}" id="dkTog" ${d.installed || d.enabled ? '' : 'disabled title="Cài agent-desktop trước"'}>${d.enabled ? 'Tắt' : 'Bật'}</button></div>
+      <div class="row sm"><span style="flex:1">${d.installed ? `✓ agent-desktop ${esc(d.version || '')} · <span class="mut">${esc(d.bin)}</span>${permTxt ? ` · <span class="${perm === 'denied' ? 'err' : ''}">${esc(permTxt)}</span>` : ''}` : d.installing ? 'Đang cài agent-desktop…' : 'Chưa cài agent-desktop trên máy này.'}${d.error ? ` · <span class="err">${esc(d.error)}</span>` : ''}</span>
+        ${d.installed ? (perm && perm !== 'granted' && perm !== 'not_required' ? '<button class="ghost sm" id="dkPerm">Cấp quyền</button>' : '') : '<button class="cta sm" id="dkInst">Cài agent-desktop</button>'}</div>
+      <div class="sm mut" id="dkRes">${d.platform === 'darwin' && d.installed ? 'macOS: cần cấp quyền Trợ năng (Accessibility) cho Socin Studio trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật.' : ''}</div>
+      ${d.log && d.log.length ? `<div class="sm mut">Gần đây: ${d.log.slice(0, 8).map((l) => `${esc(l.text || l.tool)} ${l.ok ? '✓' : '✗'}`).join(' · ')}</div>` : ''}
+    </div>`;
+}
+function bindDesktop(el) {
+  const res = (t, err) => { const o = el.querySelector('#dkRes'); if (o) o.innerHTML = err ? `<span class="err">${esc(t)}</span>` : esc(t); };
+  const tog = el.querySelector('#dkTog'); if (tog) tog.onclick = async () => { try { await api('POST', '/api/desktop/toggle', { enabled: tog.textContent.trim() === 'Bật' }); await loadTools(); renderPlugins(); } catch (e) { res(e.message, true); } };
+  const inst = el.querySelector('#dkInst'); if (inst) inst.onclick = async () => { inst.disabled = true; res('Đang cài agent-desktop (npm, khoảng 1 phút)…'); try { await api('POST', '/api/desktop/install', {}); renderPlugins(); } catch (e) { inst.disabled = false; res(e.message, true); } };
+  const perm = el.querySelector('#dkPerm'); if (perm) perm.onclick = async () => { const r = await api('POST', '/api/desktop/permissions', {}).catch((e) => ({ error: e.message })); res(r.error ? r.error : 'Đã mở Cài đặt hệ thống. Cấp quyền xong bấm lại Plugin & kết nối để kiểm tra.', !!r.error); };
+}
 async function renderPlugins() {
   const el = $('v-plugins');
   el.innerHTML = '<div class="page"><div class="pagein"><p class="mut">Đang tải…</p></div></div>';
-  const [cat, gw] = await Promise.all([api('GET', '/api/ai/plugins').catch(() => ({ plugins: [], servers: [], store: [] })), api('GET', '/api/ai/gateway').catch(() => null)]);
+  const [cat, gw, dk] = await Promise.all([api('GET', '/api/ai/plugins').catch(() => ({ plugins: [], servers: [], store: [] })), api('GET', '/api/ai/gateway').catch(() => null), api('GET', '/api/desktop/status').catch(() => null)]);
   const servers = cat.servers || [];
   const instOf = (p) => servers.find((s) => s.pluginId === p.id);
   const a = S.account;
@@ -789,6 +809,7 @@ async function renderPlugins() {
         <div class="ft">${state}<span class="tag">${esc(cats[p.category] || p.category)}</span>${p.offline ? '<span class="tag">Chạy offline</span>' : '<span class="tag">Cần mạng</span>'}${p.requires ? `<span class="tag">cần ${esc(p.requires.join(', '))}</span>` : ''}</div>
         <div class="ft">${builtin ? (blocked ? '<button class="cta sm" data-login="1">Đăng nhập</button>' : '') : s ? `<button class="ghost sm" data-test="${esc(s.id)}">Thử</button><button class="ghost sm" data-tog="${esc(s.id)}" data-on="${s.enabled ? 0 : 1}">${s.enabled ? 'Tắt' : 'Bật'}</button>` : `<button class="cta sm" data-inst="${esc(p.id)}">Cài</button>`}${p.homepage ? `<a class="sm" href="${esc(p.homepage)}" target="_blank" rel="noopener">Trang chủ</a>` : ''}</div><div class="sm mut" data-res="${esc(s ? s.id : p.id)}"></div></div>`; }).join('')}</div>
     ${cat.store && cat.store.length ? `<h2>Dịch vụ trong Store Socin</h2><div class="cards">${cat.store.map((i) => `<div class="pcard"><b>${esc(i.name)}</b><p>${esc(i.description)}</p><div class="ft"><span class="tag">${Number(i.price_vnd).toLocaleString('vi-VN')}đ${i.recurring ? '/tháng' : ''}</span>${cat.storeUrl ? `<a class="sm" href="${esc(cat.storeUrl)}" target="_blank" rel="noopener">Mua trong Socin</a>` : ''}</div></div>`).join('')}</div>` : ''}
+    ${dk ? desktopBox(dk) : ''}
     <h2>Máy chủ MCP đã kết nối</h2>
     <div class="box">${servers.map((s) => `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><b style="min-width:150px">${esc(s.name)}</b><span class="mut sm" style="flex:1;word-break:break-all">${esc(s.kind === 'mcp-http' ? (s.url === 'auto' ? 'tự dò cổng S Draw' : s.url) : [s.command, ...(s.args || [])].join(' '))}${s.hasToken ? ' · có mã khoá' : ''}${s.error ? ` · <span class="err">${esc(s.error)}</span>` : ''}</span><span class="tag ${s.enabled ? 'ok' : ''}">${s.enabled ? 'Bật' : 'Tắt'}</span><button class="ghost sm" data-test="${esc(s.id)}">Thử</button><button class="ghost sm" data-tog="${esc(s.id)}" data-on="${s.enabled ? 0 : 1}">${s.enabled ? 'Tắt' : 'Bật'}</button>${s.builtin ? '' : `<button class="ghost sm" data-rm="${esc(s.id)}">Gỡ</button>`}</div><div class="sm mut" data-res="${esc(s.id)}"></div>`).join('') || '<p class="mut">Chưa có.</p>'}
       <details style="margin-top:10px"><summary style="cursor:pointer"><b>Thêm máy chủ MCP khác</b></summary><div class="form" style="margin-top:10px">
@@ -825,6 +846,7 @@ async function renderPlugins() {
     if (out) out.innerHTML = r.ok ? `✓ ${r.tools.length} lệnh: ${r.tools.slice(0, 12).map((t) => esc(t.name)).join(', ')}${r.tools.length > 12 ? '…' : ''}` : `<span class="err">${esc(r.error)}</span>`;
     await loadTools();
   }; });
+  if (dk) bindDesktop(el);
   $('mxKind').onchange = () => { const st = $('mxKind').value === 'mcp-stdio'; $('mxUrlL').hidden = st; $('mxCmdL').hidden = !st; };
   $('mxAdd').onclick = async () => { try { await api('POST', '/api/ai/mcp/servers', { name: $('mxName').value, kind: $('mxKind').value, url: $('mxUrl').value, command: $('mxCmd').value, args: $('mxArgs').value, token: $('mxTok').value }); await loadTools(); renderPlugins(); } catch (e) { $('mxErr').textContent = e.message; } };
   if (gw) {
