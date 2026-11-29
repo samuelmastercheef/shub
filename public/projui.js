@@ -5,7 +5,7 @@
 const P = window.ProjCore;
 const $ = (id) => document.getElementById(id);
 const ST_ICON = { working: '◐', waiting: '⏸', done: '✓', failed: '⚠', stopped: '■', idle: '○' };
-const KIND_ICON = { markdown: '📄', html: '🌐', code: '⌨️', text: '📝', json: '🧾', svg: '🖼' };
+const KIND_ICON = { markdown: '📄', html: '🌐', code: '⌨️', text: '📝', json: '🧾', svg: '🖼', mermaid: '🔀', react: '⚛️' };
 const ago = (t) => { const s = (Date.now() - t) / 1000; return s < 60 ? 'vừa xong' : s < 3600 ? Math.round(s / 60) + ' phút trước' : s < 86400 ? Math.round(s / 3600) + ' giờ trước' : new Date(t).toLocaleDateString('vi-VN'); };
 const kb = (n) => (n < 1000 ? n + ' B' : n < 1e6 ? Math.round(n / 100) / 10 + ' KB' : Math.round(n / 1e5) / 10 + ' MB');
 let H = null;
@@ -252,6 +252,11 @@ async function pdfText(file, onPage) {
 }
 
 // ---------- artifact ----------
+/** Khung xem trước cách ly (sandbox allow-scripts, không cùng nguồn gốc với Studio) cho HTML, SVG, Mermaid, React. */
+function previewFrame(kind, content) {
+  const f = document.createElement('iframe'); f.className = 'artframe'; f.setAttribute('sandbox', 'allow-scripts'); f.setAttribute('referrerpolicy', 'no-referrer');
+  f.srcdoc = window.ArtView ? window.ArtView.srcdoc(kind, content) : content; return f;
+}
 async function openArtifact(projectId, id, ver) {
   const { api, esc, md } = H;
   let a;
@@ -260,14 +265,14 @@ async function openArtifact(projectId, id, ver) {
   const prev = a.versions[a.versions.indexOf(v) - 1];
   const sd = H.side((KIND_ICON[a.kind] || '📄') + ' ' + a.title, true);
   const tab = H.S.artTab || 'view';
-  const viewable = ['html', 'svg', 'markdown'].includes(a.kind);
+  const viewable = ['html', 'svg', 'markdown', 'mermaid', 'react'].includes(a.kind);
   sd.innerHTML = `<div class="arthead"><select id="artVer">${[...a.versions].reverse().map((x) => `<option value="${x.v}" ${x.v === v.v ? 'selected' : ''}>v${x.v} · ${x.by === 'ai' ? 'AI' : 'Bạn'} · ${esc(x.note || '')} · ${new Date(x.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</option>`).join('')}</select>
     <div class="seg">${viewable ? `<a data-tab="view" class="${tab === 'view' ? 'on' : ''}">Xem trước</a>` : ''}<a data-tab="code" class="${tab === 'code' || !viewable ? 'on' : ''}">Nội dung</a>${prev ? `<a data-tab="diff" class="${tab === 'diff' ? 'on' : ''}">Thay đổi</a>` : ''}<a data-tab="edit" class="${tab === 'edit' ? 'on' : ''}">Sửa</a></div>
     <span class="flex"></span><button class="ghost sm" id="artCopy">Sao chép</button><button class="ghost sm" id="artDl">Tải về</button></div>
     <div class="artbody" id="artBody"></div>
     <div class="row sm mut"><span>${esc(P.ART_KINDS[a.kind])} · ${a.versions.length} phiên bản · ${v.content.length.toLocaleString('vi-VN')} ký tự</span><span class="flex"></span>${v.v !== a.versions[a.versions.length - 1].v ? '<button class="ghost sm" id="artRestore">Khôi phục bản này</button>' : ''}<button class="ghost sm danger" id="artDel">Xoá</button></div>`;
   const body = $('artBody'); const t = !viewable && tab === 'view' ? 'code' : tab;
-  if (t === 'view' && (a.kind === 'html' || a.kind === 'svg')) { const f = document.createElement('iframe'); f.className = 'artframe'; f.setAttribute('sandbox', 'allow-scripts'); f.srcdoc = a.kind === 'svg' ? `<body style="margin:0;display:grid;place-items:center;min-height:100vh">${v.content}</body>` : v.content; body.append(f); }
+  if (t === 'view' && a.kind !== 'markdown') body.append(previewFrame(a.kind, v.content));
   else if (t === 'view') body.innerHTML = `<div class="md artmd">${md(v.content)}</div>`;
   else if (t === 'diff' && prev) body.innerHTML = `<pre class="artcode diff">${P.lineDiff(prev.content, v.content).map((x) => `<span class="d${x.t === '+' ? 'a' : x.t === '-' ? 'r' : ''}">${x.t} ${esc(x.s)}</span>`).join('\n')}</pre>`;
   else if (t === 'edit') { body.innerHTML = `<textarea id="artEd" class="artcode" spellcheck="false">${esc(v.content)}</textarea><div class="row"><input id="artNote" placeholder="Ghi chú phiên bản (tuỳ chọn)" style="flex:1"><button class="cta sm" id="artSave">Lưu phiên bản mới</button></div>`; $('artSave').onclick = async () => { await api('POST', '/api/proj/artifact/save', { projectId, id, content: $('artEd').value, note: $('artNote').value }); H.S.artTab = viewable ? 'view' : 'code'; openArtifact(projectId, id); H.refreshProjects(); }; }
@@ -275,7 +280,7 @@ async function openArtifact(projectId, id, ver) {
   $('artVer').onchange = (e) => openArtifact(projectId, id, Number(e.target.value));
   sd.querySelectorAll('[data-tab]').forEach((x) => { x.onclick = () => { H.S.artTab = x.dataset.tab; openArtifact(projectId, id, v.v); }; });
   $('artCopy').onclick = () => { navigator.clipboard?.writeText(v.content); $('artCopy').textContent = 'Đã chép'; };
-  $('artDl').onclick = () => { const ext = { html: 'html', svg: 'svg', markdown: 'md', json: 'json', text: 'txt', code: ({ javascript: 'js', js: 'js', python: 'py', py: 'py', typescript: 'ts', ts: 'ts', css: 'css', sh: 'sh', bash: 'sh', sql: 'sql' })[(a.lang || '').toLowerCase()] || 'txt' }[a.kind]; const u = URL.createObjectURL(new Blob([v.content], { type: 'text/plain;charset=utf-8' })); const l = document.createElement('a'); l.href = u; l.download = a.title.replace(/[\\/:*?"<>|]/g, '_') + '.' + ext; l.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); };
+  $('artDl').onclick = () => { const ext = { html: 'html', svg: 'svg', mermaid: 'mmd', react: 'jsx', markdown: 'md', json: 'json', text: 'txt', code: ({ javascript: 'js', js: 'js', python: 'py', py: 'py', typescript: 'ts', ts: 'ts', css: 'css', sh: 'sh', bash: 'sh', sql: 'sql' })[(a.lang || '').toLowerCase()] || 'txt' }[a.kind]; const u = URL.createObjectURL(new Blob([v.content], { type: 'text/plain;charset=utf-8' })); const l = document.createElement('a'); l.href = u; l.download = a.title.replace(/[\\/:*?"<>|]/g, '_') + '.' + ext; l.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); };
   if ($('artRestore')) $('artRestore').onclick = async () => { await api('POST', '/api/proj/artifact/restore', { projectId, id, version: v.v }); openArtifact(projectId, id); };
   $('artDel').onclick = async () => { if (!confirm(`Xoá artifact "${a.title}" và mọi phiên bản?`)) return; await api('POST', '/api/proj/artifact/remove', { projectId, id }); H.closeSide(); H.refreshProjects(); };
 }
@@ -335,5 +340,5 @@ async function renderSchedules(el, editId) {
   };
 }
 
-window.ProjUI = { init(h) { H = h; }, renderList, renderImport, openProject, openArtifact, renderSchedules, ST_ICON, KIND_ICON, ago };
+window.ProjUI = { init(h) { H = h; }, renderList, renderImport, openProject, openArtifact, previewFrame, renderSchedules, ST_ICON, KIND_ICON, ago };
 })();

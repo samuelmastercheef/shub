@@ -32,7 +32,12 @@ const budget = () => (!S.account.linked || (S.llm && S.llm.config.mode === 'loca
 function md(src) {
   const blocks = String(src || '').split(/```/);
   return blocks.map((b, i) => {
-    if (i % 2) { const nl = b.indexOf('\n'); return `<pre><code>${esc(nl >= 0 ? b.slice(nl + 1) : b)}</code></pre>`; }
+    if (i % 2) {
+      const nl = b.indexOf('\n'); const lang = nl >= 0 ? b.slice(0, nl).trim() : ''; const code = nl >= 0 ? b.slice(nl + 1) : b;
+      const kind = i < blocks.length - 1 && window.ArtView ? ArtView.kindOf(lang, code) : null;
+      if (!kind) return `<pre><code>${esc(code)}</code></pre>`;
+      return `<div class="pvcode" data-kind="${kind}"><div class="pvbar"><span>${esc(ArtView.KINDS[kind])}</span><span class="flex"></span><button class="ghost sm" data-pv="view">▶ Xem trước</button><button class="ghost sm" data-pv="save">Lưu thành artifact</button><button class="ghost sm" data-pv="copy">Sao chép</button></div><pre><code>${esc(code)}</code></pre></div>`;
+    }
     const lines = b.split('\n'); let out = '', list = null;
     const inline = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
@@ -52,8 +57,12 @@ function md(src) {
 }
 
 // ---------- tải dữ liệu ----------
-async function loadTools() { try { S.tools = (await api('GET', '/api/ai/tools')).tools || []; } catch { S.tools = []; } await loadAgents(); }
-async function loadAgents() { try { S.agents = (await api('GET', '/api/flow/agents')).agents || []; } catch { S.agents = S.agents || []; } return S.agents; }
+async function loadTools() { try { const r = await api('GET', '/api/ai/tools'); S.tools = r.tools || []; S.policies = r.policies || {}; } catch { S.tools = []; } await loadAgents(); }
+/** Đặt chế độ duyệt cho một lệnh (ask · always · deny), lưu ở máy. */
+async function setPolicy(name, policy) {
+  try { const r = await api('POST', '/api/ai/policy', { name, policy }); S.policies = r.policies || {}; return true; } catch (e) { S.policyErr = e.message; return false; }
+}
+async function loadAgents() { try { S.agents = (await api('GET', '/api/flow/agents')).agents || []; } catch { S.agents = S.agents || []; } try { S.groups = (await api('GET', '/api/flow/groups')).groups || []; } catch { S.groups = S.groups || []; } return S.agents; }
 async function loadApps() { try { S.apps = (await api('GET', '/api/apps')).apps || []; } catch { S.apps = []; } }
 async function loadAccount() { try { S.account = await api('GET', '/api/ai/account'); } catch { S.account = { linked: false }; } renderAcct(); renderEngine(); }
 async function refreshLlm() { try { S.llm = await api('GET', '/api/ai/llm'); } catch { S.llm = null; } renderModelBtn(); return S.llm; }
@@ -318,6 +327,7 @@ function renderMsgs() {
   });
   const live = !th && busy && !S.running ? A.liveVisible(S.live) : '';
   if (live) html += `<div class="msg-ai live"><div class="md">${md(live)}</div></div>`;
+  if (!live && !th) html += memNoteHtml(c);
   else if (busy) html += `<div class="thinking">${th ? (th.queued ? 'Luồng đang xếp hàng…' : 'Luồng đang làm…') : S.running ? 'Đang chạy: ' + esc(S.running) : 'Socin AI đang nghĩ…'}</div>`;
   if (th && th.status === 'failed' && th.error) html += `<div class="msg-ai"><div class="md err">Lỗi: ${esc(th.error)}</div></div>`;
   if (th && th.status === 'stopped' && th.error) html += `<div class="msg-ai"><div class="md mut">${esc(th.error)}</div></div>`;
@@ -463,10 +473,14 @@ async function contextNow(query) {
   const thr = open.length ? `\nLuồng gần đây: ${open.map((t) => `${t.title} [${t.id}] ${PC.THREAD_STATUS[t.status]}${t.summary ? ': ' + t.summary.slice(0, 100) : ''}`).join('; ')}. Việc mới lớn/lâu → thread_start; nói về việc của một luồng → thread_message.` : '\nViệc lớn, nhiều bước hoặc chạy lâu → mở luồng riêng bằng thread_start. Nội dung dài để dùng lại → artifact_create.';
   const ags = (S.agents || []).filter((g) => !g.projectId || g.projectId === pid).slice(0, 8);
   const agt = ags.length ? `\nAgent có sẵn (tự giao việc khớp vai trò bằng ask_agent): ${ags.map((g) => `${g.name}: ${g.role.slice(0, 80)}`).join('; ')}.` : '';
-  if (!p) return (base + thr + agt).slice(0, A.LIMITS.contextChars);
+  const grs = (S.groups || []).filter((g) => !g.projectId || g.projectId === pid).slice(0, 6);
+  const grt = grs.length && window.GroupCore ? `\nNhóm agent (việc cần nhiều góc nhìn / soạn rồi duyệt → ask_agent_group): ${grs.map((g) => `${g.name} (${GroupCore.MODES[g.mode].label})`).join('; ')}.` : '';
+  let um = ''; try { um = (await api('GET', `/api/memory/context?budget=${budget()}&q=${encodeURIComponent(String(query || '').slice(0, 300))}`)).text || ''; } catch {}
+  if (um) um = '\n' + um;
+  if (!p) return (base + um + thr + agt + grt).slice(0, A.LIMITS.contextChars);
   let pc = '';
   try { pc = (await api('GET', `/api/proj/context?project=${encodeURIComponent(p.id)}&budget=${budget()}&q=${encodeURIComponent(String(query || '').slice(0, 300))}`)).text || ''; } catch { pc = A.contextText({ project: p }); }
-  return `${base}\n${pc}${thr}${agt}`.slice(0, A.LIMITS.contextChars);
+  return `${base}${um}\n${pc}${thr}${agt}${grt}`.slice(0, A.LIMITS.contextChars);
 }
 async function showContext() {
   const c = current(); const pid = c ? c.projectId || '' : S.projectId || '';
@@ -478,31 +492,35 @@ async function showContext() {
   $('sideBody').innerHTML = `<p class="lbl">Dự án</p><select id="ctxProj"><option value="">Không thuộc dự án</option>${S.projects.map((p) => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(p.icon + ' ' + p.name)}</option>`).join('')}</select>
     <ul class="ctxsum">
       ${p0 ? `<li>Hướng dẫn<span>${p0.instructions ? p0.instructions.length + ' ký tự' : 'chưa có'}</span></li><li>Trí nhớ<span>${p0.memory.length} điều</span></li><li>Tệp<span>${p0.files.length} tệp · lấy đoạn khớp câu hỏi</span></li><li>Artifacts<span>${p0.artifacts.length}</span></li>` : '<li>Ngữ cảnh dự án<span>không có</span></li>'}
+      <li>Trí nhớ về bạn<span id="ctxUmem">…</span></li>
       <li>Lệnh dùng được<span>${S.tools.length}${mcpN ? ` · ${mcpN} từ MCP` : ''}</span></li>
       <li>Gửi kèm mỗi lượt<span>${ctx.length.toLocaleString('vi-VN')} / ${A.LIMITS.contextChars.toLocaleString('vi-VN')} ký tự</span></li>
     </ul>
     <div class="bar"><i style="width:${pct}%"></i></div>
     <details><summary>Xem đúng văn bản trợ lý nhận (${budget() === 'small' ? 'bản gọn cho model trên máy' : 'bản đầy đủ'})</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--soft);border-radius:8px;padding:8px;max-height:46vh;overflow:auto;margin:8px 0 0">${esc(ctx)}</pre></details>
     <button class="ghost sm" id="ctxEdit">${p0 ? 'Sửa hướng dẫn, trí nhớ, tệp của dự án' : 'Mở Dự án'}</button>
-    ${c && c.messages.length ? `<p class="lbl" style="margin-top:14px">Hội thoại</p><ul class="ctxsum"><li>Tin nhắn<span>${c.messages.length}</span></li><li>Đã nén<span>${c.compact ? `${c.compact.cut} tin cũ → tóm tắt` : 'chưa'}</span></li></ul>
+    ${c && c.messages.length ? `<p class="lbl" style="margin-top:14px">Hội thoại</p><ul class="ctxsum"><li>Tin nhắn<span>${c.messages.length}</span></li><li>Đã nén<span>${c.compact ? `${c.compact.cut} tin cũ → tóm tắt` : 'chưa'}</span></li>${(c.grants || []).length ? `<li>Cho phép trong cuộc này<span>${c.grants.map(esc).join(', ')} <a href="#" id="ctxGrants">bỏ</a></span></li>` : ''}</ul>
     <p class="mut" style="font-size:12.5px;margin:4px 0 8px">Hội thoại dài sẽ tự nén: phần cũ được tóm tắt để model đọc nhanh và đỡ token, màn hình vẫn giữ đủ.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ghost sm" id="ctxCompact" ${S.busy || c.messages.length < 6 ? 'disabled' : ''}>Nén ngay</button>${c.compact ? '<button class="ghost sm" id="ctxUncompact">Bỏ nén</button>' : ''}</div><p class="mut" id="ctxCmsg" style="font-size:12.5px"></p>` : ''}`;
   $('ctxProj').onchange = (e) => { const v = e.target.value || null; const ch = current(); if (ch) { ch.projectId = v; putChat({ ...ch }); } S.projectId = v; store.set('sc.project', v); renderHead(); showContext(); };
   $('ctxEdit').onclick = () => { const v = $('ctxProj').value; go('projects', v || undefined); };
   const cb = $('ctxCompact'); if (cb) cb.onclick = async () => { cb.disabled = true; $('ctxCmsg').textContent = 'Đang nén…'; const r = await compactChat(c.id, true); $('ctxCmsg').textContent = r && r.compressed ? `Đã nén, bớt khoảng ${(r.saved || 0).toLocaleString('vi-VN')} token mỗi lượt.` : 'Chưa nén được: hội thoại còn ngắn.'; renderMsgs(); setTimeout(showContext, 1200); };
+  api('GET', '/api/memory').then((m) => { const el = $('ctxUmem'); if (el) el.innerHTML = `${m.on ? m.items.length + ' điều' : 'đang tắt'} · <a href="#" data-usermem="1">quản lý</a>`; }).catch(() => { const el = $('ctxUmem'); if (el) el.textContent = 'không đọc được'; });
+  const gb = $('ctxGrants'); if (gb) gb.onclick = (e) => { e.preventDefault(); const ch = current(); if (ch) { putChat({ ...ch, grants: [] }); showContext(); } };
   const ub = $('ctxUncompact'); if (ub) ub.onclick = () => { const ch = current(); if (ch) { putChat({ ...ch, compact: null }); renderMsgs(); showContext(); } };
 }
 
 // ---------- quyền và lệnh ----------
-const always = new Map();
+// Mỗi lệnh lớn có chế độ duyệt: Hỏi mỗi lần (mặc định) · Luôn cho phép (lưu ở máy) · Chặn. "Cho phép trong cuộc này" lưu vào cuộc trò chuyện (grants).
 let answer = null;
 function askPermission(def, input) {
   return new Promise((resolve) => {
     answer = resolve;
-    const paid = def.access === 'paid';
+    const paid = def.access === 'paid'; const more = A.canAlways(def);
     $('ask').hidden = false;
     $('ask').innerHTML = `<b>${def.noAlways ? esc(def.title) : `Socin AI muốn ${paid ? 'chạy lệnh tốn phí' : 'thực hiện thay đổi quan trọng'}: ${esc(def.title || def.name)}`}</b><code>${esc(def.name)} ${esc(typeof input === 'string' ? input : JSON.stringify(input))}</code>
-      <div class="row"><button class="cta sm" data-v="once">Cho phép</button>${paid || def.noAlways ? '' : '<button class="ghost sm" data-v="always">Luôn cho phép trong cuộc này</button>'}<button class="ghost sm" data-v="deny">Từ chối</button></div>`;
+      <div class="row"><button class="cta sm" data-v="once">Cho phép</button>${more ? '<button class="ghost sm" data-v="chat">Cho phép trong cuộc này</button><button class="ghost sm" data-v="always" title="Lưu ở máy này, đổi lại ở bảng lệnh">Luôn cho phép lệnh này</button>' : ''}<button class="ghost sm" data-v="deny">Từ chối</button>${def.noAlways ? '' : '<button class="ghost sm" data-v="block" title="Không hỏi nữa, model sẽ được báo là lệnh bị chặn">Chặn lệnh này</button>'}</div>
+      ${paid ? '<p class="mut sm">Lệnh tốn phí luôn hỏi trước.</p>' : ''}`;
     $('ask').querySelectorAll('button').forEach((b) => { b.onclick = () => { $('ask').hidden = true; const f = answer; answer = null; f && f(b.dataset.v); }; });
   });
 }
@@ -510,16 +528,17 @@ async function runTool(chatId, name, input) {
   const def = toolDef(name);
   if (!def) return { text: `Không có lệnh "${name}"`, isError: true };
   if (!A.allowedBy(S.mode, def.access)) return { text: `Trợ lý đang để quyền "${A.MODES[S.mode]}", lệnh ${name} chưa được phép. Nhờ người dùng đổi ô "Quyền" dưới khung chat.`, isError: true };
-  let confirmed = false;
-  if (A.needsAsk(def.access)) {
-    const set0 = always.get(chatId);
-    if (def.access === 'files' && !def.noAlways && set0 && set0.has(name)) confirmed = true;
-    else {
-      const v = await askPermission(def, input);
-      if (v === 'deny') return { text: 'Người dùng đã từ chối lệnh này.', isError: true };
-      if (v === 'always') always.set(chatId, new Set([...(set0 || []), name]));
-      confirmed = true;
-    }
+  const ch0 = S.chats.find((x) => x.id === chatId);
+  const d = A.decide(def, S.policies, ch0 && ch0.grants);
+  if (d === 'deny') return { text: `Người dùng đã chặn lệnh "${name}". Đừng gọi lại, hãy làm cách khác hoặc hỏi người dùng.`, isError: true };
+  let confirmed = d === 'run';
+  if (d === 'ask') {
+    const v = await askPermission(def, input);
+    if (v === 'deny') return { text: 'Người dùng đã từ chối lệnh này.', isError: true };
+    if (v === 'block') { await setPolicy(name, 'deny'); return { text: `Người dùng đã chặn lệnh "${name}". Đừng gọi lại.`, isError: true }; }
+    if (v === 'always') await setPolicy(name, 'always');
+    if (v === 'chat') { const ch = S.chats.find((x) => x.id === chatId); if (ch) putChat({ ...ch, grants: [...new Set([...(ch.grants || []), name])] }); }
+    confirmed = true;
   }
   S.running = def.title || name; renderMsgs();
   try {
@@ -542,7 +561,7 @@ async function followRun(run0) {
     let run; try { run = (await api('GET', '/api/flow/run?id=' + encodeURIComponent(run0.id))).run; } catch (e) { return { text: e.message, isError: true }; }
     if (!run) return { text: 'Không thấy lượt chạy', isError: true };
     const last = run.steps[run.steps.length - 1]; const call = last && last.calls && last.calls[last.calls.length - 1];
-    S.running = `${label} ${run.kind === 'agent' ? 'đang làm' : 'đang chạy'}${call ? ': ' + (call.title || call.name) : last && run.kind === 'flow' ? ': ' + last.name : ''}`; renderMsgs();
+    S.running = `${label} ${run.kind === 'agent' ? 'đang làm' : 'đang chạy'}${call ? ': ' + (call.title || call.name) : last && run.kind !== 'agent' ? ': ' + last.name : ''}`; renderMsgs();
     if (run.status === 'waiting' && run.pending) {
       const v = await askPermission({ name: run.pending.kind === 'tool' ? (run.pending.detail || '').split(' ')[0] : 'duyệt', title: run.pending.title, access: run.pending.paid ? 'paid' : 'files', noAlways: true }, run.pending.kind === 'tool' ? (run.pending.detail || '').replace(/^\S+\s*/, '') : (run.pending.detail || '').slice(0, 400));
       await api('POST', '/api/flow/run/decide', { id: run.id, decision: v === 'deny' ? 'no' : 'ok' }).catch(() => {});
@@ -643,6 +662,7 @@ async function send(text, opt = {}) {
       aborted: () => abort,
     });
     if (res.source === 'local') S.engine = 'rules';
+    else if (!abort) memoryAfterTurn(chatId);
     if (res.source === 'local' && !model && !current().messages.some((m) => m.role === 'assistant' && m.hinted)) {
       // gợi ý bật model lần đầu
     }
@@ -650,6 +670,50 @@ async function send(text, opt = {}) {
     const c = current(); if (c) putChat({ ...c, messages: [...c.messages, { role: 'assistant', content: [{ type: 'text', text: 'Lỗi: ' + e.message }] }] });
   } finally { S.busy = false; S.running = null; S.live = ''; S.ctl = null; setBusy(); renderAll(); }
 }
+// ---------- trí nhớ về bạn (chung mọi cuộc trò chuyện, public/memcore.js) ----------
+/** Sau mỗi vài câu hỏi: nhờ thư ký rút điều đáng nhớ về người dùng (chạy nền, không chặn chat). */
+async function memoryAfterTurn(chatId) {
+  const c = S.chats.find((x) => x.id === chatId); if (!c || !window.MemCore || !MemCore.dueExtract(c.messages, c.memAt)) return;
+  const at = c.messages.length; putChat({ ...c, memAt: at });
+  const msgs = c.messages.slice(-MemCore.LIMITS.extractMessages).map((m) => ({ role: m.role, content: (m.content || []).filter((b) => b.type === 'text').map((b) => ({ type: 'text', text: String(b.text).slice(0, 2000) })) })).filter((m) => m.content.length);
+  let r; try { r = await api('POST', '/api/memory/extract', { messages: msgs, chatId }); } catch { return; }
+  if (r && r.applied && r.applied.length) { S.memNote = { chatId, at: Date.now(), items: r.applied }; if (S.currentId === chatId) renderMsgs(); }
+}
+function memNoteHtml(c) {
+  const n = S.memNote; if (!n || !c || n.chatId !== c.id || Date.now() - n.at > 10 * 60e3) return '';
+  const what = n.items.map((x) => (x.action === 'remove' ? 'quên một điều cũ' : esc(x.text))).slice(0, 3).join(' · ');
+  return `<div class="mut sm memnote">🧠 Đã nhớ về bạn: ${what}${n.items.length > 3 ? ` (+${n.items.length - 3})` : ''} · <a data-usermem="1">xem / sửa</a></div>`;
+}
+async function openUserMemory(editId) {
+  const sd = side('🧠 Trí nhớ về bạn');
+  let st; try { st = await api('GET', '/api/memory'); } catch (e) { sd.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const cats = st.cats || MemCore.CATS;
+  const item = (m) => editId === m.id
+    ? `<li class="umem edit"><select id="umCat">${Object.entries(cats).map(([k, v]) => `<option value="${k}" ${k === m.cat ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select><textarea id="umText" rows="2">${esc(m.text)}</textarea><div class="row"><button class="cta sm" data-umsave="${esc(m.id)}">Lưu</button><button class="ghost sm" data-umcancel="1">Huỷ</button></div></li>`
+    : `<li class="umem${m.pinned ? ' pin' : ''}"><span>${m.pinned ? '📌 ' : ''}${esc(m.text)}<small>${esc(MemCore.BY[m.by] || '')} · ${new Date(m.at).toLocaleDateString('vi-VN')}</small></span><span class="umacts"><a data-umpin="${esc(m.id)}" title="${m.pinned ? 'Bỏ ghim' : 'Ghim: luôn gửi kèm'}">${m.pinned ? 'Bỏ ghim' : 'Ghim'}</a><a data-umedit="${esc(m.id)}">Sửa</a><a data-umdel="${esc(m.id)}">Quên</a></span></li>`;
+  const groups = Object.keys(cats).map((k) => { const list = st.items.filter((m) => m.cat === k); return list.length ? `<p class="lbl">${esc(cats[k])} <span class="mut">${list.length}</span></p><ul class="umlist">${list.map(item).join('')}</ul>` : ''; }).join('');
+  sd.innerHTML = `<p class="mut" style="font-size:12.5px;margin:0 0 8px">Những điều Socin AI nhớ về bạn, dùng cho mọi cuộc trò chuyện để trả lời hợp ý. Lưu ở máy này; mỗi lượt chỉ gửi kèm vài điều liên quan. Không bao giờ lưu mật khẩu, khoá, mã OTP, số thẻ.</p>
+    <label class="umchk"><input type="checkbox" id="umOn" ${st.on ? 'checked' : ''}> Dùng trí nhớ về bạn</label>
+    <label class="umchk"><input type="checkbox" id="umAuto" ${st.auto ? 'checked' : ''} ${st.on ? '' : 'disabled'}> Thư ký tự rút điều đáng nhớ sau mỗi ${MemCore.LIMITS.every} câu hỏi (model trên máy)</label>
+    <div class="umadd"><select id="umNewCat">${Object.entries(cats).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select><input id="umNew" placeholder="Thêm một điều, ví dụ: Gọi tôi là anh, trả lời ngắn gọn" style="flex:1"><button class="cta sm" id="umAdd">Thêm</button></div>
+    <p class="err sm" id="umErr" hidden></p>
+    ${groups || '<p class="mut">Chưa nhớ điều gì. Cứ trò chuyện bình thường, hoặc nói "nhớ giúp…".</p>'}
+    ${st.items.length ? `<p style="margin-top:14px"><a class="mut sm" href="#" id="umClear">Quên hết ${st.items.length} điều</a></p>` : ''}`;
+  const err = (m) => { const e = $('umErr'); e.hidden = !m; e.textContent = m || ''; };
+  const call = async (p, b, keep) => { try { const r = await api('POST', p, b); if (r.ok === false && r.note) return err(r.note); openUserMemory(keep); } catch (e) { err(e.message); } };
+  $('umOn').onchange = (e) => call('/api/memory/settings', { on: e.target.checked });
+  $('umAuto').onchange = (e) => call('/api/memory/settings', { auto: e.target.checked });
+  $('umAdd').onclick = () => { const t = $('umNew').value.trim(); if (t) call('/api/memory/op', { action: 'add', cat: $('umNewCat').value, text: t }); };
+  $('umNew').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) $('umAdd').click(); };
+  sd.querySelectorAll('[data-umpin]').forEach((a) => { a.onclick = () => call('/api/memory/op', { action: 'pin', id: a.dataset.umpin }); });
+  sd.querySelectorAll('[data-umedit]').forEach((a) => { a.onclick = () => openUserMemory(a.dataset.umedit); });
+  sd.querySelectorAll('[data-umdel]').forEach((a) => { a.onclick = () => call('/api/memory/op', { action: 'remove', id: a.dataset.umdel }); });
+  sd.querySelectorAll('[data-umcancel]').forEach((a) => { a.onclick = () => openUserMemory(); });
+  sd.querySelectorAll('[data-umsave]').forEach((a) => { a.onclick = () => call('/api/memory/op', { action: 'update', id: a.dataset.umsave, text: $('umText').value, cat: $('umCat').value }); });
+  const cl = $('umClear'); if (cl) cl.onclick = (e) => { e.preventDefault(); if (confirm('Quên hết mọi điều Socin AI nhớ về bạn?')) call('/api/memory/clear', {}); };
+}
+document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('[data-usermem]'); if (a) { e.preventDefault(); openUserMemory(); } });
+
 // ---------- luồng ----------
 function hideRouteHint() { $('routeHint').hidden = true; }
 function showRouteHint(hit, q) {
@@ -796,10 +860,16 @@ $('toolsBtn').onclick = () => { if (!$('toolPop').hidden) { $('toolPop').hidden 
 function renderToolPop(q) {
   const k = A.norm(q); const groups = {};
   for (const t of S.tools) if (!k || A.norm(t.name + ' ' + t.title + ' ' + t.description).includes(k)) (groups[groupOf(t)] = groups[groupOf(t)] || []).push(t);
+  const pol = S.policies || {}; const nPol = Object.keys(pol).length;
+  const sel = (t) => { const v = pol[t.name] || 'ask'; const opts = A.canAlways(t) ? ['ask', 'always', 'deny'] : ['ask', 'deny'];
+    return `<select class="pol ${v}" data-n="${esc(t.name)}" title="Chế độ duyệt lệnh này">${opts.map((o) => `<option value="${o}"${o === v ? ' selected' : ''}>${o === 'ask' && !A.needsAsk(t.access) ? 'Cho chạy' : A.POLICIES[o]}</option>`).join('')}</select>`; };
   $('toolPop').hidden = false;
-  $('toolPop').innerHTML = `<input id="tpq" placeholder="Tìm lệnh (${S.tools.length})" value="${esc(q)}">${Object.entries(groups).map(([g, ts]) => `<h4>${esc(g)}</h4>${ts.map((t) => `<div class="it" data-n="${esc(t.name)}"><code>/${esc(t.name)}</code><span class="mut">${esc(t.title || '')}</span>${A.needsAsk(t.access) ? `<span class="acc ${t.access}">hỏi trước</span>` : ''}</div>`).join('')}`).join('') || '<p class="mut">Không có lệnh</p>'}<p class="mut sm">Thêm lệnh bằng cách cài plugin ở mục Plugin &amp; kết nối.</p>`;
+  $('toolPop').innerHTML = `<input id="tpq" placeholder="Tìm lệnh (${S.tools.length})" value="${esc(q)}">${S.policyErr ? `<p class="err sm">${esc(S.policyErr)}</p>` : ''}${Object.entries(groups).map(([g, ts]) => `<h4>${esc(g)}</h4>${ts.map((t) => `<div class="it${pol[t.name] === 'deny' ? ' off' : ''}" data-n="${esc(t.name)}"><code>/${esc(t.name)}</code><span class="mut">${esc(t.title || '')}</span>${A.needsAsk(t.access) ? `<span class="acc ${t.access}">${t.access === 'paid' ? 'tốn phí' : 'lớn'}</span>` : ''}${sel(t)}</div>`).join('')}`).join('') || '<p class="mut">Không có lệnh</p>'}<p class="mut sm">Ô bên phải mỗi lệnh: <b>Hỏi mỗi lần</b>, <b>Luôn cho phép</b> (lưu ở máy) hoặc <b>Chặn</b>. Lệnh tốn phí luôn hỏi.${nPol ? ` <a href="#" id="polReset">Đặt lại ${nPol} lệnh về mặc định</a>` : ''} Thêm lệnh bằng cách cài plugin ở mục Plugin &amp; kết nối.</p>`;
+  S.policyErr = '';
   const qi = $('tpq'); qi.oninput = () => { renderToolPop(qi.value); const n = $('tpq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
-  $('toolPop').querySelectorAll('.it').forEach((el) => { el.onclick = () => { input.value = '/' + el.dataset.n + ' '; $('toolPop').hidden = true; input.focus(); autosize(); }; });
+  $('toolPop').querySelectorAll('.it').forEach((el) => { el.onclick = (e) => { if (e.target.closest('select')) return; input.value = '/' + el.dataset.n + ' '; $('toolPop').hidden = true; input.focus(); autosize(); }; });
+  $('toolPop').querySelectorAll('select.pol').forEach((el) => { el.onclick = (e) => e.stopPropagation(); el.onchange = async () => { await setPolicy(el.dataset.n, el.value); renderToolPop($('tpq').value); }; });
+  const rs = $('polReset'); if (rs) rs.onclick = async (e) => { e.preventDefault(); try { S.policies = (await api('POST', '/api/ai/policy', { reset: true })).policies || {}; } catch (er) { S.policyErr = er.message; } renderToolPop($('tpq').value); };
 }
 
 // ---------- nút Model ----------
@@ -843,6 +913,29 @@ function side(title, wide) {
   return $('sideBody');
 }
 const closeSide = () => { $('side').hidden = true; };
+// Khối mã HTML / SVG / Mermaid / React trong câu trả lời: xem trước ở khung bên (cách ly), lưu thành artifact, sao chép.
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest && e.target.closest('[data-pv]'); if (!btn) return;
+  const box = btn.closest('.pvcode'); if (!box) return;
+  const kind = box.dataset.kind; const code = box.querySelector('code').textContent;
+  if (btn.dataset.pv === 'copy') { navigator.clipboard?.writeText(code); btn.textContent = 'Đã chép'; return; }
+  if (btn.dataset.pv === 'view') {
+    const sd = side((UI.KIND_ICON[kind] || '🌐') + ' ' + ArtView.titleFor(kind, code), true);
+    sd.innerHTML = `<div class="arthead"><span class="mut sm">${esc(ArtView.KINDS[kind])} · xem trước, chưa lưu</span><span class="flex"></span><button class="ghost sm" id="pvSave">Lưu thành artifact</button></div><div class="artbody" id="pvBody"></div>`;
+    $('pvBody').append(UI.previewFrame(kind, code));
+    $('pvSave').onclick = () => saveBlock(kind, code, $('pvSave'));
+    return;
+  }
+  if (btn.dataset.pv === 'save') saveBlock(kind, code, btn);
+});
+async function saveBlock(kind, code, btn) {
+  const c = current(); const pid = (c && c.projectId) || S.projectId || '';
+  btn.disabled = true;
+  try {
+    const r = await api('POST', '/api/proj/artifact/create', { projectId: pid, title: ArtView.titleFor(kind, code), content: code, kind, lang: kind === 'react' ? 'jsx' : '', chatId: c ? c.id : '' });
+    btn.textContent = 'Đã lưu'; refreshProjects(); UI.openArtifact(pid || r.artifact.projectId || '', r.artifact.id);
+  } catch (er) { btn.disabled = false; btn.textContent = 'Lỗi: ' + er.message.slice(0, 60); }
+}
 UI.init({ api, esc, md, S, go, newChat, openChat, openThread, send: (t) => send(t), saveProjects, refreshProjects, persist, budget, pollNow, side, closeSide, head: setHead });
 $('artBtn').onclick = async () => {
   const c = current(); const pid = (c ? c.projectId : S.projectId) || '';

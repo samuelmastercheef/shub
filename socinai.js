@@ -46,6 +46,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   const mcp = mcpClients({ dir: DIR, fetchImpl });
   const bad = (m, code = 400) => { const e = new Error(m); e.code = code; throw e; };
   // Màn Skill & MCP: skill và lệnh người dùng tắt (lưu trên máy). Lệnh tắt không đưa cho trợ lý, skill tắt bị bỏ khỏi kết quả tra kho.
+  const policies = () => AI.cleanPolicies(rj(F.library, {}).toolPolicy);
   const libOff = () => { const p = rj(F.library, {}); return { tools: new Set(Array.isArray(p.offTools) ? p.offTools : []), skills: new Set(Array.isArray(p.offSkills) ? p.offSkills : []) }; };
 
   // ---------- gọi chính S Hub và Socin ----------
@@ -182,12 +183,16 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
       const def = (await mcp.allTools()).find((x) => x.name === name);
       if (!def) return { text: `Không có lệnh "${name}"`, isError: true };
       if (!AI.allowedBy(mode, def.access)) return { text: `Quyền hiện tại chưa cho phép lệnh ${name}.`, isError: true };
-      if (AI.needsAsk(def.access) && !confirmed) return { text: 'Lệnh này cần người dùng đồng ý trước.', isError: true };
+      const d = AI.decide(def, policies());
+      if (d === 'deny') return { text: `Người dùng đã chặn lệnh "${name}" (đổi ở bảng lệnh / trong khung chat).`, isError: true };
+      if (d === 'ask' && !confirmed) return { text: 'Lệnh này cần người dùng đồng ý trước.', isError: true };
       try { return await mcp.call(name, args); } catch (e) { return { text: e.message, isError: true }; }
     }
     if (!t || (t.plugin === 'socin' && !socinLink())) return { text: `Không có lệnh "${name}"${t ? ' (cần đăng nhập Socin)' : ''}`, isError: true };
     if (!AI.allowedBy(mode, t.access)) return { text: `Quyền hiện tại chưa cho phép lệnh ${name}.`, isError: true };
-    if (AI.needsAsk(t.access) && !confirmed) return { text: 'Lệnh này cần người dùng đồng ý trước.', isError: true };
+    const d = AI.decide(t, policies());
+    if (d === 'deny') return { text: `Người dùng đã chặn lệnh "${name}" (đổi ở bảng lệnh / trong khung chat).`, isError: true };
+    if (d === 'ask' && !confirmed) return { text: 'Lệnh này cần người dùng đồng ý trước.', isError: true };
     try {
       const r = await t.run(args && typeof args === 'object' ? args : {}, { ...(ctx && typeof ctx === 'object' ? ctx : {}), mode, via });
       return typeof r === 'string' ? { text: r } : r;
@@ -448,7 +453,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     if (!lib && cached && cached.lib) { lib = cached.lib; source = 'cache'; }
     const off = libOff();
     const tools = (await allTools(true, { includeOff: true }).catch(() => [])).map((t) => ({ name: t.name, title: t.title || '', access: t.access, plugin: t.plugin, description: String(t.description || '').slice(0, 300), enabled: !off.tools.has(t.name) }));
-    return { source, error, updated: cached && cached.at ? new Date(cached.at).toISOString() : null, products: (lib && lib.products) || [], tools, servers: mcp.list(), off: { tools: [...off.tools], skills: [...off.skills] } };
+    return { source, error, updated: cached && cached.at ? new Date(cached.at).toISOString() : null, products: (lib && lib.products) || [], tools, servers: mcp.list(), off: { tools: [...off.tools], skills: [...off.skills] }, policies: policies() };
   }
 
   // ---------- HTTP ----------
@@ -484,7 +489,19 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     if (!u.pathname.startsWith('/api/ai/')) return false;
     const r = u.pathname.slice(8); const post = req.method === 'POST';
     try {
-      if (r === 'tools') return json(res, 200, { tools: await allTools(true) }), true;
+      if (r === 'tools') return json(res, 200, { tools: await allTools(true), policies: policies() }), true;
+      // duyệt quyền theo từng lệnh: ask (mặc định) · always · deny; name rỗng + reset: xoá hết
+      if (r === 'policy' && post) {
+        const b = await body(req); const p = rj(F.library, {}); const cur = AI.cleanPolicies(p.toolPolicy);
+        if (b.reset) wj(F.library, { ...p, toolPolicy: {} });
+        else {
+          const name = String(b.name || '').slice(0, 120); if (!/^[a-z0-9_.:-]+$/i.test(name) || !AI.POLICIES[b.policy]) bad('Cần name và policy (ask, always, deny)');
+          if (b.policy === 'always') { const def = (await allTools(true, { includeOff: true })).find((t) => t.name === name); if (def && !AI.canAlways(def)) bad('Lệnh này tốn phí hoặc cần hỏi mỗi lần, không đặt "Luôn cho phép" được'); }
+          if (b.policy === 'ask') delete cur[name]; else cur[name] = b.policy;
+          wj(F.library, { ...p, toolPolicy: cur });
+        }
+        return json(res, 200, { ok: true, policies: policies() }), true;
+      }
       if (r === 'call' && post) { const b = await bigBody(req); const c = b.ctx && typeof b.ctx === 'object' ? { projectId: String(b.ctx.projectId || '').slice(0, 40), chatId: String(b.ctx.chatId || '').slice(0, 40) } : {}; return json(res, 200, await callTool(String(b.name || ''), b.input || {}, { confirmed: !!b.confirmed, mode: ['read', 'edit', 'full'].includes(b.mode) ? b.mode : 'edit', ctx: c })), true; }
       if (r === 'account') return json(res, 200, await account()), true;
       // Đăng nhập bằng tên + mật khẩu Socin: máy chủ cấp khoá S Creator riêng cho máy này. Mật khẩu không lưu lại.
@@ -552,7 +569,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   handler.onListen = (port) => { try { wj(F.run, { url: `http://127.0.0.1:${port}/mcp`, pid: process.pid }, 0o600); } catch {} };
   /** Ngân sách ngữ cảnh dự án: model nhỏ trên máy (chế độ Trên máy, hoặc chưa đăng nhập Socin) thì gọn hơn. */
   handler.budget = () => (llmCfg().mode === 'local' || !socinLink() ? 'small' : 'large');
-  handler.callTool = callTool; handler.allTools = allTools; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
+  handler.callTool = callTool; handler.allTools = allTools; handler.policies = policies; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
   return handler;
 };
 module.exports.PLUGINS_OFFLINE = PLUGINS_OFFLINE;

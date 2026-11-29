@@ -68,6 +68,27 @@ Quy tắc:
   const MODES = { read: 'Chỉ xem', edit: 'Xem và thao tác', full: 'Đầy đủ' };
   function allowedBy(mode, access) { return access === 'read' || (access === 'edit' ? mode !== 'read' : mode === 'full' || mode === 'edit'); }
   const needsAsk = (access) => access === 'files' || access === 'paid';
+  // Duyệt quyền theo từng lệnh (học ý tưởng từ LibreChat, mã tự viết): người dùng đặt cho mỗi lệnh "Hỏi mỗi lần" (mặc định),
+  // "Luôn cho phép" (lưu lâu dài) hoặc "Chặn"; trong một cuộc trò chuyện có thể "Cho phép trong cuộc này" (grants của chat).
+  // Lệnh tốn phí và lệnh đánh dấu noAlways luôn hỏi, không lưu "luôn cho phép" được.
+  const POLICIES = { ask: 'Hỏi mỗi lần', always: 'Luôn cho phép', deny: 'Chặn' };
+  const canAlways = (def) => !!def && def.access === 'files' && !def.noAlways;
+  /** 'run' chạy luôn · 'ask' hỏi người dùng · 'deny' bị chặn. */
+  function decide(def, policies, grants) {
+    const p = policies && Object.prototype.hasOwnProperty.call(policies, def.name) ? policies[def.name] : 'ask';
+    if (p === 'deny') return 'deny';
+    if (!needsAsk(def.access)) return 'run';
+    if (!canAlways(def)) return 'ask';
+    return p === 'always' || (Array.isArray(grants) && grants.includes(def.name)) ? 'run' : 'ask';
+  }
+  const TOOL_NAME = /^[a-z0-9_.:-]{1,120}$/i;
+  /** Chỉ giữ always/deny (ask là mặc định), tên lệnh hợp lệ, tối đa 1000 lệnh. */
+  function cleanPolicies(raw) {
+    const out = {}; if (!isObj(raw)) return out;
+    for (const [k, v] of Object.entries(raw).slice(0, 1000)) if (TOOL_NAME.test(k) && (v === 'always' || v === 'deny')) out[k] = v;
+    return out;
+  }
+  const cleanGrants = (g) => (Array.isArray(g) ? [...new Set(g.filter((x) => typeof x === 'string' && TOOL_NAME.test(x)))].slice(0, 100) : []);
 
   // ---------- Bộ hiểu lệnh (không có model) ----------
   const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
@@ -373,6 +394,8 @@ Quy tắc:
           const forks = CC.cleanForks(c.forks, kept.length); if (forks.length) ext.forks = forks;
           const compact = CC.cleanCompact(c.compact, kept.length); if (compact) ext.compact = compact;
         }
+        const grants = cleanGrants(c.grants); if (grants.length) ext.grants = grants;
+        if (Number.isInteger(c.memAt) && c.memAt > 0 && cut === 0) ext.memAt = Math.min(c.memAt, kept.length);
         if (c.branchOf && typeof c.branchOf.id === 'string') ext.branchOf = { id: c.branchOf.id.slice(0, 40), at: Number(c.branchOf.at) || 0 };
         return { id: c.id.slice(0, 40), title: c.title.slice(0, 120), updatedAt: Number(c.updatedAt) || 0, ...(c.projectId ? { projectId: String(c.projectId).slice(0, 40) } : {}), ...(c.pinned ? { pinned: true } : {}), messages: kept, ...ext };
       });
@@ -401,6 +424,6 @@ Quy tắc:
     return parts.join('\n').slice(0, LIMITS.contextChars);
   }
 
-  return { LIMITS, SYSTEM, MODES, pickTools, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn,
+  return { LIMITS, SYSTEM, MODES, pickTools, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, POLICIES, canAlways, decide, cleanPolicies, cleanGrants, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn,
     LOCAL_MODELS, DEFAULT_LOCAL_MODEL, OLLAMA_URL, LOCAL_NUM_CTX, cleanLlmConfig, localTools, toOllama, fromOllama, ollamaBody, ollamaStreamAcc, liveVisible, streamPost, cleanChats, cleanProjects, contextText };
 });

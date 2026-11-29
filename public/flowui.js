@@ -27,6 +27,10 @@ async function toggleConn(a, k, on) {
   if (!tools.length) throw new Error('Agent cần ít nhất một kết nối');
   return saveAgent({ ...a, tools });
 }
+let groupsCache = [];
+const GC = window.GroupCore;
+const loadGroups = async () => { try { groupsCache = (await H.api('GET', '/api/flow/groups')).groups || []; } catch { groupsCache = []; } return groupsCache; };
+const agentNameOf = (id) => { const a = agentsCache.find((x) => x.id === id); return a ? a.icon + ' ' + a.name : '(agent đã xoá)'; };
 const loadAgents = async () => { try { agentsCache = (await H.api('GET', '/api/flow/agents')).agents || []; } catch { agentsCache = []; } return agentsCache; };
 
 // ===================================================== lượt chạy (dùng chung)
@@ -283,7 +287,7 @@ function leave(el) { if (FV.dirty && !confirm('Rời trang thiết kế? Thay đ
 // ===================================================== menu Agent
 async function renderAgents(el, openId) {
   stopPoll();
-  await loadAgents();
+  await Promise.all([loadAgents(), loadGroups()]);
   if (openId) { const a = agentsCache.find((x) => x.id === openId); if (a) return openAgent(el, a); }
   H.head('Agent', 'Tạo agent thực thi việc và flow: vai trò, model, quyền, lệnh được phép');
   const [tpl, rs] = await Promise.all([H.api('GET', '/api/flow/agents').then((d) => d.templates || []).catch(() => []), H.api('GET', '/api/flow/runs').catch(() => ({ runs: [] }))]);
@@ -294,12 +298,17 @@ async function renderAgents(el, openId) {
     <div class="fx-ai fx-link" style="margin:0 0 6px"><input id="agLink" placeholder="🔗 Nhập agent/skill từ link: SKILL.md hoặc thư mục skill trên GitHub, gist, trang mẫu prompt agent"><button class="ghost" id="agLinkGo">Nhập từ link</button></div>
     <div class="cards">${agentsCache.map((a) => `<div class="pcard fx-card" data-ag="${esc(a.id)}"><div class="hd"><span class="ic">${esc(a.icon)}</span><b>${esc(a.name)}</b></div><p>${esc(a.role || 'Chưa có vai trò')}</p>
       <div class="ft"><span class="tag">${FC.MODELS[a.model]}</span><span class="tag">${FC.MODES[a.mode]}</span><span class="tag">${a.tools.length ? a.tools.length + ' lệnh' : 'mọi lệnh hợp quyền'}</span>${a.flows.length ? `<span class="tag">${a.flows.length} flow</span>` : ''}</div></div>`).join('') || '<p class="mut">Chưa có agent. Tạo mới hoặc dùng mẫu bên dưới.</p>'}</div>
+    <div class="row" style="margin-top:18px"><h2 style="margin:0;flex:1">Nhóm agent</h2><button class="ghost sm" id="grNew" ${agentsCache.length ? '' : 'disabled title="Tạo agent trước"'}>＋ Tạo nhóm</button></div>
+    <p class="mut sm" style="margin:4px 0 8px">Nhiều agent cùng làm một việc: <b>Lần lượt</b> (dây chuyền), <b>Song song</b> (rồi tổng hợp), <b>Làm – duyệt</b> (làm lại tới khi đạt), <b>Tranh luận</b> (phản biện rồi chốt). Trong chat gọi bằng tên nhóm hoặc để trợ lý tự giao.</p>
+    <div class="cards">${groupsCache.map((g) => `<div class="pcard fx-card" data-gr="${esc(g.id)}"><div class="hd"><span class="ic">${esc(g.icon)}</span><b>${esc(g.name)}</b></div><p>${esc(GC.describe(g, agentNameOf))}</p><div class="ft"><span class="tag">${esc(GC.MODES[g.mode].icon + ' ' + GC.MODES[g.mode].label)}</span><span class="tag">${g.members.length} agent</span></div></div>`).join('') || '<p class="mut">Chưa có nhóm.</p>'}</div>
     <h2>Mẫu agent</h2>
     <div class="cards">${tpl.map((t, i) => `<div class="pcard fx-card" data-tpl="${i}"><div class="hd"><span class="ic">${esc(t.icon)}</span><b>${esc(t.name)}</b></div><p>${esc(t.role)}</p><div class="ft"><span class="tag">${FC.MODES[t.mode]}</span><span class="tag">${t.tools.length} lệnh</span><span class="flex"></span><button class="ghost sm">Tạo từ mẫu</button></div></div>`).join('')}</div>
     <h2>Việc agent đã làm</h2>
-    <ul class="fx-runs" id="agRuns">${rs.runs.filter((r) => r.kind === 'agent').map(runRow).join('') || '<li class="mut">Chưa có.</li>'}</ul>
+    <ul class="fx-runs" id="agRuns">${rs.runs.filter((r) => r.kind === 'agent' || r.kind === 'group').map(runRow).join('') || '<li class="mut">Chưa có.</li>'}</ul>
     <div class="box fx-runbox" id="fxRunBox" hidden></div>
   </div></div>`;
+  el.querySelector('#grNew').onclick = () => openGroup(el, { id: '', name: 'Nhóm mới', icon: '', mode: 'sequential', members: agentsCache.slice(0, 2).map((a) => a.id), judge: '', rounds: 2, goal: '', projectId: '' });
+  el.querySelectorAll('[data-gr]').forEach((c) => { c.onclick = () => openGroup(el, groupsCache.find((g) => g.id === c.dataset.gr)); });
   el.querySelector('#agNew').onclick = () => openAgent(el, { id: '', name: 'Agent mới', icon: '🤖', role: '', instructions: '', model: 'auto', mode: 'edit', tools: [], flows: [], projectId: '', maxSteps: 8 });
   el.querySelectorAll('[data-ag]').forEach((c) => { c.onclick = () => openAgent(el, agentsCache.find((a) => a.id === c.dataset.ag)); });
   el.querySelectorAll('[data-tpl]').forEach((c) => { c.onclick = () => openAgent(el, { id: '', flows: [], projectId: '', maxSteps: 8, model: 'auto', ...tpl[+c.dataset.tpl] }); });
@@ -370,6 +379,55 @@ async function openAgent(el, a0, imp) {
     try { await save(); const r = (await H.api('POST', '/api/flow/agents/run', { id: a.id, task })).run; if (!r) throw new Error('Không bắt đầu được'); $('agRunBox').hidden = false; $('agRunBox')._onStep = (x) => { if (x.status !== 'running' && x.status !== 'waiting') hist(); }; watchRun($('agRunBox'), r.id, $('agRunBox')._onStep); } catch (e) { toast(e.message, 1); }
   };
   hist();
+}
+
+// ----- nhóm agent (public/groupcore.js)
+function openGroup(el, g0) {
+  stopPoll();
+  const g = JSON.parse(JSON.stringify(g0));
+  const back = () => { H.head((g.icon || GC.MODES[g.mode].icon) + ' ' + g.name, '<a id="grBack">Agent</a>'); document.getElementById('grBack').onclick = () => renderAgents(el); };
+  back();
+  const $ = (id) => el.querySelector('#' + id);
+  const draw = () => {
+    const m = GC.MODES[g.mode];
+    const roleOf = (i) => (g.mode === 'sequential' ? `Bước ${i + 1}` : g.mode === 'loop' ? (i === 0 ? 'Người làm' : i === 1 && !g.judge ? 'Người duyệt' : 'Không dùng') : g.mode === 'debate' ? 'Bên tranh luận' : 'Làm song song');
+    el.innerHTML = `<div class="page"><div class="pagein ag-wrap">
+      <div class="box form ag-form">
+        <div class="row" style="flex-wrap:nowrap"><label style="width:80px">Biểu tượng<input id="grIcon" value="${esc(g.icon)}" maxlength="4" placeholder="${m.icon}"></label><label style="flex:1">Tên nhóm<input id="grName" value="${esc(g.name)}"></label></div>
+        <label>Mục tiêu chung (tuỳ chọn)<input id="grGoal" value="${esc(g.goal)}" placeholder="Ví dụ: bài đăng bán hàng đúng giọng thương hiệu, không sai giá"></label>
+        <div><b>Cách làm việc</b><div class="gr-modes">${Object.entries(GC.MODES).map(([k, v]) => `<label class="gr-mode ${g.mode === k ? 'on' : ''}"><input type="radio" name="grMode" value="${k}" ${g.mode === k ? 'checked' : ''}><b>${v.icon} ${v.label}</b><small>${esc(v.desc)}</small></label>`).join('')}</div></div>
+        <div><b>Thành viên</b> <span class="mut sm">${g.mode === 'sequential' ? 'theo thứ tự chạy' : ''}</span>
+          <ol class="gr-mem">${g.members.map((id, i) => `<li><span>${esc(agentNameOf(id))}</span><small class="mut">${roleOf(i)}</small><span class="flex"></span><a data-up="${i}" title="Lên">↑</a><a data-down="${i}" title="Xuống">↓</a><a data-rm="${i}" title="Bỏ">✕</a></li>`).join('')}</ol>
+          <div class="row"><select id="grAdd"><option value="">＋ Thêm agent…</option>${agentsCache.filter((a) => !g.members.includes(a.id)).map((a) => `<option value="${esc(a.id)}">${esc(a.icon + ' ' + a.name)}</option>`).join('')}</select></div></div>
+        ${g.mode === 'sequential' ? '' : `<label>${g.mode === 'loop' ? 'Người duyệt' : 'Người tổng hợp'}<select id="grJudge"><option value="">${g.mode === 'loop' ? 'Thành viên thứ hai' : 'Trợ lý chung (model điều phối)'}</option>${agentsCache.map((a) => `<option value="${esc(a.id)}" ${g.judge === a.id ? 'selected' : ''}>${esc(a.icon + ' ' + a.name)}</option>`).join('')}</select></label>`}
+        ${g.mode === 'loop' || g.mode === 'debate' ? `<label style="width:160px">${g.mode === 'loop' ? 'Tối đa số vòng' : 'Số vòng tranh luận'}<input id="grRounds" type="number" min="1" max="${GC.LIMITS.rounds}" value="${g.rounds}"></label>` : ''}
+        <label>Dự án<select id="grProj"><option value="">Không dùng</option>${H.projects().map((p) => `<option value="${esc(p.id)}" ${g.projectId === p.id ? 'selected' : ''}>${esc(p.icon + ' ' + p.name)}</option>`).join('')}</select></label>
+        <p class="mut sm" id="grDesc">${(() => { try { return esc(GC.describe(GC.cleanGroup(g), agentNameOf)); } catch (e) { return '⚠ ' + esc(e.message); } })()}</p>
+        <div class="row"><span class="mut sm" id="grSaved"></span><span class="flex"></span>${g.id ? '<button class="ghost sm" id="grDel">Xoá nhóm</button>' : ''}<button class="cta" id="grSave">Lưu nhóm</button></div>
+      </div>
+      <div class="ag-side">
+        <div class="box"><b>Giao việc cho nhóm</b><textarea id="grTask" rows="4" placeholder="Ví dụ: viết bài giới thiệu bộ sofa mới cho Facebook"></textarea><div class="row"><span class="mut sm">Lệnh lớn của từng agent vẫn chờ bạn cho phép.</span><span class="flex"></span><button class="cta" id="grRun">▶ Giao việc</button></div></div>
+        <div class="box fx-runbox" id="grRunBox" hidden></div>
+        <div class="box"><b>Việc gần đây</b><ul class="fx-runs" id="grHist"><li class="mut">…</li></ul></div>
+      </div></div></div>`;
+    const sync = () => { g.icon = $('grIcon').value; g.name = $('grName').value; g.goal = $('grGoal').value; g.projectId = $('grProj').value; if ($('grJudge')) g.judge = $('grJudge').value; if ($('grRounds')) g.rounds = +$('grRounds').value || 2; };
+    el.querySelectorAll('input[name=grMode]').forEach((r) => { r.onchange = () => { sync(); g.mode = r.value; if (g.mode === 'sequential') g.judge = ''; draw(); }; });
+    el.querySelectorAll('[data-up]').forEach((a) => { a.onclick = () => { sync(); const i = +a.dataset.up; if (i > 0) [g.members[i - 1], g.members[i]] = [g.members[i], g.members[i - 1]]; draw(); }; });
+    el.querySelectorAll('[data-down]').forEach((a) => { a.onclick = () => { sync(); const i = +a.dataset.down; if (i < g.members.length - 1) [g.members[i + 1], g.members[i]] = [g.members[i], g.members[i + 1]]; draw(); }; });
+    el.querySelectorAll('[data-rm]').forEach((a) => { a.onclick = () => { sync(); g.members.splice(+a.dataset.rm, 1); draw(); }; });
+    $('grAdd').onchange = (e) => { if (!e.target.value) return; sync(); if (g.members.length < GC.LIMITS.members) g.members.push(e.target.value); draw(); };
+    if ($('grJudge')) $('grJudge').onchange = () => { sync(); draw(); };
+    const save = async () => { sync(); const r = await H.api('POST', '/api/flow/groups/save', { group: g }); if (r.error) throw new Error(r.error); Object.assign(g, r.group); groupsCache = r.groups; back(); $('grSaved').textContent = 'Đã lưu ' + new Date().toLocaleTimeString('vi-VN'); return g; };
+    $('grSave').onclick = () => save().then(() => draw()).catch((e) => toast(e.message, 1));
+    if ($('grDel')) $('grDel').onclick = async () => { if (!confirm(`Xoá nhóm "${g.name}"? Các agent vẫn giữ nguyên.`)) return; await H.api('POST', '/api/flow/groups/delete', { id: g.id }); renderAgents(el); };
+    const hist = async () => { if (!g.id) { $('grHist').innerHTML = '<li class="mut">Lưu nhóm để giao việc.</li>'; return; } const rs = (await H.api('GET', '/api/flow/runs?group=' + encodeURIComponent(g.id)).catch(() => ({ runs: [] }))).runs; $('grHist').innerHTML = rs.map(runRow).join('') || '<li class="mut">Chưa có.</li>'; el.querySelectorAll('#grHist [data-run]').forEach((li) => { li.onclick = () => { $('grRunBox').hidden = false; watchRun($('grRunBox'), li.dataset.run); }; }); };
+    $('grRun').onclick = async () => {
+      const task = $('grTask').value.trim(); if (!task) return toast('Nhập việc cần giao', 1);
+      try { await save(); const r = (await H.api('POST', '/api/flow/groups/run', { id: g.id, task })).run; if (!r) throw new Error('Không bắt đầu được'); $('grRunBox').hidden = false; watchRun($('grRunBox'), r.id, (x) => { if (x.status !== 'running' && x.status !== 'waiting') hist(); }); } catch (e) { toast(e.message, 1); }
+    };
+    hist();
+  };
+  draw();
 }
 
 window.FlowUI = {

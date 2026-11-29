@@ -372,6 +372,8 @@ const flowHandle = require('./socinflow')({ WS, json, body, ai: aiHandle });
 const codeHandle = require('./socincode')({ WS, json, body });
 const rolesHandle = require('./socinroles')({ WS, json, body, ai: aiHandle });
 codeHandle.setDelegate(rolesHandle.delegate, rolesHandle.killDelegate);
+// Trí nhớ về người dùng (chung cho mọi cuộc trò chuyện): thư ký tự rút, người dùng xem/sửa/xoá
+const memoryHandle = require('./socinmemory')({ WS, json, body, ai: aiHandle, roles: rolesHandle });
 // Ngữ cảnh dự án kiểu Claude (hướng dẫn, trí nhớ, tệp, artifacts), luồng chạy song song và việc định kỳ
 const projHandle = require('./socinproject')({ WS, json, ai: aiHandle });
 aiHandle.proj = projHandle; aiHandle.projectContext = projHandle.contextFor;
@@ -406,6 +408,7 @@ const server = http.createServer(async (req, res) => {
     if (await flowHandle(req, res, u)) return;
     if (await codeHandle(req, res, u)) return;
     if (await rolesHandle(req, res, u)) return;
+    if (await memoryHandle(req, res, u)) return;
     if (await stationHandle(req, res, u)) return;
     if (await browserHandle(req, res, u)) return;
     if (await desktopHandle(req, res, u)) return;
