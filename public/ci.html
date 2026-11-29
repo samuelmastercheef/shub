@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><title>Socin CI</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="/brand.css"><link rel="icon" href="/brand/socin-icon.svg">
+<style>
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 'Be Vietnam Pro',-apple-system,sans-serif;padding:18px 24px;max-width:1080px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r2);padding:16px;margin-bottom:14px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin:0 0 10px}
+input,select,textarea{background:var(--in);border:1px solid var(--line);color:var(--tx);padding:8px;border-radius:8px;font:inherit;width:100%}
+textarea{font:12.5px/1.45 ui-monospace,Menlo,monospace;min-height:90px}
+label{display:grid;gap:4px;font-weight:500;margin-bottom:10px}label small{font-weight:400;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:0 14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}.mut{color:var(--mut)}.err{color:var(--bad)}.ok{color:var(--ok)}[hidden]{display:none!important}
+.chk{display:flex;gap:8px;align-items:center;font-weight:400}.chk input{width:auto}
+.big{font-size:18px;font-weight:700;display:flex;align-items:center;gap:10px}.dot{width:10px;height:10px;border-radius:50%;background:var(--mut);display:inline-block;flex:none}.dot.on{background:var(--ok)}.dot.off{background:var(--bad)}.dot.warn{background:var(--warn)}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
+.st.success{color:var(--ok);border-color:var(--ok)}.st.failure,.st.error{color:var(--bad);border-color:var(--bad)}.st.running,.st.queued{color:var(--warn);border-color:var(--warn)}
+table{width:100%;border-collapse:collapse}td,th{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}th{font-size:12px;color:var(--mut);font-weight:500}
+tr.run{cursor:pointer}tr.run:hover td{background:var(--in)}tr.sel td{background:var(--in)}
+.edit td{background:var(--bg)}
+pre{background:var(--in);border:1px solid var(--line);border-radius:8px;padding:10px;max-height:460px;overflow:auto;font:12px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word;margin:0}
+.steps{display:grid;gap:4px;margin:8px 0}.steps div{display:flex;gap:8px;align-items:center;font-size:13px}
+ol{margin:6px 0 0 18px;padding:0}ol li{margin:3px 0}
+#msg{position:fixed;right:20px;bottom:20px;background:var(--card);border:1px solid var(--line);padding:10px 14px;border-radius:10px;box-shadow:var(--shadow);max-width:440px;z-index:5}
+button.s{padding:4px 10px;font-size:12.5px}.busy{opacity:.6;pointer-events:none}
+code{font:12px ui-monospace,Menlo,monospace;background:var(--in);padding:1px 5px;border-radius:5px}
+</style></head><body>
+
+<div class="card"><h2>Socin CI</h2>
+ <div class="big"><i class="dot" id="dot"></i><span id="stt">…</span></div>
+ <div id="sub" class="mut" style="margin-top:4px"></div>
+ <div id="errBox" class="err" style="margin-top:4px"></div>
+ <div class="row" style="margin-top:12px">
+  <button class="cta" id="bOn">▶ Bật theo dõi</button><button id="bOff">■ Tắt</button><button class="ghost" id="bPoll">↻ Kiểm tra GitHub ngay</button>
+ </div>
+ <ol class="mut" style="font-size:13px">
+  <li>Máy này tự hỏi GitHub mỗi phút: có commit mới ở nhánh mặc định hoặc PR đang mở là kéo đúng commit đó về, chạy test, rồi báo <b>xanh/đỏ</b> lên GitHub (dấu kiểm <b id="ctxName">Socin CI</b> cạnh commit và PR).</li>
+  <li>Chỉ dùng <b>một token</b> cho mọi repo: token của S GitHub (hoặc <code>gh auth login</code>). Không phải đăng ký runner hay tạo khoá ở từng repo.</li>
+  <li>Lệnh chạy lấy từ workflow có sẵn trong <code>.github/workflows</code> (các bước <code>run:</code>), hoặc file <code>.socin-ci.yml</code>, hoặc lệnh bạn nhập riêng cho từng repo bên dưới. Không đi qua VPS.</li>
+ </ol>
+</div>
+
+<div class="card"><h2>Tài khoản GitHub</h2>
+ <div id="accts"></div>
+ <details style="margin-top:8px"><summary class="mut">Thêm tài khoản GitHub khác</summary>
+  <div class="row"><input id="newTok" type="password" placeholder="Dán token của tài khoản kia (ghp_… hoặc github_pat_…)" autocomplete="off" spellcheck="false" style="flex:1;min-width:260px"><button id="bAddTok">Thêm</button></div>
+  <div class="mut" style="font-size:12.5px">Token cổ điển: chọn quyền <b>repo</b>. Token chi tiết (fine-grained): <b>All repositories</b>, quyền Contents: Read, Commit statuses: Read and write, Pull requests: Read, Metadata: Read. Token lưu trong file chỉ máy này đọc được (mode 600), không bao giờ hiện lại.</div>
+ </details>
+</div>
+
+<div class="card"><h2>Repo được theo dõi</h2>
+ <div class="row"><input id="q" placeholder="Lọc repo…" style="max-width:280px"><span class="mut" id="repoCount"></span></div>
+ <table><thead><tr><th style="width:34px"></th><th>Repo</th><th>Lần chạy gần nhất</th><th style="width:150px"></th></tr></thead><tbody id="repos"></tbody></table>
+</div>
+
+<div class="card"><h2>Lượt chạy</h2>
+ <table><thead><tr><th>Kết quả</th><th>Repo</th><th>Nhánh / PR</th><th>Commit</th><th>Lúc</th></tr></thead><tbody id="runs"></tbody></table>
+ <div id="detail" hidden style="margin-top:14px">
+  <div class="row"><b id="dTitle"></b><span id="dState"></span><span class="mut" id="dSrc"></span></div>
+  <div id="dDesc" class="mut"></div><div id="dStErr" class="err"></div>
+  <div class="steps" id="dSteps"></div>
+  <div class="row"><button class="s" id="bCancel">■ Dừng</button><button class="s ghost" id="bRerun">↻ Chạy lại</button><label class="chk" style="margin:0"><input type="checkbox" id="follow" checked> Tự cuộn</label></div>
+  <pre id="log"></pre>
+ </div>
+</div>
+
+<div class="card"><h2>Cài đặt</h2>
+ <div class="grid">
+  <label>Hỏi GitHub mỗi (giây) <small>20–3600. Lần không có gì mới chỉ tốn vài trăm byte</small><input id="intervalSec" type="number" min="20" max="3600"></label>
+  <label>Số lượt chạy cùng lúc <small>1–4, khác repo mới chạy song song</small><input id="concurrency" type="number" min="1" max="4"></label>
+  <label>Giới hạn thời gian mỗi lượt (phút)<input id="timeoutMinutes" type="number" min="1" max="360"></label>
+  <label>Tên dấu kiểm trên GitHub <small>đặt trùng tên kiểm tra bắt buộc trong Branch protection</small><input id="context"></label>
+ </div>
+ <label class="chk"><input type="checkbox" id="buildPRs"> Chạy cho PR đang mở (cả PR nháp)</label>
+ <label class="chk"><input type="checkbox" id="allBranches"> Chạy cho mọi nhánh khi push (mặc định chỉ nhánh mặc định)</label>
+ <label class="chk"><input type="checkbox" id="forkPRs"> Chạy cả PR từ fork của người khác <small class="err">&nbsp;nguy hiểm: mã lạ chạy thẳng trên máy bạn</small></label>
+ <div class="row"><button class="cta" id="bSave">Lưu cài đặt</button></div>
+ <details><summary class="mut">Chuyển hẳn từ GitHub Actions sang Socin CI</summary>
+  <ol class="mut" style="font-size:13px">
+   <li>Bật Socin CI và để máy chạy thử vài commit, thấy dấu <b>Socin CI</b> xanh/đỏ trên PR.</li>
+   <li>Tắt GitHub Actions để khỏi chạy đôi: repo → Settings → Actions → General → <b>Disable actions</b>. Repo nào đang dùng runner tự host thì gỡ runner ở Settings → Actions → Runners.</li>
+   <li>Nếu nhánh có <b>Branch protection</b> bắt buộc kiểm tra cũ, đổi sang kiểm tra tên <b>Socin CI</b>.</li>
+   <li>Biến <code>vars.X</code> và khoá <code>secrets.X</code> mà workflow dùng: nhập ở nút ⚙ của từng repo. Job cần dịch vụ (Postgres, Redis…) thì cài sẵn trên máy này.</li>
+  </ol>
+ </details>
+</div>
+<div id="msg" hidden></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const LBL={success:'Đạt',failure:'Lỗi',error:'Lỗi hệ thống',running:'Đang chạy',queued:'Đang chờ',cancelled:'Đã dừng',skipped:'Bỏ qua'};
+const ICO={success:'✓',failure:'✗',error:'!',running:'●',queued:'…',cancelled:'■',skipped:'–'};
+const chip=s=>`<span class="st ${esc(s)}">${ICO[s]||''} ${LBL[s]||esc(s)}</span>`;
+const ago=t=>{if(!t)return'';const s=Math.round((Date.now()-t)/1000);return s<60?s+' giây trước':s<3600?Math.round(s/60)+' phút trước':s<86400?Math.round(s/3600)+' giờ trước':new Date(t).toLocaleString('vi-VN')};
+let D=null,open='',sel='',logSize=0;
+function msg(t,bad){const m=$('msg');m.textContent=t;m.className=bad?'err':'';m.hidden=false;clearTimeout(msg.t);msg.t=setTimeout(()=>m.hidden=true,4500)}
+async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{});const j=await r.json().catch(()=>({}));if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));return j}
+async function act(btn,fn){btn&&btn.classList.add('busy');try{await fn()}catch(e){msg(e.message,1)}finally{btn&&btn.classList.remove('busy')}}
+
+function render(){
+ const d=D;const on=d.repos.filter(r=>r.on).length;
+ $('dot').className='dot '+(!d.hasToken?'off':d.enabled?(d.lastError?'warn':'on'):'');
+ $('stt').textContent=!d.hasToken?'Chưa có token GitHub':d.enabled?`Đang theo dõi ${on} repo`:'Đang tắt';
+ $('sub').textContent=[d.running.length?`Đang chạy: ${d.running.map(r=>r.full.split('/')[1]).join(', ')}`:'',d.queue?`${d.queue} lượt đang chờ`:'',d.enabled?`hỏi GitHub mỗi ${d.intervalSec} giây`:'',d.lastPoll?`lần cuối ${ago(d.lastPoll)}`:'',`máy ${d.host} (${d.os})`,d.rate&&d.rate.remaining!=null?`GitHub còn ${d.rate.remaining}/${d.rate.limit} lượt gọi giờ này`:''].filter(Boolean).join(' · ');
+ $('errBox').textContent=d.lastError||'';
+ $('bOn').hidden=d.enabled;$('bOff').hidden=!d.enabled;$('ctxName').textContent=d.context;
+ $('accts').innerHTML=d.accounts.length?d.accounts.map(a=>`<div class="row"><b>${esc(a.login||'…')}</b><span class="mut">${a.extra?'token thêm ở đây':'token chung của Socin Studio (S GitHub / gh)'}</span>${a.extra?`<button class="s ghost" data-rm="${esc(a.id)}">Gỡ</button>`:''}</div>`).join(''):'<div class="err">Chưa có token. Mở <a href="/github.html">S GitHub</a> để dán token (quyền repo), chạy <code>gh auth login</code> trong Terminal, hoặc thêm token ngay dưới đây.</div>';
+ for(const k of['intervalSec','concurrency','timeoutMinutes','context'])if(document.activeElement!==$(k))$(k).value=d[k];
+ for(const k of['buildPRs','allBranches','forkPRs'])$(k).checked=!!d[k];
+ renderRepos();renderRuns();
+}
+function renderRepos(){
+ const q=$('q').value.toLowerCase();const list=D.repos.filter(r=>!q||r.full.toLowerCase().includes(q));
+ $('repoCount').textContent=`${D.repos.filter(r=>r.on).length}/${D.repos.length} repo đang bật`;
+ $('repos').innerHTML=list.map(r=>{const l=r.last;const ed=open===r.full;
+  return `<tr><td><input type="checkbox" data-on="${esc(r.full)}" ${r.on?'checked':''} style="width:auto" title="Theo dõi repo này"></td>
+  <td><b>${esc(r.full)}</b> ${r.private?'🔒':''}${r.archived?' <span class="mut">(lưu trữ)</span>':''}${r.fork?' <span class="mut">(fork)</span>':''}${r.commands?' <span class="mut">· lệnh riêng</span>':''}</td>
+  <td>${l?`${chip(l.state)} <span class="mut" style="font-size:12px">${esc(l.kind==='pr'?'PR #'+l.pr:l.ref)} · ${ago(l.created)}</span>`:'<span class="mut">chưa chạy</span>'}</td>
+  <td><button class="s" data-run="${esc(r.full)}">▶ Chạy</button> <button class="s ghost" data-edit="${esc(r.full)}" title="Lệnh riêng, biến, khoá">⚙</button></td></tr>`+(ed?`<tr class="edit"><td></td><td colspan="3">
+  <label>Lệnh riêng (mỗi dòng một lệnh) <small>để trống = dùng workflow / .socin-ci.yml / tự nhận</small><textarea id="eCmd" placeholder="npm ci&#10;npm run typecheck&#10;npm test">${esc(r.commands)}</textarea></label>
+  <div class="grid"><label>Chỉ chạy job <small>tên job cách nhau dấu phẩy, trống = mọi job</small><input id="eJobs" value="${esc(r.onlyJobs)}" placeholder="check-mac"></label>
+  <label>Biến vars.X <small>mỗi dòng TÊN=giá trị</small><textarea id="eVars" style="min-height:60px" placeholder="CI_RUNNER=mac">${esc(Object.entries(r.vars||{}).map(([k,v])=>k+'='+v).join('\n'))}</textarea></label></div>
+  <div><b style="font-size:13px">Khoá secrets.X</b> <span class="mut" style="font-size:12px">lưu trên máy này (mode 600), không hiện lại, được che trong nhật ký</span></div>
+  <div class="row">${r.secretNames.map(n=>`<span class="st">${esc(n)} <a href="#" data-unsec="${esc(n)}" title="Xoá">×</a></span>`).join('')||'<span class="mut">chưa có</span>'}</div>
+  <div class="row"><input id="eSecK" placeholder="TÊN_KHOÁ" style="max-width:200px"><input id="eSecV" type="password" placeholder="giá trị" autocomplete="off" style="max-width:300px"></div>
+  <div class="row"><button class="cta s" data-save="${esc(r.full)}">Lưu</button><button class="ghost s" data-edit="${esc(r.full)}">Đóng</button></div></td></tr>`:'');}).join('')||'<tr><td colspan="4" class="mut">Không có repo nào</td></tr>';
+}
+function renderRuns(){
+ $('runs').innerHTML=D.runs.map(r=>`<tr class="run ${sel===r.id?'sel':''}" data-id="${esc(r.id)}"><td>${chip(r.state)}</td><td>${esc(r.full)}</td><td>${esc(r.kind==='pr'?`PR #${r.pr} ${r.title||''}`:r.ref).slice(0,60)}</td><td><code>${esc(r.sha.slice(0,7))}</code></td><td class="mut">${ago(r.created)}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">Chưa có lượt nào. Bấm ▶ Chạy ở một repo để thử.</td></tr>';
+}
+async function load(){try{D=await api('/api/ci/status');render()}catch(e){$('stt').textContent='Lỗi: '+e.message}}
+async function loadRun(reset){
+ if(!sel)return;if(reset){logSize=0;$('log').textContent=''}
+ const j=await api('/api/ci/run?id='+encodeURIComponent(sel)+'&from='+logSize).catch(e=>null);if(!j)return;
+ const r=j.run;$('detail').hidden=false;
+ $('dTitle').textContent=`${r.full} · ${r.kind==='pr'?'PR #'+r.pr:r.ref} · ${r.sha.slice(0,7)}`;$('dState').innerHTML=chip(r.state);$('dSrc').textContent=r.source?'lệnh từ '+r.source:'';
+ $('dDesc').textContent=r.description||'';$('dStErr').textContent=r.statusError||'';
+ $('dSteps').innerHTML=(r.jobs||[]).map(jb=>`<div><b>${esc(jb.name)}</b> ${chip(jb.state)} <span class="mut">${esc(jb.note||'')}</span></div>`+(jb.steps||[]).map(s=>`<div style="padding-left:18px">${chip(s.state)} ${esc(s.name)} <span class="mut">${s.seconds?s.seconds+'s':''} ${esc(s.note||'')}</span></div>`).join('')).join('');
+ $('bCancel').hidden=!['running','queued'].includes(r.state);
+ if(j.log){const pre=$('log');pre.textContent+=j.log;logSize+=j.log.length;if($('follow').checked)pre.scrollTop=pre.scrollHeight}
+}
+document.body.addEventListener('click',e=>{
+ const t=e.target.closest('[data-run],[data-edit],[data-save],[data-unsec],[data-rm],tr.run');if(!t)return;
+ if(t.dataset.run)return act(t,async()=>{const j=await api('/api/ci/run',{full:t.dataset.run});sel=j.id;msg('Đã xếp lượt chạy');await load();loadRun(true)});
+ if(t.dataset.edit){open=open===t.dataset.edit?'':t.dataset.edit;return renderRepos()}
+ if(t.dataset.unsec){e.preventDefault();return act(null,async()=>{await api('/api/ci/repo',{full:open,secrets:{[t.dataset.unsec]:null}});await load()})}
+ if(t.dataset.rm)return act(t,async()=>{await api('/api/ci/account',{remove:t.dataset.rm});await load()});
+ if(t.dataset.save)return act(t,async()=>{const vars={};for(const ln of $('eVars').value.split('\n')){const i=ln.indexOf('=');if(i>0)vars[ln.slice(0,i).trim()]=ln.slice(i+1).trim()}
+  const b={full:t.dataset.save,commands:$('eCmd').value,onlyJobs:$('eJobs').value,vars};const k=$('eSecK').value.trim();if(k)b.secrets={[k]:$('eSecV').value};
+  await api('/api/ci/repo',b);msg('Đã lưu');await load()});
+ if(t.classList.contains('run')){sel=t.dataset.id;renderRuns();loadRun(true)}
+});
+document.body.addEventListener('change',e=>{const t=e.target;if(t.dataset&&t.dataset.on)act(null,async()=>{await api('/api/ci/repo',{full:t.dataset.on,on:t.checked});await load()})});
+$('q').oninput=renderRepos;
+$('bOn').onclick=()=>act($('bOn'),async()=>{await api('/api/ci/settings',{enabled:true});msg('Đã bật. Lần đầu chỉ ghi mốc commit hiện tại, từ commit sau mới tự chạy.');await load()});
+$('bOff').onclick=()=>act($('bOff'),async()=>{await api('/api/ci/settings',{enabled:false});await load()});
+$('bPoll').onclick=()=>act($('bPoll'),async()=>{const j=await api('/api/ci/poll',{});msg(j.queued&&j.queued.length?`Có ${j.queued.length} lượt mới`:'Không có commit mới');await load()});
+$('bAddTok').onclick=()=>act($('bAddTok'),async()=>{const j=await api('/api/ci/account',{token:$('newTok').value});$('newTok').value='';msg('Đã thêm tài khoản '+j.login);await load()});
+$('bSave').onclick=()=>act($('bSave'),async()=>{await api('/api/ci/settings',{intervalSec:+$('intervalSec').value,concurrency:+$('concurrency').value,timeoutMinutes:+$('timeoutMinutes').value,context:$('context').value,buildPRs:$('buildPRs').checked,allBranches:$('allBranches').checked,forkPRs:$('forkPRs').checked});msg('Đã lưu cài đặt');await load()});
+$('bCancel').onclick=()=>act($('bCancel'),async()=>{await api('/api/ci/cancel',{id:sel});loadRun()});
+$('bRerun').onclick=()=>act($('bRerun'),async()=>{const j=await api('/api/ci/rerun',{id:sel});sel=j.id;await load();loadRun(true)});
+load();setInterval(()=>{if(document.hidden)return;if(!document.querySelector('.edit'))load();loadRun()},3000);
+</script>
+</body></html>

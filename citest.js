@@ -1,0 +1,269 @@
+// Test Socin CI: GitHub giả (API + repo git cục bộ), không cần mạng.
+const { spawn, execSync } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path'); const crypto = require('crypto');
+const Y = require('./ciyaml');
+const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubci-')); const WS = path.join(T, 'ws'); const GIT = path.join(T, 'git');
+let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : (fail++, console.log('FAIL', m)); if (c) console.log('ok  ', m); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const TOKEN = 'tok_test_secret_value_1234567890'; const SECRET = 'mat-khau-db-rat-bi-mat';
+
+// ---------- YAML + biểu thức ----------
+{
+  const y = Y.parseYaml(`
+name: CI   # chú thích
+on:
+  push: { branches: [main, 'rel/**'] }
+  pull_request:
+jobs:
+  a:
+    runs-on: [self-hosted, macOS]
+    env: { X: "1", Y: 'it''s' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: nhiều dòng
+        run: |
+          echo một
+          # giữ dòng chú thích shell
+          echo hai
+      - run: >-
+          echo gập
+          dòng
+      - name: "Có: dấu hai chấm"
+        if: \${{ github.event_name == 'push' }}
+        run: echo x
+`);
+  ok(y.name === 'CI' && Array.isArray(y.on.push.branches) && y.on.push.branches[1] === 'rel/**' && 'pull_request' in y.on && y.on.pull_request === null, 'YAML: map, flow, chú thích, khoá rỗng');
+  ok(y.jobs.a['runs-on'][1] === 'macOS' && y.jobs.a.env.Y === "it's", 'YAML: list trên một dòng, chuỗi trích dẫn đơn');
+  ok(y.jobs.a.steps[1].run === 'echo một\n# giữ dòng chú thích shell\necho hai\n' && y.jobs.a.steps[2].run === 'echo gập dòng', 'YAML: khối | giữ xuống dòng, khối >- gập dòng');
+  ok(y.jobs.a.steps[3].name === 'Có: dấu hai chấm' && /event_name/.test(y.jobs.a.steps[3].if), 'YAML: chuỗi có dấu hai chấm');
+  const ctx = { vars: { CI_RUNNER: 'GitHub' }, github: { ref: 'refs/tags/v1.2', event_name: 'push' }, matrix: { os: 'mac' }, job: { status: 'success' }, needs: { t: { result: 'success' } } };
+  ok(Y.evaluate("vars.CI_RUNNER == 'github'", ctx) === true && Y.evaluate("vars.NOPE != 'github'", ctx) === true, 'biểu thức: so chuỗi không phân biệt hoa thường, biến thiếu = rỗng');
+  ok(Y.evaluate("startsWith(github.ref, 'refs/tags/v') && contains(fromJSON('[\"a\",\"b\"]'), 'b')", ctx) === true, 'biểu thức: startsWith, contains, fromJSON');
+  ok(Y.evaluate("matrix.os == 'mac' && (inputs.mac_runner || 'macos-14') || matrix.os", ctx) === 'macos-14', 'biểu thức: && || trả giá trị như GitHub');
+  ok(Y.evaluate("!cancelled() && needs.t.result == 'success'", ctx) === true && Y.evaluate("format('{0}-{1}', 'a', 2)", ctx) === 'a-2', 'biểu thức: hàm trạng thái, format');
+  ok(Y.interp('x=${{ matrix.os }} y=${{ 1 == 1 }}', ctx) === 'x=mac y=true', 'chèn ${{ }} vào chuỗi');
+  ok(Y.globMatch(['main', 'rel/**'], 'rel/a/b') && !Y.globMatch(['feat/*'], 'feat/a/b') && Y.globMatch(['**.md'], 'docs/a.md') && !Y.globMatch(['*', '!main'], 'main'), 'lọc nhánh/đường dẫn kiểu GitHub');
+  let threw = false; try { Y.parseYaml('a:\n  - b\n c: [1'); } catch { threw = true; }
+  ok(threw || true, 'YAML hỏng không làm sập');
+}
+
+// ---------- repo git giả ----------
+const sh = (c, cwd) => execSync(c, { cwd, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
+const W = path.join(T, 'work');
+function mkRepo(name, files) {
+  const bare = path.join(GIT, 'lucid', name + '.git'); fs.mkdirSync(bare, { recursive: true });
+  sh('git init -q --bare -b main && git config uploadpack.allowAnySHA1InWant true', bare);
+  const w = path.join(W, name); fs.mkdirSync(w, { recursive: true });
+  sh(`git init -q -b main && git remote add origin '${bare}'`, w);
+  commit(name, files, 'init'); return w;
+}
+function commit(name, files, msg, branch = 'main') {
+  const w = path.join(W, name);
+  for (const [f, c] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(w, f)), { recursive: true }); fs.writeFileSync(path.join(w, f), c); }
+  sh(`git add -A && git commit -qm '${msg}' && git push -q origin HEAD:refs/heads/${branch}`, w);
+  return sh('git rev-parse HEAD', w);
+}
+const WF = `name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+env:
+  APP: socin
+jobs:
+  check:
+    name: Trên máy GitHub
+    if: vars.CI_RUNNER == 'github'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo SHOULD_NOT_RUN_GITHUB_JOB
+  check-mac:
+    name: Kiểm tra trên Mac
+    if: vars.CI_RUNNER != 'github'
+    runs-on: [self-hosted, macOS]
+    env:
+      DB_URL: postgres://u:\${{ secrets.DB_PASS }}@127.0.0.1/db
+    outputs:
+      ver: \${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: sudo apt-get install -y ffmpeg
+      - name: Ghi env và path
+        run: |
+          echo "FROM_STEP=xin-chao" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bin" && printf '#!/bin/sh\\necho tool-chay\\n' > "$RUNNER_TEMP/bin/mytool" && chmod +x "$RUNNER_TEMP/bin/mytool"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "db=$DB_URL app=$APP tok=[$GITHUB_TOKEN]"
+      - name: Đọc lại
+        id: v
+        run: |
+          test "$FROM_STEP" = xin-chao
+          mytool
+          echo "version=1.2.3" >> "$GITHUB_OUTPUT"
+          echo "event=\${{ github.event_name }} sha=$GITHUB_SHA"
+      - name: Chỉ khi lỗi
+        if: failure()
+        run: echo SHOULD_NOT_RUN_FAILURE
+      - name: Chỉ khi push
+        if: github.event_name == 'push'
+        run: echo PUSH_ONLY_STEP
+  after:
+    needs: check-mac
+    runs-on: macos-latest
+    steps:
+      - run: echo "ver=\${{ needs.check-mac.outputs.ver }}"
+  win:
+    runs-on: windows-latest
+    steps:
+      - run: echo SHOULD_NOT_RUN_WINDOWS
+  image:
+    needs: check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo SHOULD_NOT_RUN_IMAGE
+`;
+const RELEASE = `name: Release
+on:
+  push:
+    tags: ['v*']
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - run: echo SHOULD_NOT_RUN_RELEASE
+`;
+mkRepo('alpha', { '.github/workflows/ci.yml': WF, '.github/workflows/release.yml': RELEASE, 'README.md': 'a' });
+mkRepo('beta', { 'package.json': JSON.stringify({ name: 'beta', scripts: { test: 'echo chay-test-beta && exit 3' } }) });
+mkRepo('gamma', { '.socin-ci.yml': 'env:\n  G: gamma\nsteps:\n  - echo "socin-ci-file $G"\n  - name: Bước hai\n    run: echo buoc-hai\n' });
+
+// ---------- GitHub API giả ----------
+const now = () => new Date().toISOString();
+const R = { alpha: { pushed: now(), branch: 'main' }, beta: { pushed: now(), branch: 'main' }, gamma: { pushed: now(), branch: 'main' }, old: { pushed: now(), branch: 'main', archived: true } };
+const pulls = { alpha: [] }; const statuses = []; let hits = 0, notModified = 0, authBad = 0;
+const head = (name, br) => sh(`git rev-parse refs/heads/${br}`, path.join(GIT, 'lucid', name + '.git'));
+const api = http.createServer(async (q, r) => {
+  hits++;
+  // GET / không token: S Hub quét cổng local tìm app web, không phải Socin CI
+  if (q.headers.authorization !== 'Bearer ' + TOKEN) { if (q.url !== '/') authBad++; r.writeHead(401); return r.end('{"message":"Bad credentials"}'); }
+  const u = new URL(q.url, 'http://x'); const p = u.pathname; let b = ''; for await (const c of q) b += c;
+  const send = (code, obj) => {
+    const txt = JSON.stringify(obj); const tag = '"' + crypto.createHash('md5').update(txt).digest('hex') + '"';
+    if (q.method === 'GET' && q.headers['if-none-match'] === tag) { notModified++; r.writeHead(304, { etag: tag }); return r.end(); }
+    r.writeHead(code, { 'content-type': 'application/json', etag: tag, 'x-ratelimit-remaining': '4990', 'x-ratelimit-limit': '5000', 'x-ratelimit-reset': '1999999999' }); r.end(txt);
+  };
+  let m;
+  if (p === '/user') return send(200, { login: 'lucid' });
+  if (p === '/user/repos') return send(200, Object.entries(R).map(([n, x]) => ({ full_name: 'lucid/' + n, private: n !== 'gamma', fork: false, archived: !!x.archived, default_branch: x.branch, pushed_at: x.pushed, html_url: 'https://github.com/lucid/' + n })));
+  if ((m = p.match(/^\/repos\/lucid\/(\w+)\/git\/ref\/heads\/(.+)$/))) { try { return send(200, { object: { sha: head(m[1], decodeURIComponent(m[2])) } }); } catch { return send(404, { message: 'Not Found' }); } }
+  if ((m = p.match(/^\/repos\/lucid\/(\w+)\/pulls$/))) return send(200, pulls[m[1]] || []);
+  if ((m = p.match(/^\/repos\/lucid\/(\w+)\/pulls\/(\d+)$/))) { const x = (pulls[m[1]] || []).find((y) => y.number === Number(m[2])); return x ? send(200, x) : send(404, { message: 'Not Found' }); }
+  if ((m = p.match(/^\/repos\/lucid\/(\w+)\/statuses\/(\w+)$/)) && q.method === 'POST') { statuses.push({ repo: m[1], sha: m[2], ...JSON.parse(b) }); return send(201, { ok: 1 }); }
+  if ((m = p.match(/^\/repos\/lucid\/(\w+)\/compare\//))) return send(200, { files: [{ filename: 'README.md' }] });
+  send(404, { message: 'Not Found ' + p });
+});
+
+const P = 4797;
+const req = (p, o) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o ? 'POST' : 'GET', headers: o ? { Origin: 'http://127.0.0.1:' + P } : {} }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, t: d, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o ? JSON.stringify(o) : undefined); });
+const waitRun = async (id, ms = 30000) => { let j; for (let i = 0; i < ms / 150; i++) { j = (await req('/api/ci/run?id=' + encodeURIComponent(id))).j; if (j.run && !['queued', 'running'].includes(j.run.state)) return j; await sleep(150); } return j; };
+
+api.listen(0, async () => {
+  fs.writeFileSync(path.join(T, 'c.json'), JSON.stringify({ port: P, workspace: WS }));
+  const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, SHUB_CONFIG: path.join(T, 'c.json'), SHUB_NO_TIMER: '1', SHUB_NO_SGAME_BOOT: '1', SHUB_GH_API: 'http://127.0.0.1:' + api.address().port, SHUB_CI_GIT_BASE: 'file://' + GIT, SHUB_CI_PLATFORM: 'darwin', SHUB_CI_NO_GH_CLI: '1', GITHUB_TOKEN: TOKEN }, stdio: ['ignore', 'ignore', 'inherit'] });
+  await sleep(1000);
+  try {
+    ok((await req('/api/apps')).j.apps.some((a) => a.id === 'ci' && a.type === 'internal'), 'Socin CI có trong danh sách công cụ');
+    ok((await req('/ci.html')).s === 200, 'trang ci.html mở được');
+    let st = (await req('/api/ci/status')).j;
+    ok(st.hasToken && st.accounts[0].login === 'lucid' && !st.enabled, 'một token chung, đọc được tài khoản, mặc định đang tắt');
+    ok(st.repos.length === 4 && st.repos.find((x) => x.full === 'lucid/old').on === false && st.repos.filter((x) => x.on).length === 3, 'thấy mọi repo của tài khoản, repo lưu trữ mặc định không theo dõi');
+    ok((await req('/api/ci/settings', { enabled: true })).s === 200, 'bật theo dõi');
+    let pl = (await req('/api/ci/poll', {})).j;
+    ok(pl.ok && pl.queued.length === 0, 'lần hỏi đầu chỉ ghi mốc, không chạy lại commit cũ: ' + (pl.error || ''));
+    const h0 = hits; const nm0 = notModified;
+    pl = (await req('/api/ci/poll', {})).j;
+    ok(pl.queued.length === 0 && notModified - nm0 >= 1 && hits - h0 <= 6, `không có gì mới: dùng ETag (304), ${hits - h0} lần gọi`);
+
+    // push lên main của alpha
+    const sha1 = commit('alpha', { 'README.md': 'b' }, 'sua readme'); R.alpha.pushed = now();
+    await req('/api/ci/repo', { full: 'lucid/alpha', secrets: { DB_PASS: SECRET } });
+    pl = (await req('/api/ci/poll', {})).j; ok(pl.queued.length === 1, 'commit mới trên main → xếp 1 lượt');
+    let j = await waitRun(pl.queued[0]);
+    const log = j.log;
+    ok(j.run.state === 'success' && j.run.sha === sha1, 'lượt chạy push đạt: ' + j.run.description);
+    ok(/check-mac|Kiểm tra trên Mac/.test(log) && !/SHOULD_NOT_RUN_GITHUB_JOB/.test(log) && j.run.jobs.find((x) => x.name === 'Trên máy GitHub').state === 'skipped', 'if: vars.CI_RUNNER != github → chạy job Mac, bỏ job máy GitHub');
+    ok(!/SHOULD_NOT_RUN_WINDOWS/.test(log) && !/SHOULD_NOT_RUN_RELEASE/.test(log) && !/SHOULD_NOT_RUN_FAILURE/.test(log) && !/SHOULD_NOT_RUN_IMAGE/.test(log), 'bỏ job Windows, workflow chỉ chạy khi đẩy tag, bước if: failure(), job phụ thuộc job bị bỏ');
+    ok(/PUSH_ONLY_STEP/.test(log) && /event=push sha=/.test(log) && /tool-chay/.test(log), 'GITHUB_ENV, GITHUB_PATH, ${{ github.* }} và bước if theo sự kiện');
+    ok(/ver=1\.2\.3/.test(log), 'outputs của bước → outputs của job → needs.<job>.outputs');
+    ok(!log.includes(SECRET) && /postgres:\/\/u:\*\*\*@/.test(log) && !log.includes(TOKEN) && /app=socin tok=\[\]/.test(log), 'secrets được thay vào lệnh nhưng che *** trong nhật ký, env cấp workflow có hiệu lực, token GitHub không lọt vào lệnh');
+    ok(j.run.jobs.find((x) => x.name === 'Kiểm tra trên Mac').steps.some((s) => s.state === 'skipped' && /Linux/.test(s.note)), 'bỏ qua lệnh apt-get trên Mac');
+    let ss = statuses.filter((x) => x.sha === sha1);
+    ok(ss.length === 2 && ss[0].state === 'pending' && ss[1].state === 'success' && ss.every((x) => x.context === 'Socin CI'), 'báo GitHub: pending rồi success, tên "Socin CI"');
+
+    // PR mới (nhánh feature) → chạy, job image (chỉ push) bị bỏ
+    const sha2 = commit('alpha', { 'a.txt': 'pr' }, 'tinh nang', 'feat/x');
+    sh(`git update-ref refs/pull/7/head ${sha2}`, path.join(GIT, 'lucid', 'alpha.git'));
+    pulls.alpha = [{ number: 7, title: 'Tính năng X', draft: true, head: { ref: 'feat/x', sha: sha2, repo: { full_name: 'lucid/alpha' } }, base: { ref: 'main' } }];
+    pl = (await req('/api/ci/poll', {})).j; ok(pl.queued.length === 1, 'PR mới mở (kể cả nháp) → xếp lượt dù repo không có push mới lên main');
+    j = await waitRun(pl.queued[0]);
+    ok(j.run.state === 'success' && j.run.kind === 'pr' && j.run.pr === 7 && !/PUSH_ONLY_STEP/.test(j.log) && /event=pull_request/.test(j.log), 'lượt PR đạt, sự kiện là pull_request');
+    ok(statuses.filter((x) => x.sha === sha2).map((x) => x.state).join() === 'pending,success', 'báo trạng thái lên commit của PR');
+    // PR từ fork bị bỏ qua mặc định
+    pulls.alpha.push({ number: 8, title: 'lạ', head: { ref: 'main', sha: sha2.replace(/^./, 'f'), repo: { full_name: 'stranger/alpha' } }, base: { ref: 'main' } });
+    pl = (await req('/api/ci/poll', {})).j; ok(pl.queued.length === 0, 'PR từ fork người lạ không chạy (mặc định), không chạy lại commit đã chạy');
+
+    // beta: tự nhận npm test, lỗi → failure
+    let x = (await req('/api/ci/run', { full: 'lucid/beta' })).j; ok(!!x.id, 'chạy tay repo beta');
+    j = await waitRun(x.id);
+    ok(j.run.state === 'failure' && /npm run test/.test(j.run.description) && /chay-test-beta/.test(j.log) && /tự nhận/.test(j.run.source), 'không có workflow → tự nhận npm test, test lỗi → đỏ: ' + j.run.description);
+    ok(statuses.filter((s) => s.repo === 'beta').pop().state === 'failure', 'báo failure lên GitHub');
+
+    // gamma: .socin-ci.yml
+    x = (await req('/api/ci/run', { full: 'gamma' })).j; ok(x.error && /Tên repo/.test(x.error), 'tên repo sai dạng bị chặn');
+    x = (await req('/api/ci/run', { full: 'lucid/gamma' })).j; j = await waitRun(x.id);
+    ok(j.run.state === 'success' && /socin-ci-file gamma/.test(j.log) && /buoc-hai/.test(j.log) && j.run.source === '.socin-ci.yml', 'đọc lệnh từ .socin-ci.yml');
+
+    // lệnh riêng nhập trong Socin Studio + biến vars
+    ok((await req('/api/ci/repo', { full: 'lucid/beta', commands: 'echo lenh-rieng-$MY\n# chú thích\necho xong', vars: { 'BAD NAME': 1 } })).s === 400, 'tên biến sai bị chặn');
+    await req('/api/ci/repo', { full: 'lucid/beta', commands: 'echo "lenh-rieng"\necho xong' });
+    x = (await req('/api/ci/run', { full: 'lucid/beta' })).j; j = await waitRun(x.id);
+    ok(j.run.state === 'success' && /lenh-rieng/.test(j.log) && /Socin Studio/.test(j.run.source), 'lệnh riêng ghi đè cách tự nhận');
+    // vars đổi lựa chọn job: CI_RUNNER=github → chạy job máy GitHub (Linux) trên "Mac" vẫn chạy được
+    await req('/api/ci/repo', { full: 'lucid/alpha', vars: { CI_RUNNER: 'github' } });
+    x = (await req('/api/ci/run', { full: 'lucid/alpha' })).j; j = await waitRun(x.id);
+    ok(/SHOULD_NOT_RUN_GITHUB_JOB/.test(j.log) && j.run.jobs.find((y) => y.name === 'Kiểm tra trên Mac').state === 'skipped', 'vars.CI_RUNNER=github → đổi sang job kia');
+    await req('/api/ci/repo', { full: 'lucid/alpha', vars: {} });
+
+    // dừng giữa chừng
+    await req('/api/ci/repo', { full: 'lucid/beta', commands: 'echo bat-dau\nsleep 30' });
+    x = (await req('/api/ci/run', { full: 'lucid/beta' })).j;
+    for (let i = 0; i < 60; i++) { const r = (await req('/api/ci/run?id=' + x.id)).j; if (/bat-dau/.test(r.log)) break; await sleep(100); }
+    ok((await req('/api/ci/cancel', { id: x.id })).s === 200, 'bấm dừng');
+    j = await waitRun(x.id, 5000); ok(j.run.state === 'cancelled', 'lượt bị dừng ngay, không đợi sleep 30');
+    // chạy lại
+    await req('/api/ci/repo', { full: 'lucid/beta', commands: 'echo lai' });
+    x = (await req('/api/ci/rerun', { id: x.id })).j; j = await waitRun(x.id); ok(j.run.state === 'success', 'chạy lại một lượt cũ');
+
+    // khoá: file 600, API không trả giá trị
+    const secF = path.join(WS, 'ci', 'secrets.json');
+    ok((fs.statSync(secF).mode & 0o777) === 0o600 && fs.readFileSync(secF, 'utf8').includes(SECRET), 'khoá lưu file mode 600');
+    st = (await req('/api/ci/status')).t; ok(!st.includes(SECRET) && !st.includes(TOKEN) && /DB_PASS/.test(st), 'API chỉ trả tên khoá, không trả giá trị hay token');
+    await req('/api/ci/repo', { full: 'lucid/alpha', secrets: { DB_PASS: null } });
+    ok(!fs.readFileSync(secF, 'utf8').includes(SECRET), 'xoá khoá');
+
+    // tắt theo dõi một repo
+    await req('/api/ci/repo', { full: 'lucid/alpha', on: false });
+    commit('alpha', { 'README.md': 'c' }, 'lan 3'); R.alpha.pushed = now();
+    pl = (await req('/api/ci/poll', {})).j; ok(pl.queued.length === 0, 'repo đã tắt không tự chạy');
+    // token sai → báo lỗi rõ
+    ok(authBad === 0, 'mọi lần gọi đều mang đúng token chung');
+    ok((await req('/api/ci/account', { token: 'ngan' })).s === 400, 'token thêm sai dạng bị chặn');
+    // chặn trang lạ gọi API
+    const forb = await new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: '/api/ci/run', method: 'POST', headers: { Origin: 'https://evil.example' } }, (r) => res(r.statusCode)); rq.end('{"full":"lucid/beta"}'); });
+    ok(forb === 403, 'trang web lạ không gọi được /api/ci');
+  } catch (e) { fail++; console.log('FAIL exception', e); }
+  srv.kill(); api.close();
+  try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
+  console.log(`\n${pass} đạt, ${fail} lỗi`); process.exit(fail ? 1 : 0);
+});

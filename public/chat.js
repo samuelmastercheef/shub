@@ -15,7 +15,7 @@ const S = { chats: [], currentId: null, projects: [], projectId: store.get('sc.p
 const MODE_LABEL = { auto: 'Tự động', socin: 'AI Socin', local: 'Trên máy' };
 const SEND_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
 const STOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>';
-const FIRST_ARG = { open_app: 'id', run_tests: 'repo', vps_status: 'server', vps_logs: 'server', vps_backup: 'server', remote_connect: 'target', list_repos: 'q', files_list: 'q', creator_projects: 'q', test_reports: 'repo', seo_page_check: 'url', seo_sitemap: 'site' };
+const FIRST_ARG = { open_app: 'id', run_tests: 'repo', vps_status: 'server', vps_logs: 'server', vps_backup: 'server', remote_connect: 'target', list_repos: 'q', files_list: 'q', creator_projects: 'q', test_reports: 'repo', ci_status: 'repo', ci_run: 'repo', seo_page_check: 'url', seo_sitemap: 'site' };
 const current = () => S.chats.find((c) => c.id === S.currentId) || null;
 const project = (id) => S.projects.find((p) => p.id === id) || null;
 
