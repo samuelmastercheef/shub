@@ -102,6 +102,14 @@ jobs:
           mytool
           echo "version=1.2.3" >> "$GITHUB_OUTPUT"
           echo "event=\${{ github.event_name }} sha=$GITHUB_SHA"
+      - name: Ống lệnh grep -q như social
+        run: |
+          yes drawtext | head -c 300000 | grep -q drawtext || { echo "::error::pipefail sai"; exit 1; }
+          echo ONG_LENH_OK
+      - name: Ghi rõ shell bash thì có pipefail
+        shell: bash
+        continue-on-error: true
+        run: false | true
       - name: Chỉ khi lỗi
         if: failure()
         run: echo SHOULD_NOT_RUN_FAILURE
@@ -195,6 +203,7 @@ api.listen(0, async () => {
     ok(/check-mac|Kiểm tra trên Mac/.test(log) && !/SHOULD_NOT_RUN_GITHUB_JOB/.test(log) && j.run.jobs.find((x) => x.name === 'Trên máy GitHub').state === 'skipped', 'if: vars.CI_RUNNER != github → chạy job Mac, bỏ job máy GitHub');
     ok(!/SHOULD_NOT_RUN_WINDOWS/.test(log) && !/SHOULD_NOT_RUN_RELEASE/.test(log) && !/SHOULD_NOT_RUN_FAILURE/.test(log) && !/SHOULD_NOT_RUN_IMAGE/.test(log), 'bỏ job Windows, workflow chỉ chạy khi đẩy tag, bước if: failure(), job phụ thuộc job bị bỏ');
     ok(/PUSH_ONLY_STEP/.test(log) && /event=push sha=/.test(log) && /tool-chay/.test(log), 'GITHUB_ENV, GITHUB_PATH, ${{ github.* }} và bước if theo sự kiện');
+    ok(/ONG_LENH_OK/.test(log) && j.run.jobs.find((x) => x.name === 'Kiểm tra trên Mac').steps.find((s) => /pipefail/.test(s.name)).state === 'failure', 'không ghi shell → bash -e (ống lệnh grep -q không bị đỏ như GitHub); shell: bash → có pipefail');
     ok(/ver=1\.2\.3/.test(log), 'outputs của bước → outputs của job → needs.<job>.outputs');
     ok(!log.includes(SECRET) && /postgres:\/\/u:\*\*\*@/.test(log) && !log.includes(TOKEN) && /app=socin tok=\[\]/.test(log), 'secrets được thay vào lệnh nhưng che *** trong nhật ký, env cấp workflow có hiệu lực, token GitHub không lọt vào lệnh');
     ok(j.run.jobs.find((x) => x.name === 'Kiểm tra trên Mac').steps.some((s) => s.state === 'skipped' && /Linux/.test(s.note)), 'bỏ qua lệnh apt-get trên Mac');
