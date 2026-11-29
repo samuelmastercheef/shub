@@ -349,6 +349,11 @@ Quy tắc:
 
   // ---------- Lưu trữ ----------
   const MAX_CHATS = 200, IMAGES_PER_CHAT = 4;
+  /** Lõi hội thoại (convcore.js): Node thì require, trình duyệt thì biến toàn cục ConvCore. */
+  function convCore() {
+    if (typeof self !== 'undefined' && self.ConvCore) return self.ConvCore;
+    try { return typeof require === 'function' ? require('./convcore.js') : null; } catch { return null; }
+  }
   function cleanChats(raw) {
     if (!Array.isArray(raw)) return [];
     return raw.filter((c) => isObj(c) && typeof c.id === 'string' && typeof c.title === 'string' && Array.isArray(c.messages))
@@ -361,7 +366,15 @@ Quy tắc:
           if (b.type === 'tool_result') return { ...b, content: (b.content || []).map((x) => (x.type === 'image' && keep-- <= 0 ? { type: 'text', text: '[ảnh]' } : x)) };
           return b;
         }) })).reverse();
-        return { id: c.id.slice(0, 40), title: c.title.slice(0, 120), updatedAt: Number(c.updatedAt) || 0, ...(c.projectId ? { projectId: String(c.projectId).slice(0, 40) } : {}), ...(c.pinned ? { pinned: true } : {}), messages: messages.slice(-400) };
+        // phiên bản câu hỏi, bản tóm tắt (nén) gắn theo vị trí tin: cắt bớt tin cũ thì dời vị trí theo
+        const cut = Math.max(0, messages.length - 400); const kept = messages.slice(cut);
+        const CC = convCore(); const ext = {};
+        if (CC && cut === 0) {
+          const forks = CC.cleanForks(c.forks, kept.length); if (forks.length) ext.forks = forks;
+          const compact = CC.cleanCompact(c.compact, kept.length); if (compact) ext.compact = compact;
+        }
+        if (c.branchOf && typeof c.branchOf.id === 'string') ext.branchOf = { id: c.branchOf.id.slice(0, 40), at: Number(c.branchOf.at) || 0 };
+        return { id: c.id.slice(0, 40), title: c.title.slice(0, 120), updatedAt: Number(c.updatedAt) || 0, ...(c.projectId ? { projectId: String(c.projectId).slice(0, 40) } : {}), ...(c.pinned ? { pinned: true } : {}), messages: kept, ...ext };
       });
   }
   function cleanProjects(raw) {

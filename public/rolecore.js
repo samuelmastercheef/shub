@@ -87,17 +87,20 @@
   }
 
   /** Có nên nhờ thư ký tóm tắt không. Trả { need, cut, before } (cut: số tin cũ sẽ gói lại). */
-  function compressPlan(messages, config) {
+  function compressPlan(messages, config, force) {
     const c = cleanConfig(config); const list = messages || [];
     const before = historyTokens(list);
-    if (before < c.compressAt || list.length < c.keepRecent + 2) return { need: false, cut: 0, before };
-    const cut = safeCut(list, c.keepRecent);
+    // force (người dùng bấm "Nén ngay"): bỏ qua ngưỡng token, chỉ giữ lại ít tin gần nhất hơn
+    const keep = force ? Math.min(c.keepRecent, 4) : c.keepRecent;
+    if ((!force && before < c.compressAt) || list.length < keep + 2) return { need: false, cut: 0, before };
+    const cut = safeCut(list, keep);
     return { need: cut >= 2, cut, before };
   }
 
   /** Lời nhờ thư ký tóm tắt phần lịch sử cũ (đưa cho model trên máy, không kèm lệnh). */
-  function compressPrompt(old) {
+  function compressPrompt(old, kind) {
     const lines = old.map((m) => `${m.role === 'user' ? 'NGƯỜI DÙNG' : 'TRỢ LÝ'}: ${msgText(m).replace(/\s+/g, ' ').slice(0, 1500)}`);
+    if (kind === 'chat') return 'Tóm tắt đoạn trò chuyện dưới đây để trợ lý làm tiếp mà không cần đọc lại. Giữ: người dùng muốn gì, điều đã thống nhất, số liệu/tên/đường dẫn quan trọng, lệnh đã chạy và kết quả, việc còn dở hoặc câu còn chờ trả lời. Bỏ lời chào và chi tiết thừa. Viết gạch đầu dòng tiếng Việt, tối đa 250 từ.\n\n' + lines.join('\n').slice(-24000);
     return 'Tóm tắt đoạn hội thoại lập trình dưới đây để trợ lý khác làm tiếp. Giữ: mục tiêu, quyết định đã chốt, file đã sửa (đường dẫn), lệnh đã chạy và kết quả, lỗi còn lại, việc còn dở. Bỏ lời chào và chi tiết thừa. Viết gạch đầu dòng tiếng Việt, tối đa 250 từ.\n\n' + lines.join('\n').slice(-24000);
   }
   /** Tóm tắt dự phòng khi không có model: giữ câu hỏi của người dùng và tên lệnh đã gọi. */

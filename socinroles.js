@@ -95,15 +95,16 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
   }
 
   /** Thư ký tóm tắt lịch sử cũ. Không có model trên máy thì tóm tắt thô (vẫn đỡ token). */
-  async function compress(messages) {
-    const c = config(); const plan = R.compressPlan(messages, c);
+  /** opts.kind: 'chat' (Trò chuyện) hoặc mặc định (Socin Code); opts.force: người dùng bấm "Nén ngay". */
+  async function compress(messages, opts = {}) {
+    const c = config(); const plan = R.compressPlan(messages, c, !!opts.force);
     if (!plan.need) return { compressed: false, messages, before: plan.before, after: plan.before, saved: 0 };
     const old = messages.slice(0, plan.cut);
     let summary = '', by = 'rough';
     const h = await health();
     const clerk = R.pick('clerk', c, h).engines[0];
     if (clerk) {
-      const r = await callEngine(clerk, { messages: [{ role: 'user', content: [{ type: 'text', text: R.compressPrompt(old) }] }], tools: [], context: '', profile: '' });
+      const r = await callEngine(clerk, { messages: [{ role: 'user', content: [{ type: 'text', text: R.compressPrompt(old, opts.kind) }] }], tools: [], context: '', profile: '' });
       const t = r.ok ? (r.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim() : '';
       if (t) { summary = t; by = clerk; record({ engine: clerk, input: R.historyTokens(old), output: R.tokens(t) }); }
     }
@@ -111,7 +112,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const out = R.applySummary(messages, plan.cut, summary);
     const after = R.historyTokens(out); const saved = Math.max(0, plan.before - after);
     record({ engine: by === 'rough' ? 'device' : by, saved });
-    return { compressed: true, messages: out, before: plan.before, after, saved, by, cut: plan.cut };
+    return { compressed: true, messages: out, before: plan.before, after, saved, by, cut: plan.cut, summary };
   }
 
   // ---------- nhật ký dự án ----------
@@ -229,7 +230,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
         return json(res, 200, await status(true)), true;
       }
       if (r === 'ask' && post) { const b = await bigBody(req); return json(res, 200, await ask({ role: R.ROLES[b.role] ? b.role : 'lead', messages: Array.isArray(b.messages) ? b.messages : [], tools: Array.isArray(b.tools) ? b.tools : [], context: String(b.context || ''), profile: b.profile === 'code' ? 'code' : '' })), true; }
-      if (r === 'compress' && post) { const b = await bigBody(req); return json(res, 200, await compress(Array.isArray(b.messages) ? b.messages : [])), true; }
+      if (r === 'compress' && post) { const b = await bigBody(req); return json(res, 200, await compress(Array.isArray(b.messages) ? b.messages : [], { kind: b.kind === 'chat' ? 'chat' : '', force: b.force === true })), true; }
       if (r === 'journal' && !post) return json(res, 200, { lines: journalRead(u.searchParams.get('project') || 'chung', 200) }), true;
       if (r === 'journal' && post) { const b = await bigBody(req); if (Array.isArray(b.messages)) return json(res, 200, { lines: await journalFromTurn(b.project, b.messages, b.who) }), true; if (!String(b.text || '').trim()) bad('Thiếu nội dung'); journalAdd(b.project, { text: b.text, kind: b.kind, who: String(b.who || 'Anh').slice(0, 30) }); return json(res, 200, { lines: journalRead(b.project, 20) }), true; }
       return json(res, 404, { error: 'not found' }), true;
