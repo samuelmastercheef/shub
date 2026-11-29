@@ -17,7 +17,7 @@
   const rid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
   // ---------- dự án ----------
-  const ART_KINDS = { markdown: 'Tài liệu', html: 'Trang HTML', code: 'Mã nguồn', text: 'Văn bản', json: 'Dữ liệu JSON', svg: 'Hình SVG' };
+  const ART_KINDS = { markdown: 'Tài liệu', html: 'Trang HTML', code: 'Mã nguồn', text: 'Văn bản', json: 'Dữ liệu JSON', svg: 'Hình SVG', mermaid: 'Sơ đồ Mermaid', react: 'Thành phần React' };
   function cleanMemory(raw) {
     if (!Array.isArray(raw)) return [];
     return raw.filter((m) => isObj(m) && typeof m.text === 'string' && m.text.trim()).slice(0, LIMITS.memory).map((m) => ({
@@ -186,6 +186,8 @@
     if (ART_KINDS[hint]) return hint;
     const c = String(content || '').trimStart();
     if (/^<svg[\s>]/i.test(c)) return 'svg';
+    if (/^(graph\s+(TD|TB|BT|RL|LR)|flowchart\b|sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt\b|mindmap|timeline\b|journey\b)/.test(c)) return 'mermaid';
+    if (/export\s+default\b/.test(c) && /return\s*\(?\s*</.test(c) && !/^</.test(c)) return 'react';
     if (/^(<!doctype html|<html[\s>])/i.test(c) || /<(body|div|section|style|script)[\s>]/i.test(c.slice(0, 400))) return 'html';
     if (/^[{[]/.test(c)) { try { JSON.parse(c); return 'json'; } catch {} }
     if (/^#{1,3}\s|\n#{1,3}\s|\n[-*]\s/.test(c)) return 'markdown';

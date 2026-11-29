@@ -32,7 +32,12 @@ const budget = () => (!S.account.linked || (S.llm && S.llm.config.mode === 'loca
 function md(src) {
   const blocks = String(src || '').split(/```/);
   return blocks.map((b, i) => {
-    if (i % 2) { const nl = b.indexOf('\n'); return `<pre><code>${esc(nl >= 0 ? b.slice(nl + 1) : b)}</code></pre>`; }
+    if (i % 2) {
+      const nl = b.indexOf('\n'); const lang = nl >= 0 ? b.slice(0, nl).trim() : ''; const code = nl >= 0 ? b.slice(nl + 1) : b;
+      const kind = i < blocks.length - 1 && window.ArtView ? ArtView.kindOf(lang, code) : null;
+      if (!kind) return `<pre><code>${esc(code)}</code></pre>`;
+      return `<div class="pvcode" data-kind="${kind}"><div class="pvbar"><span>${esc(ArtView.KINDS[kind])}</span><span class="flex"></span><button class="ghost sm" data-pv="view">▶ Xem trước</button><button class="ghost sm" data-pv="save">Lưu thành artifact</button><button class="ghost sm" data-pv="copy">Sao chép</button></div><pre><code>${esc(code)}</code></pre></div>`;
+    }
     const lines = b.split('\n'); let out = '', list = null;
     const inline = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
@@ -856,6 +861,29 @@ function side(title, wide) {
   return $('sideBody');
 }
 const closeSide = () => { $('side').hidden = true; };
+// Khối mã HTML / SVG / Mermaid / React trong câu trả lời: xem trước ở khung bên (cách ly), lưu thành artifact, sao chép.
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest && e.target.closest('[data-pv]'); if (!btn) return;
+  const box = btn.closest('.pvcode'); if (!box) return;
+  const kind = box.dataset.kind; const code = box.querySelector('code').textContent;
+  if (btn.dataset.pv === 'copy') { navigator.clipboard?.writeText(code); btn.textContent = 'Đã chép'; return; }
+  if (btn.dataset.pv === 'view') {
+    const sd = side((UI.KIND_ICON[kind] || '🌐') + ' ' + ArtView.titleFor(kind, code), true);
+    sd.innerHTML = `<div class="arthead"><span class="mut sm">${esc(ArtView.KINDS[kind])} · xem trước, chưa lưu</span><span class="flex"></span><button class="ghost sm" id="pvSave">Lưu thành artifact</button></div><div class="artbody" id="pvBody"></div>`;
+    $('pvBody').append(UI.previewFrame(kind, code));
+    $('pvSave').onclick = () => saveBlock(kind, code, $('pvSave'));
+    return;
+  }
+  if (btn.dataset.pv === 'save') saveBlock(kind, code, btn);
+});
+async function saveBlock(kind, code, btn) {
+  const c = current(); const pid = (c && c.projectId) || S.projectId || '';
+  btn.disabled = true;
+  try {
+    const r = await api('POST', '/api/proj/artifact/create', { projectId: pid, title: ArtView.titleFor(kind, code), content: code, kind, lang: kind === 'react' ? 'jsx' : '', chatId: c ? c.id : '' });
+    btn.textContent = 'Đã lưu'; refreshProjects(); UI.openArtifact(pid || r.artifact.projectId || '', r.artifact.id);
+  } catch (er) { btn.disabled = false; btn.textContent = 'Lỗi: ' + er.message.slice(0, 60); }
+}
 UI.init({ api, esc, md, S, go, newChat, openChat, openThread, send: (t) => send(t), saveProjects, refreshProjects, persist, budget, pollNow, side, closeSide, head: setHead });
 $('artBtn').onclick = async () => {
   const c = current(); const pid = (c ? c.projectId : S.projectId) || '';
