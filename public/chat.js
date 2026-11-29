@@ -693,9 +693,9 @@ async function openUserMemory(editId) {
     : `<li class="umem${m.pinned ? ' pin' : ''}"><span>${m.pinned ? '📌 ' : ''}${esc(m.text)}<small>${esc(MemCore.BY[m.by] || '')} · ${new Date(m.at).toLocaleDateString('vi-VN')}</small></span><span class="umacts"><a data-umpin="${esc(m.id)}" title="${m.pinned ? 'Bỏ ghim' : 'Ghim: luôn gửi kèm'}">${m.pinned ? 'Bỏ ghim' : 'Ghim'}</a><a data-umedit="${esc(m.id)}">Sửa</a><a data-umdel="${esc(m.id)}">Quên</a></span></li>`;
   const groups = Object.keys(cats).map((k) => { const list = st.items.filter((m) => m.cat === k); return list.length ? `<p class="lbl">${esc(cats[k])} <span class="mut">${list.length}</span></p><ul class="umlist">${list.map(item).join('')}</ul>` : ''; }).join('');
   sd.innerHTML = `<p class="mut" style="font-size:12.5px;margin:0 0 8px">Những điều Socin AI nhớ về bạn, dùng cho mọi cuộc trò chuyện để trả lời hợp ý. Lưu ở máy này; mỗi lượt chỉ gửi kèm vài điều liên quan. Không bao giờ lưu mật khẩu, khoá, mã OTP, số thẻ.</p>
-    <label class="row sm"><input type="checkbox" id="umOn" ${st.on ? 'checked' : ''}> Dùng trí nhớ về bạn</label>
-    <label class="row sm"><input type="checkbox" id="umAuto" ${st.auto ? 'checked' : ''} ${st.on ? '' : 'disabled'}> Thư ký tự rút điều đáng nhớ sau mỗi ${MemCore.LIMITS.every} câu hỏi (model trên máy)</label>
-    <div class="row" style="margin:10px 0"><select id="umNewCat">${Object.entries(cats).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select><input id="umNew" placeholder="Thêm một điều, ví dụ: Gọi tôi là anh, trả lời ngắn gọn" style="flex:1"><button class="cta sm" id="umAdd">Thêm</button></div>
+    <label class="umchk"><input type="checkbox" id="umOn" ${st.on ? 'checked' : ''}> Dùng trí nhớ về bạn</label>
+    <label class="umchk"><input type="checkbox" id="umAuto" ${st.auto ? 'checked' : ''} ${st.on ? '' : 'disabled'}> Thư ký tự rút điều đáng nhớ sau mỗi ${MemCore.LIMITS.every} câu hỏi (model trên máy)</label>
+    <div class="umadd"><select id="umNewCat">${Object.entries(cats).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select><input id="umNew" placeholder="Thêm một điều, ví dụ: Gọi tôi là anh, trả lời ngắn gọn" style="flex:1"><button class="cta sm" id="umAdd">Thêm</button></div>
     <p class="err sm" id="umErr" hidden></p>
     ${groups || '<p class="mut">Chưa nhớ điều gì. Cứ trò chuyện bình thường, hoặc nói "nhớ giúp…".</p>'}
     ${st.items.length ? `<p style="margin-top:14px"><a class="mut sm" href="#" id="umClear">Quên hết ${st.items.length} điều</a></p>` : ''}`;

@@ -188,3 +188,6 @@ textarea.artcode{width:100%;height:calc(100vh - 250px);resize:vertical}
 .umem.pin{border-color:var(--acc)}.umem small{display:block;color:var(--mut);font-size:11px;margin-top:2px}
 .umem .umacts{display:flex;gap:8px;font-size:12px;white-space:nowrap}.umem .umacts a{cursor:pointer;color:var(--mut)}.umem .umacts a:hover{color:var(--acc)}
 .umem.edit{flex-direction:column;align-items:stretch}.umem.edit textarea{width:100%;font:inherit}
+.pvcode .pvbar{flex-wrap:wrap}.pvcode .pvbar button{white-space:nowrap}.pvcode .pvbar>span:first-child{white-space:nowrap}
+.umchk{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:4px 0}.umchk input{width:auto;flex:none;margin-top:3px}
+.umadd{display:flex;gap:6px;margin:10px 0;flex-wrap:wrap}.umadd select{width:auto;flex:none}.umadd input{flex:1;min-width:160px}
