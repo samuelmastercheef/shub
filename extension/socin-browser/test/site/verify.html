@@ -1,0 +1,7 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Xác minh email · Mộc</title><link rel="stylesheet" href="base.css">
+<style>.otp{display:flex;gap:8px;margin:14px 0}.otp input{width:44px;height:52px;text-align:center;font-size:22px;border:1px solid #d9c9b2;border-radius:8px}</style></head><body>
+<header><b>Mộc</b></header><main><h1>Xác minh email</h1><p class="mut" id="to"></p>
+<form id="v" action="/welcome.html" method="get"><input type="hidden" name="email" id="em">
+<div class="otp"><input name="c1" maxlength="1" inputmode="numeric" autocomplete="one-time-code" aria-label="Mã xác minh"><input name="c2" maxlength="1" aria-label="Mã xác minh số 2"><input name="c3" maxlength="1" aria-label="Mã xác minh số 3"><input name="c4" maxlength="1" aria-label="Mã xác minh số 4"><input name="c5" maxlength="1" aria-label="Mã xác minh số 5"><input name="c6" maxlength="1" aria-label="Mã xác minh số 6"></div>
+<button type="submit">Xác nhận</button></form></main>
+<script>const q=new URLSearchParams(location.search);document.getElementById('to').textContent='Mã 6 số đã gửi tới '+(q.get('email')||'email của bạn')+'.';document.getElementById('em').value=q.get('email')||'';</script></body></html>

@@ -4,18 +4,21 @@
 // - Tiện ích giữ một yêu cầu chờ việc (/api/browser/poll). Trợ lý chat, Agent, Flow và AI khác qua cổng MCP gọi các lệnh browser_*
 //   → Studio xếp việc → tiện ích chạy trên trình duyệt (vẫn theo luật an toàn của tiện ích) → trả kết quả (/api/browser/result).
 // - "Gửi vào Socin Studio": bảng dữ liệu lấy từ trang thành artifact CSV trong Studio.
-// Các đường /api/browser/{pair,ask,poll,result,save,unpair-self} nhận Origin chrome-extension:// (server.js) nhưng bắt buộc khoá.
+// - Mail xác minh (socinmail.js): khi người dùng nhờ đăng ký tài khoản, tiện ích hỏi /api/browser/mail để lấy mã hoặc link xác nhận
+//   trong hộp thư của chính người dùng (IMAP, mật khẩu ứng dụng lưu mode 600). Chỉ mail mới của đúng tên miền trang đang đăng ký.
+// Các đường /api/browser/{pair,ask,poll,result,save,unpair-self,mail} nhận Origin chrome-extension:// (server.js) nhưng bắt buộc khoá.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const socinMail = require('./socinmail');
 
 const EXT_DIR = path.join(__dirname, 'extension', 'socin-browser');
 const CODE_TTL = 10 * 60 * 1000;
 const POLL_MS = 25000;
 const ONLINE_MS = 45000;
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const EXT_PATHS = new Set(['pair', 'ask', 'poll', 'result', 'save', 'unpair-self']);
+const EXT_PATHS = new Set(['pair', 'ask', 'poll', 'result', 'save', 'unpair-self', 'mail']);
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const csvCell = (v) => { const s = v === null || v === undefined ? '' : String(v); return /[",\n\r;]/.test(s) || /^[=+\-@]/.test(s) ? '"' + (/^[=+\-@]/.test(s) ? "'" : '') + s.replace(/"/g, '""') + '"' : s; };
@@ -23,9 +26,14 @@ const toCsv = (cols, rows) => [cols.map(csvCell).join(','), ...rows.map((r) => r
 
 const BROWSER_CONTEXT = 'Đang được tiện ích Socin trên trình duyệt của người dùng gọi. Làm theo hướng dẫn trong ngữ cảnh của tiện ích; chỉ dùng các lệnh trình duyệt được đưa.';
 
-module.exports = function socinBrowser({ WS, json, body, ai, now = () => Date.now(), pollMs = POLL_MS }) {
+module.exports = function socinBrowser({ WS, json, body, ai, now = () => Date.now(), pollMs = POLL_MS, mail = socinMail }) {
   const DIR = path.join(WS, 'socin-studio');
   const F = path.join(DIR, 'browser.json');
+  const MAILF = path.join(DIR, 'mail.json');
+  const mailConf = () => { try { const c = JSON.parse(fs.readFileSync(MAILF, 'utf8')); return c && c.user && c.pass ? c : null; } catch { return null; } };
+  const saveMail = (c) => { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(MAILF, JSON.stringify(c), { mode: 0o600 }); try { fs.chmodSync(MAILF, 0o600); } catch {} };
+  const mailPub = () => { const c = mailConf(); return c ? { configured: true, user: c.user, host: c.host, port: c.port, at: c.at } : { configured: false }; };
+  const mailBusy = new Set();
   const rj = (d) => { try { return JSON.parse(fs.readFileSync(F, 'utf8')); } catch { return d; } };
   const wj = (v) => { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(F, JSON.stringify(v), { mode: 0o600 }); try { fs.chmodSync(F, 0o600); } catch {} };
   const state = () => { const s = rj({}); return { browsers: Array.isArray(s.browsers) ? s.browsers : [] }; };
@@ -122,9 +130,9 @@ module.exports = function socinBrowser({ WS, json, body, ai, now = () => Date.no
     { name: 'browser_status', title: 'Trình duyệt đã ghép', access: 'read', plugin: 'browser', description: 'Trình duyệt Chrome/Edge nào đã cài tiện ích Socin, ghép với Studio và đang kết nối.', inputSchema: { type: 'object', properties: {} },
       run: wrap(async () => { const on = new Set(online().map((b) => b.id)); const l = state().browsers.map((b) => `${b.name}: ${on.has(b.id) ? 'đang kết nối' : 'chưa kết nối'}`); return l.length ? l.join('\n') : 'Chưa ghép trình duyệt nào (Socin Studio → Trình duyệt).'; }) },
     { name: 'browser_task', title: 'Giao việc cho trình duyệt', access: 'edit', plugin: 'browser',
-      description: 'Giao một việc nhiều bước cho tiện ích Socin trên trình duyệt của người dùng: mở trang, đọc, bấm, gõ, điền form, lấy dữ liệu (bảng, danh sách) ra CSV. Tiện ích tự làm từng bước và trả kết quả (kèm CSV nếu lấy dữ liệu). Gửi form, đăng, mua, xoá sẽ hỏi người dùng trên trình duyệt; Facebook và trang cấm bot chỉ đọc và soạn sẵn.',
+      description: 'Giao một việc nhiều bước cho tiện ích Socin trên trình duyệt của người dùng: mở trang, đọc, bấm, gõ, điền form, lấy dữ liệu (bảng, danh sách) ra CSV, đăng ký tài khoản của chính người dùng bằng hồ sơ tự điền (CAPTCHA để người dùng tự bấm). Tiện ích tự làm từng bước và trả kết quả (kèm CSV nếu lấy dữ liệu). Gửi form, đăng, mua, xoá sẽ hỏi người dùng trên trình duyệt; Facebook và trang cấm bot chỉ đọc và soạn sẵn.',
       inputSchema: { type: 'object', properties: { task: S('việc cần làm, viết rõ (trang nào, lấy gì, điền gì)'), url: S('địa chỉ mở trước, tuỳ chọn') }, required: ['task'] },
-      run: D('task', 'Việc trên trình duyệt', 8 * 60 * 1000) },
+      run: D('task', 'Việc trên trình duyệt', 20 * 60 * 1000) },
     { name: 'browser_tabs', title: 'Thẻ đang mở', access: 'read', plugin: 'browser', description: 'Danh sách thẻ đang mở trên trình duyệt đã ghép.', inputSchema: { type: 'object', properties: {} }, run: D('tabs_list', 'Xem các thẻ') },
     { name: 'browser_open', title: 'Mở trang trên trình duyệt', access: 'edit', plugin: 'browser', description: 'Mở một địa chỉ ở thẻ mới trên trình duyệt của người dùng.', inputSchema: { type: 'object', properties: { url: S('https://…') }, required: ['url'] }, run: D('tab_open', 'Mở trang') },
     { name: 'browser_read', title: 'Đọc trang trên trình duyệt', access: 'read', plugin: 'browser', description: 'Đọc trang đang mở trên trình duyệt: mode "page" (phần tử có mã r12 để bấm/gõ) hoặc "text" (chữ nội dung chính).', inputSchema: { type: 'object', properties: { mode: S('page hoặc text', { enum: ['page', 'text'] }), ...TAB } },
@@ -167,6 +175,24 @@ module.exports = function socinBrowser({ WS, json, body, ai, now = () => Date.no
           const x = await ai.ask({ messages: Array.isArray(b.messages) ? b.messages : [], tools, context: [String(b.context || '').slice(0, 5000), BROWSER_CONTEXT].join('\n'), pref: ['auto', 'socin', 'local'].includes(b.pref) ? b.pref : 'auto', profile: 'browser' });
           return json(res, 200, x.ok ? { ok: true, content: x.content, engine: x.engine } : { ok: false, error: x.error }), true;
         }
+        if (r === 'mail') {
+          const b = await body(req);
+          const domain = String(b.domain || '').toLowerCase().trim();
+          if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain) || domain.length > 120) bad('Tên miền không hợp lệ');
+          const conf = mailConf();
+          if (!conf) return json(res, 200, { ok: false, error: 'Socin Studio chưa bật Mail xác minh. Nhờ người dùng mở Studio → Trình duyệt → Mail xác minh để nhập Gmail + mật khẩu ứng dụng, hoặc tự mở mail (wait_for_user).' }), true;
+          if (mailBusy.has(br.id)) bad('Đang tìm mail cho việc khác, thử lại sau giây lát.', 429);
+          mailBusy.add(br.id);
+          const ac = new AbortController(); req.on('close', () => { if (!res.writableEnded) ac.abort(); });
+          try {
+            const x = await mail.waitVerification(conf, { domain, waitSeconds: Math.min(180, Math.max(1, Number(b.waitSeconds) || 90)), signal: ac.signal });
+            note({ kind: x.found ? 'mail' : 'timeout', text: x.found ? `Mail xác minh từ ${domain}${x.code ? ' (có mã)' : ''}${x.link ? ' (có link)' : ''}` : `Chưa thấy mail xác minh từ ${domain}`, browser: br.name });
+            return json(res, 200, { ok: true, ...x }), true;
+          } catch (e) {
+            note({ kind: 'error', text: 'Mail: ' + String(e.message || e).slice(0, 120), browser: br.name });
+            return json(res, 200, { ok: false, error: String(e.message || e) }), true;
+          } finally { mailBusy.delete(br.id); }
+        }
         if (r === 'save') {
           const b = await bigBody(req);
           const cols = (Array.isArray(b.columns) ? b.columns : []).slice(0, 50).map((c) => String(c).slice(0, 120));
@@ -183,9 +209,19 @@ module.exports = function socinBrowser({ WS, json, body, ai, now = () => Date.no
       if (fromExt) return json(res, 403, { error: 'forbidden' }), true;
       if (r === 'status' && !post) {
         const on = new Set(online().map((b) => b.id));
-        return json(res, 200, { browsers: state().browsers.map((b) => ({ id: b.id, name: b.name, at: b.at, online: on.has(b.id), lastSeen: seen.get(b.id) || null })), code: code && now() < code.until ? { code: code.value, until: code.until } : null, log: log.slice(0, 30), queue: queue.length, extDir: EXT_DIR }), true;
+        return json(res, 200, { browsers: state().browsers.map((b) => ({ id: b.id, name: b.name, at: b.at, online: on.has(b.id), lastSeen: seen.get(b.id) || null })), code: code && now() < code.until ? { code: code.value, until: code.until } : null, log: log.slice(0, 30), queue: queue.length, extDir: EXT_DIR, mail: mailPub() }), true;
       }
       if (r === 'code' && post) return json(res, 200, newCode()), true;
+      if (r === 'mail-config' && !post) return json(res, 200, mailPub()), true;
+      if (r === 'mail-config' && post) {
+        const b = await body(req);
+        const conf = mail.cleanConf(b);
+        const sess = await mail.openImap(conf).catch((e) => bad(e.message, 400)); sess.close();
+        saveMail({ ...conf, at: now() });
+        note({ kind: 'ok', text: `Đã bật Mail xác minh (${conf.user})` });
+        return json(res, 200, { ok: true, ...mailPub() }), true;
+      }
+      if (r === 'mail-clear' && post) { try { fs.unlinkSync(MAILF); } catch {} note({ kind: 'ok', text: 'Đã tắt Mail xác minh' }); return json(res, 200, { ok: true, ...mailPub() }), true; }
       if (r === 'unpair' && post) { const b = await body(req); unpair(String(b.id || '')); return json(res, 200, { ok: true }), true; }
       if (r === 'open-folder' && post) {
         const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';

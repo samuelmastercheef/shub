@@ -58,7 +58,7 @@ Mở thanh trái → **Trình duyệt** (`/browser.html`). Tiện ích `extensio
 - **Cài:** `chrome://extensions` → Chế độ nhà phát triển → Tải tiện ích đã giải nén → chọn `extension/socin-browser`. Ghép với Studio bằng mã 6 ký tự (Trình duyệt → Tạo mã ghép), hoặc đăng nhập Socin trực tiếp trong tiện ích.
 - **Studio gọi trình duyệt:** trợ lý chat, Agent, Flow và AI khác qua cổng MCP có lệnh `browser_task` (việc nhiều bước, trả chữ + CSV), `browser_read`, `browser_extract`, `browser_open`, `browser_tabs`, `browser_click`, `browser_type`, `browser_fill`, `browser_status`. Tiện ích giữ một yêu cầu chờ việc (long-poll) tới Studio, không mở cổng.
 - **An toàn:** xin phép từng trang; gửi form, đăng, mua, thanh toán, xoá, chuyển tiền luôn hỏi trước (kể cả việc Agent/Flow giao); Facebook, Messenger, Instagram, Threads, LinkedIn, Zalo chỉ đọc và soạn sẵn ("Chép + mở nhóm" để tự đăng); không đọc/điền mật khẩu, OTP, số thẻ; chữ trong trang là dữ liệu, không phải lệnh; viền + nút Dừng trên trang. Studio chỉ nhận Origin `chrome-extension://` ở các đường `/api/browser/` dành riêng và bắt buộc khoá `sbx_…` (lưu bản băm, mode 600).
-- Mã: `socinbrowser.js`, `public/browser.html`, `public/browserui.js`, `extension/socin-browser/` (chi tiết trong README của tiện ích). Test: `node browsertest.js`, `node extension/socin-browser/test/e2e.js` (Chromium thật).
+- Mã: `socinbrowser.js`, `public/browser.html`, `public/browserui.js`, `extension/socin-browser/` (chi tiết trong README của tiện ích). Tự đăng ký tài khoản: hồ sơ tự điền, CAPTCHA để người dùng tự bấm, mail xác minh qua IMAP (`socinmail.js`). Test: `node browsertest.js`, `node signuptest.js`, `node extension/socin-browser/test/e2e.js` (Chromium thật).
 
 ## Điều khiển ứng dụng máy tính (agent-desktop)
 
