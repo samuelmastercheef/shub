@@ -403,14 +403,16 @@ module.exports = function init({ WS, cfg, json, body }) {
         try {
           const sctx = { ...ctx, env: { ...ctx.env, ...dynEnv } };
           script = evalStr(st.run, sctx); stepEnv = evalEnv(st.env, sctx);
-          shell = String(st.shell || defaults.shell || 'bash');
+          // như GitHub: không ghi shell thì chạy "bash -e" (không pipefail); ghi rõ "shell: bash" mới thêm -o pipefail
+          shell = String(st.shell || defaults.shell || '');
           const wd = st['working-directory'] || defaults['working-directory'];
           cwd = wd ? path.resolve(dir, evalStr(wd, sctx)) : dir;
         } catch (e) { log(`[Socin CI] ${sname}: biểu thức lỗi (${e.message})\n`); stepDone('failure', 'biểu thức lỗi: ' + e.message); jobStatus = 'failure'; failedAt = failedAt || sname; continue; }
         if (!cwd.startsWith(dir)) { stepDone('failure', 'working-directory ra ngoài repo'); jobStatus = 'failure'; failedAt = failedAt || sname; continue; }
         if (RUNNER_OS !== 'Linux' && LINUX_ONLY.test(script)) { log(`[Socin CI] ▸ ${sname}: bỏ qua (lệnh cài gói của Linux, trên ${RUNNER_OS} hãy cài sẵn bằng tay)\n`); stepDone('skipped', 'lệnh cài gói của Linux'); continue; }
         let argv; const sf = path.join(tmp, `step${r.jobs.length}_${si}`);
-        if (/^bash\b/.test(shell)) { fs.writeFileSync(sf + '.sh', script); argv = shell === 'bash' ? ['bash', '--noprofile', '--norc', '-eo', 'pipefail', sf + '.sh'] : [...shell.replace('{0}', sf + '.sh').split(/\s+/)]; if (!shell.includes('{0}') && shell !== 'bash') argv.push(sf + '.sh'); }
+        if (!shell) { fs.writeFileSync(sf + '.sh', script); argv = ['bash', '-e', sf + '.sh']; }
+        else if (/^bash\b/.test(shell)) { fs.writeFileSync(sf + '.sh', script); argv = shell === 'bash' ? ['bash', '--noprofile', '--norc', '-eo', 'pipefail', sf + '.sh'] : [...shell.replace('{0}', sf + '.sh').split(/\s+/)]; if (!shell.includes('{0}') && shell !== 'bash') argv.push(sf + '.sh'); }
         else if (/^sh\b/.test(shell)) { fs.writeFileSync(sf + '.sh', script); argv = ['sh', '-e', sf + '.sh']; }
         else if (/^python/.test(shell)) { fs.writeFileSync(sf + '.py', script); argv = ['python3', sf + '.py']; }
         else { log(`[Socin CI] ▸ ${sname}: bỏ qua (shell ${shell} chưa hỗ trợ trên máy này)\n`); stepDone('skipped', `shell ${shell}`); continue; }

@@ -115,7 +115,7 @@ function renderRepos(){
  $('repos').innerHTML=list.map(r=>{const l=r.last;const ed=open===r.full;
   return `<tr><td><input type="checkbox" data-on="${esc(r.full)}" ${r.on?'checked':''} style="width:auto" title="Theo dõi repo này"></td>
   <td><b>${esc(r.full)}</b> ${r.private?'🔒':''}${r.archived?' <span class="mut">(lưu trữ)</span>':''}${r.fork?' <span class="mut">(fork)</span>':''}${r.commands?' <span class="mut">· lệnh riêng</span>':''}</td>
-  <td>${l?`${chip(l.state)} <span class="mut" style="font-size:12px">${esc(l.kind==='pr'?'PR #'+l.pr:l.ref)} · ${ago(l.created)}</span>`:'<span class="mut">chưa chạy</span>'}</td>
+  <td>${l?`<a href="#" data-open="${esc(l.id)}" title="Xem nhật ký" style="text-decoration:none">${chip(l.state)}</a> <span class="mut" style="font-size:12px">${esc(l.kind==='pr'?'PR #'+l.pr:l.ref)} · ${ago(l.created)}</span>`:'<span class="mut">chưa chạy</span>'}</td>
   <td><button class="s" data-run="${esc(r.full)}">▶ Chạy</button> <button class="s ghost" data-edit="${esc(r.full)}" title="Lệnh riêng, biến, khoá">⚙</button></td></tr>`+(ed?`<tr class="edit"><td></td><td colspan="3">
   <label>Lệnh riêng (mỗi dòng một lệnh) <small>để trống = dùng workflow / .socin-ci.yml / tự nhận</small><textarea id="eCmd" placeholder="npm ci&#10;npm run typecheck&#10;npm test">${esc(r.commands)}</textarea></label>
   <div class="grid"><label>Chỉ chạy job <small>tên job cách nhau dấu phẩy, trống = mọi job</small><input id="eJobs" value="${esc(r.onlyJobs)}" placeholder="check-mac"></label>
@@ -140,7 +140,8 @@ async function loadRun(reset){
  if(j.log){const pre=$('log');pre.textContent+=j.log;logSize+=j.log.length;if($('follow').checked)pre.scrollTop=pre.scrollHeight}
 }
 document.body.addEventListener('click',e=>{
- const t=e.target.closest('[data-run],[data-edit],[data-save],[data-unsec],[data-rm],tr.run');if(!t)return;
+ const t=e.target.closest('[data-run],[data-edit],[data-save],[data-unsec],[data-rm],[data-open],tr.run');if(!t)return;
+ if(t.dataset.open){e.preventDefault();sel=t.dataset.open;renderRuns();loadRun(true).then(()=>$('detail').scrollIntoView({behavior:'smooth'}));return}
  if(t.dataset.run)return act(t,async()=>{const j=await api('/api/ci/run',{full:t.dataset.run});sel=j.id;msg('Đã xếp lượt chạy');await load();loadRun(true)});
  if(t.dataset.edit){open=open===t.dataset.edit?'':t.dataset.edit;return renderRepos()}
  if(t.dataset.unsec){e.preventDefault();return act(null,async()=>{await api('/api/ci/repo',{full:open,secrets:{[t.dataset.unsec]:null}});await load()})}
