@@ -458,3 +458,8 @@ kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px
 .roles select{font-size:12px;padding:3px 6px;max-width:150px}
 .roles .row{display:flex;gap:6px;align-items:center;margin:8px 0;flex-wrap:wrap}
 .roles .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin:0 4px 1px 0;background:var(--line2)}.roles .dot.on{background:#2fa36b}
+
+/* Trả lời chạy chữ dần: con trỏ nhấp nháy cuối đoạn đang viết */
+.msg-ai.live>.md>:last-child:not(ol):not(ul):not(pre)::after,.msg-ai.live>.md>:is(ol,ul):last-child>li:last-child::after{content:"";display:inline-block;width:.5em;height:1em;margin-left:2px;vertical-align:-2px;background:currentColor;opacity:.55;animation:sc-caret 1s steps(2) infinite}
+@keyframes sc-caret{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.msg-ai.live>.md>:last-child:not(ol):not(ul):not(pre)::after,.msg-ai.live>.md>:is(ol,ul):last-child>li:last-child::after{animation:none}}

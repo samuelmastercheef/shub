@@ -309,7 +309,9 @@ function renderMsgs() {
     if (idx === lastAi && !busy && !th) html += `<div class="actions"><a data-act="copy">Sao chép</a><a data-act="retry">Hỏi lại</a>${S.account.linked ? `<a data-act="learn" title="Nhờ Socin AI soạn đề xuất lưu điều dùng lại được vào kho tri thức (admin duyệt trước)">📚 Đề xuất lưu</a>` : ''}</div>`;
     html += '</div>';
   });
-  if (busy) html += `<div class="thinking">${th ? (th.queued ? 'Luồng đang xếp hàng…' : 'Luồng đang làm…') : S.running ? 'Đang chạy: ' + esc(S.running) : 'Socin AI đang nghĩ…'}</div>`;
+  const live = !th && busy && !S.running ? A.liveVisible(S.live) : '';
+  if (live) html += `<div class="msg-ai live"><div class="md">${md(live)}</div></div>`;
+  else if (busy) html += `<div class="thinking">${th ? (th.queued ? 'Luồng đang xếp hàng…' : 'Luồng đang làm…') : S.running ? 'Đang chạy: ' + esc(S.running) : 'Socin AI đang nghĩ…'}</div>`;
   if (th && th.status === 'failed' && th.error) html += `<div class="msg-ai"><div class="md err">Lỗi: ${esc(th.error)}</div></div>`;
   if (th && th.status === 'stopped' && th.error) html += `<div class="msg-ai"><div class="md mut">${esc(th.error)}</div></div>`;
   box.innerHTML = html;
@@ -324,6 +326,21 @@ function renderMsgs() {
   box.querySelectorAll('[data-act=learn]').forEach((el) => { el.onclick = () => send('Từ câu trả lời trên, hãy chọn điều dùng lại được lâu dài (cách làm, luật, thông số) và soạn thành một đề xuất tri thức ngắn, viết lại bằng lời của bạn, kèm sources là các trang đã đọc. Gửi bằng knowledge_propose (mình sẽ bấm Cho phép). Nếu không có gì đáng lưu thì nói vậy.'); });
   void anySrc;
   const sc = $('scroll'); sc.scrollTop = sc.scrollHeight;
+}
+/** Chữ đang chạy: chỉ vẽ lại khung trả lời cuối (không vẽ cả cuộc trò chuyện), tối đa mỗi khung hình một lần; giữ cuộn ở đáy nếu đang ở đáy. */
+let liveRaf = 0;
+function renderLive() {
+  if (liveRaf) return;
+  liveRaf = requestAnimationFrame(() => {
+    liveRaf = 0;
+    if (S.threadId || S.view !== 'chat') return;
+    const box = $('msgs'); const sc = $('scroll'); const atBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
+    const t = A.liveVisible(S.live); if (!t) return;
+    let el = box.querySelector('.msg-ai.live');
+    if (!el) { const th = box.querySelector('.thinking'); el = document.createElement('div'); el.className = 'msg-ai live'; el.innerHTML = '<div class="md"></div>'; if (th) th.replaceWith(el); else box.appendChild(el); }
+    el.firstElementChild.innerHTML = md(t);
+    if (atBottom) sc.scrollTop = sc.scrollHeight;
+  });
 }
 /** Nguồn web trong kết quả lệnh web_search ("[1] tiêu đề — địa chỉ") và web_read ("Nguồn: tiêu đề — địa chỉ"). */
 function sourcesOf(b, r) {
@@ -524,14 +541,22 @@ async function send(text, opt = {}) {
     const context = await contextNow(q);
     const llm = await refreshLlm();
     const pref = llm ? llm.config.mode : 'auto';
-    const socin = S.account.linked && pref !== 'local' ? async (messages) => {
-      const r = await api('POST', '/api/ai/socin', { messages: A.trimHistory(messages), tools: apiTools, context });
-      return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: !!r.fallback, error: r.error || 'lỗi' };
-    } : null;
-    const device = llm && llm.ready && pref !== 'socin' ? async (messages) => {
-      const r = await api('POST', '/api/ai/llm/chat', { messages, tools: apiTools, context });
-      return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: false, error: r.error };
-    } : null;
+    // Trả lời chạy chữ dần: chữ model đang viết vào S.live, vẽ ngay; xong lượt thì runTurn ghi khối đầy đủ vào cuộc trò chuyện.
+    // Bấm Dừng: huỷ yêu cầu (máy chủ huỷ luôn yêu cầu tới model), giữ phần chữ đã có.
+    const ask = async (path, data) => {
+      S.live = ''; const ctl = new AbortController(); S.ctl = ctl;
+      try {
+        const r = await A.streamPost(path, data, (t) => { S.live += t; if (S.currentId === chatId) renderLive(); }, ctl.signal);
+        return r;
+      } catch (e) {
+        if (ctl.signal.aborted) return { ok: false, aborted: true };
+        throw e;
+      } finally { if (S.ctl === ctl) S.ctl = null; }
+    };
+    const stopped = () => { const t = A.liveVisible(S.live); S.live = ''; return { ok: true, content: [{ type: 'text', text: (t ? t + '\n\n' : '') + '(đã dừng)' }] }; };
+    const finish = (r, fallbackOk) => { if (r.aborted || abort) return stopped(); S.live = ''; return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: fallbackOk && !!r.fallback, error: r.error || 'lỗi' }; };
+    const socin = S.account.linked && pref !== 'local' ? async (messages) => finish(await ask('/api/ai/socin', { messages: A.trimHistory(messages), tools: apiTools, context }), true) : null;
+    const device = llm && llm.ready && pref !== 'socin' ? async (messages) => finish(await ask('/api/ai/llm/chat', { messages, tools: apiTools, context }), false) : null;
     let onDevice = !socin;
     const real = opt.model ? opt.model : socin || device ? async (messages) => {
       if (!onDevice && socin) {
@@ -570,7 +595,7 @@ async function send(text, opt = {}) {
     }
   } catch (e) {
     const c = current(); if (c) putChat({ ...c, messages: [...c.messages, { role: 'assistant', content: [{ type: 'text', text: 'Lỗi: ' + e.message }] }] });
-  } finally { S.busy = false; S.running = null; setBusy(); renderAll(); }
+  } finally { S.busy = false; S.running = null; S.live = ''; S.ctl = null; setBusy(); renderAll(); }
 }
 // ---------- luồng ----------
 function hideRouteHint() { $('routeHint').hidden = true; }
@@ -648,7 +673,7 @@ function notify(text) { if (document.hidden && 'Notification' in window && Notif
 setInterval(() => { const active = S.threads.some((t) => t.status === 'working' || t.status === 'waiting'); if (active || Date.now() % 10000 < 2600) pollNow(); }, 2500);
 function setBusy() { const b = $('send'); b.innerHTML = S.busy ? STOP_ICON : SEND_ICON; b.className = S.busy ? 'busy' : ''; b.title = S.busy ? 'Dừng (Esc)' : 'Gửi (Enter)'; b.setAttribute('aria-label', S.busy ? 'Dừng' : 'Gửi'); }
 setBusy();
-$('send').onclick = () => { if (S.busy) { abort = true; if (answer) { const f = answer; answer = null; $('ask').hidden = true; f('deny'); } } else send(); };
+$('send').onclick = () => { if (S.busy) { abort = true; if (S.ctl) S.ctl.abort(); if (answer) { const f = answer; answer = null; $('ask').hidden = true; f('deny'); } } else send(); };
 async function retry() {
   const c = current(); if (!c || S.busy) return;
   let i = c.messages.length - 1;
@@ -696,6 +721,7 @@ input.addEventListener('keydown', (e) => {
     if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { pickSlash(slashSel); e.preventDefault(); return; }
     if (e.key === 'Escape') { closeSlash(); return; }
   }
+  if (e.key === 'Escape' && S.busy) { $('send').click(); return; }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
 input.addEventListener('paste', (e) => { for (const it of e.clipboardData?.items || []) if (it.type.startsWith('image/')) { addImage(it.getAsFile()); e.preventDefault(); } });
