@@ -96,3 +96,11 @@
 .ag-imp.warn{border-left-color:#FFB020;background:rgba(255,176,32,.08)}
 .ag-imp ul{margin:6px 0;padding-left:18px}.ag-imp li{margin:2px 0}.ag-imp li.bad{color:#d9822b}
 .ag-imp code{font-size:12px;padding:1px 5px;border-radius:5px;background:rgba(127,127,127,.15)}
+/* nhóm agent */
+.gr-modes{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-top:6px}
+.gr-mode{border:1px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer;display:flex;flex-direction:column;gap:2px}
+.gr-mode input{display:none}.gr-mode.on{border-color:var(--acc);background:var(--mist)}.gr-mode small{color:var(--mut);font-size:12px;font-weight:400}
+.gr-mem{margin:6px 0;padding-left:22px;display:flex;flex-direction:column;gap:4px}
+.gr-mem li{display:flex;gap:8px;align-items:center;font-size:13px}.gr-mem a{cursor:pointer;color:var(--mut);padding:0 3px}.gr-mem a:hover{color:var(--acc)}
+.gr-mem .flex{flex:1}
+@media (max-width:700px){.gr-modes{grid-template-columns:1fr}}

@@ -62,7 +62,7 @@ async function loadTools() { try { const r = await api('GET', '/api/ai/tools'); 
 async function setPolicy(name, policy) {
   try { const r = await api('POST', '/api/ai/policy', { name, policy }); S.policies = r.policies || {}; return true; } catch (e) { S.policyErr = e.message; return false; }
 }
-async function loadAgents() { try { S.agents = (await api('GET', '/api/flow/agents')).agents || []; } catch { S.agents = S.agents || []; } return S.agents; }
+async function loadAgents() { try { S.agents = (await api('GET', '/api/flow/agents')).agents || []; } catch { S.agents = S.agents || []; } try { S.groups = (await api('GET', '/api/flow/groups')).groups || []; } catch { S.groups = S.groups || []; } return S.agents; }
 async function loadApps() { try { S.apps = (await api('GET', '/api/apps')).apps || []; } catch { S.apps = []; } }
 async function loadAccount() { try { S.account = await api('GET', '/api/ai/account'); } catch { S.account = { linked: false }; } renderAcct(); renderEngine(); }
 async function refreshLlm() { try { S.llm = await api('GET', '/api/ai/llm'); } catch { S.llm = null; } renderModelBtn(); return S.llm; }
@@ -473,12 +473,14 @@ async function contextNow(query) {
   const thr = open.length ? `\nLuồng gần đây: ${open.map((t) => `${t.title} [${t.id}] ${PC.THREAD_STATUS[t.status]}${t.summary ? ': ' + t.summary.slice(0, 100) : ''}`).join('; ')}. Việc mới lớn/lâu → thread_start; nói về việc của một luồng → thread_message.` : '\nViệc lớn, nhiều bước hoặc chạy lâu → mở luồng riêng bằng thread_start. Nội dung dài để dùng lại → artifact_create.';
   const ags = (S.agents || []).filter((g) => !g.projectId || g.projectId === pid).slice(0, 8);
   const agt = ags.length ? `\nAgent có sẵn (tự giao việc khớp vai trò bằng ask_agent): ${ags.map((g) => `${g.name}: ${g.role.slice(0, 80)}`).join('; ')}.` : '';
+  const grs = (S.groups || []).filter((g) => !g.projectId || g.projectId === pid).slice(0, 6);
+  const grt = grs.length && window.GroupCore ? `\nNhóm agent (việc cần nhiều góc nhìn / soạn rồi duyệt → ask_agent_group): ${grs.map((g) => `${g.name} (${GroupCore.MODES[g.mode].label})`).join('; ')}.` : '';
   let um = ''; try { um = (await api('GET', `/api/memory/context?budget=${budget()}&q=${encodeURIComponent(String(query || '').slice(0, 300))}`)).text || ''; } catch {}
   if (um) um = '\n' + um;
-  if (!p) return (base + um + thr + agt).slice(0, A.LIMITS.contextChars);
+  if (!p) return (base + um + thr + agt + grt).slice(0, A.LIMITS.contextChars);
   let pc = '';
   try { pc = (await api('GET', `/api/proj/context?project=${encodeURIComponent(p.id)}&budget=${budget()}&q=${encodeURIComponent(String(query || '').slice(0, 300))}`)).text || ''; } catch { pc = A.contextText({ project: p }); }
-  return `${base}${um}\n${pc}${thr}${agt}`.slice(0, A.LIMITS.contextChars);
+  return `${base}${um}\n${pc}${thr}${agt}${grt}`.slice(0, A.LIMITS.contextChars);
 }
 async function showContext() {
   const c = current(); const pid = c ? c.projectId || '' : S.projectId || '';
@@ -559,7 +561,7 @@ async function followRun(run0) {
     let run; try { run = (await api('GET', '/api/flow/run?id=' + encodeURIComponent(run0.id))).run; } catch (e) { return { text: e.message, isError: true }; }
     if (!run) return { text: 'Không thấy lượt chạy', isError: true };
     const last = run.steps[run.steps.length - 1]; const call = last && last.calls && last.calls[last.calls.length - 1];
-    S.running = `${label} ${run.kind === 'agent' ? 'đang làm' : 'đang chạy'}${call ? ': ' + (call.title || call.name) : last && run.kind === 'flow' ? ': ' + last.name : ''}`; renderMsgs();
+    S.running = `${label} ${run.kind === 'agent' ? 'đang làm' : 'đang chạy'}${call ? ': ' + (call.title || call.name) : last && run.kind !== 'agent' ? ': ' + last.name : ''}`; renderMsgs();
     if (run.status === 'waiting' && run.pending) {
       const v = await askPermission({ name: run.pending.kind === 'tool' ? (run.pending.detail || '').split(' ')[0] : 'duyệt', title: run.pending.title, access: run.pending.paid ? 'paid' : 'files', noAlways: true }, run.pending.kind === 'tool' ? (run.pending.detail || '').replace(/^\S+\s*/, '') : (run.pending.detail || '').slice(0, 400));
       await api('POST', '/api/flow/run/decide', { id: run.id, decision: v === 'deny' ? 'no' : 'ok' }).catch(() => {});

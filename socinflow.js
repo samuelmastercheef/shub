@@ -7,11 +7,12 @@ const fs = require('fs');
 const path = require('path');
 const AI = require('./public/aicore.js');
 const FC = require('./public/flowcore.js');
+const GC = require('./public/groupcore.js');
 const Learn = require('./socinlearn.js');
 
 module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now(), tickMs = 30000, pageFetch }) {
   const DIR = path.join(WS, 'socin-studio'); const FLOWS = path.join(DIR, 'flows');
-  const F = { agents: path.join(DIR, 'agents.json'), runs: path.join(DIR, 'runs.json'), sched: path.join(DIR, 'flow-schedule.json') };
+  const F = { groups: path.join(DIR, 'agent-groups.json'), agents: path.join(DIR, 'agents.json'), runs: path.join(DIR, 'runs.json'), sched: path.join(DIR, 'flow-schedule.json') };
   fs.mkdirSync(FLOWS, { recursive: true });
   const rj = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   const wj = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v)); };
@@ -34,19 +35,28 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
   const findAgent = (k) => { const s = String(k || '').trim(); const list = agents(); return list.find((a) => a.id === s) || list.find((a) => FC.norm(a.name) === FC.norm(s)) || null; };
   const findFlow = (k) => { const s = String(k || '').trim(); return getFlow(s) || listFlows().find((f) => FC.norm(f.name) === FC.norm(s)) || listFlows().find((f) => s && FC.norm(f.name).includes(FC.norm(s))) || null; };
 
+  const groups = () => { const a = rj(F.groups, []); return Array.isArray(a) ? a.map((x) => { try { return GC.cleanGroup(x); } catch { return null; } }).filter(Boolean) : []; };
+  const findGroup = (k) => { const s = String(k || '').trim(); const list = groups(); return list.find((g) => g.id === s) || list.find((g) => FC.norm(g.name) === FC.norm(s)) || null; };
+  const agentName = (id) => { const a = agents().find((x) => x.id === id); return a ? a.name : ''; };
+
   // ---------- lượt chạy ----------
   const runs = new Map();
   const waiters = new Map(); // runId → resolve(decision)
   (rj(F.runs, []) || []).forEach((r) => { if (r && r.id) { if (r.status === 'running' || r.status === 'waiting') { r.status = 'error'; r.error = 'S Hub đã khởi động lại giữa chừng'; r.pending = null; } runs.set(r.id, r); } });
   let saveT = null;
   const persistRuns = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { wj(F.runs, [...runs.values()].slice(-60)); } catch {} }, 300); };
-  const pub = (r) => ({ id: r.id, kind: r.kind, flowId: r.flowId, agentId: r.agentId, title: r.title, icon: r.icon, status: r.status, via: r.via, input: r.input, result: r.result, error: r.error, startedAt: r.startedAt, endedAt: r.endedAt, pending: r.pending, steps: r.steps });
+  const pub = (r) => ({ id: r.id, kind: r.kind, flowId: r.flowId, agentId: r.agentId, groupId: r.groupId, loop: r.loop, title: r.title, icon: r.icon, status: r.status, via: r.via, input: r.input, result: r.result, error: r.error, startedAt: r.startedAt, endedAt: r.endedAt, pending: r.pending, steps: r.steps });
   function newRun(o) {
     const r = { id: 'r' + now().toString(36) + Math.random().toString(36).slice(2, 5), status: 'running', steps: [], startedAt: now(), endedAt: 0, result: '', error: '', pending: null, stop: false, ...o };
     runs.set(r.id, r); while (runs.size > 60) runs.delete(runs.keys().next().value); persistRuns(); return r;
   }
   /** Dừng lại chờ người dùng: kind approval (bước Chờ duyệt) hoặc tool (lệnh thay đổi lớn). Trả 'ok' | 'no'. */
   function waitFor(run, pending) {
+    // nhóm agent song song: nhiều lệnh cùng chờ duyệt thì xếp hàng, hỏi từng cái một
+    const prev = run.waitChain || Promise.resolve();
+    const p = prev.then(() => waitOne(run, pending)); run.waitChain = p.catch(() => {}); return p;
+  }
+  function waitOne(run, pending) {
     if (run.stop) return Promise.resolve('no');
     run.status = 'waiting'; run.pending = { ...pending, at: now() }; persistRuns();
     return new Promise((resolve) => waiters.set(run.id, (d) => { waiters.delete(run.id); run.pending = null; if (!run.stop) run.status = 'running'; persistRuns(); resolve(d); }));
@@ -205,12 +215,63 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
     } catch (e) { Object.assign(step, { status: 'error', endedAt: now(), out: e.message }); run.status = run.stop ? 'stopped' : 'error'; run.error = e.message; }
     run.endedAt = now(); run.pending = null; persistRuns(); return run;
   }
+  /** Chạy nhóm agent theo chế độ (public/groupcore.js). Mỗi lượt của một agent là một bước trong lượt chạy. */
+  async function execGroup(group, task, { via = 'tay', run: given } = {}) {
+    const run = given || newRun({ kind: 'group', groupId: group.id, projectId: group.projectId, title: group.name, icon: group.icon, via, input: String(task).slice(0, GC.LIMITS.taskChars) });
+    const T = run.input; const byId = new Map(agents().map((a) => [a.id, a]));
+    const need = (id) => { const a = byId.get(id); if (!a) throw new Error(`Agent ${id} trong nhóm không còn (đã xoá?)`); return a; };
+    const turn = async (id, prompt, label) => {
+      if (run.stop) throw new Error('Đã dừng');
+      const a = need(id); const step = { id: 's' + run.steps.length, name: `${a.icon || '🤖'} ${a.name}${label ? ' · ' + label : ''}`, type: 'agent', agent: a.name, status: 'running', startedAt: now(), input: prompt.slice(0, 1500) };
+      run.steps.push(step); persistRuns();
+      try { const text = await runAgent(run, step, a, prompt, 1); Object.assign(step, { status: 'done', endedAt: now(), out: text.slice(0, 4000) }); persistRuns(); return { id, name: a.name, text }; }
+      catch (e) { Object.assign(step, { status: 'error', endedAt: now(), out: e.message }); persistRuns(); throw e; }
+    };
+    const merge = async (outputs) => {
+      if (group.judge) return (await turn(group.judge, GC.mergeTask(group, T, outputs), 'tổng hợp')).text;
+      const step = { id: 's' + run.steps.length, name: '🧩 Tổng hợp', type: 'ai', status: 'running', startedAt: now() }; run.steps.push(step); persistRuns();
+      try { const out = await askText(GC.mergeTask(group, T, outputs), 'Bạn tổng hợp kết quả của nhiều agent. Trả lời tiếng Việt, rõ ràng.', 'auto'); Object.assign(step, { status: 'done', endedAt: now(), out: out.text.slice(0, 4000), engine: out.engine }); persistRuns(); return out.text; }
+      catch (e) { Object.assign(step, { status: 'error', endedAt: now(), out: 'Không có model tổng hợp, ghép nguyên kết quả: ' + e.message }); persistRuns(); return GC.joinOutputs(outputs); }
+    };
+    try {
+      let result = '';
+      if (group.mode === 'sequential') {
+        let prev = null;
+        for (let i = 0; i < group.members.length; i++) prev = await turn(group.members[i], GC.memberTask(group, T, { index: i, prev: prev && prev.text, prevName: prev && prev.name }), `bước ${i + 1}`);
+        result = prev.text;
+      } else if (group.mode === 'parallel') {
+        const outs = await Promise.all(group.members.map((id) => turn(id, GC.memberTask(group, T), 'song song')));
+        result = await merge(outs);
+      } else if (group.mode === 'loop') {
+        const { maker, reviewer } = GC.loopRoles(group); let draft = null; let fb = ''; let passed = false; let r = 1;
+        for (; r <= group.rounds; r++) {
+          draft = await turn(maker, GC.memberTask(group, T, { round: r, prev: draft && draft.text, feedback: fb }), `vòng ${r}`);
+          const v = GC.verdict((await turn(reviewer, GC.reviewTask(group, T, draft.text, r), `duyệt vòng ${r}`)).text);
+          if (v.pass) { passed = true; break; }
+          fb = v.feedback;
+        }
+        run.loop = { rounds: Math.min(r, group.rounds), passed };
+        result = draft.text + (passed ? '' : `\n\n(Sau ${group.rounds} vòng người duyệt vẫn chưa đạt. Góp ý cuối: ${fb.slice(0, 600)})`);
+      } else if (group.mode === 'debate') {
+        let cur = await Promise.all(group.members.map((id) => turn(id, GC.memberTask(group, T), 'vòng 1')));
+        for (let r = 2; r <= group.rounds; r++) {
+          const prev = cur;
+          cur = await Promise.all(prev.map((me) => turn(me.id, GC.memberTask(group, T, { round: r, mine: me.text, others: prev.filter((x) => x.id !== me.id) }), `vòng ${r}`)));
+        }
+        result = await merge(cur);
+      }
+      run.result = result; run.status = run.stop ? 'stopped' : 'done';
+    } catch (e) { run.status = run.stop ? 'stopped' : 'error'; run.error = e.message; }
+    run.endedAt = now(); run.pending = null; persistRuns(); return run;
+  }
+
   /** Bắt đầu chạy nền; chờ tối đa waitMs (xong sớm thì trả luôn). */
   async function start(kind, target, input, via, waitMs = 0) {
     const run = kind === 'flow'
       ? newRun({ kind: 'flow', flowId: target.id, title: target.name, icon: target.icon, via, input: String(input || '').slice(0, 20000) })
+      : kind === 'group' ? newRun({ kind: 'group', groupId: target.id, projectId: target.projectId, title: target.name, icon: target.icon, via, input: String(input || '').slice(0, 20000) })
       : newRun({ kind: 'agent', agentId: target.id, projectId: target.projectId, title: target.name, icon: target.icon, via, input: String(input || '').slice(0, 20000) });
-    const p = (kind === 'flow' ? execFlow(target, input, { via, run }) : execAgent(target, input, { via, run })).catch((e) => { run.status = 'error'; run.error = e.message; run.endedAt = now(); persistRuns(); });
+    const p = (kind === 'flow' ? execFlow(target, input, { via, run }) : kind === 'group' ? execGroup(target, input, { via, run }) : execAgent(target, input, { via, run })).catch((e) => { run.status = 'error'; run.error = e.message; run.endedAt = now(); persistRuns(); });
     if (waitMs) await Promise.race([p, new Promise((r) => setTimeout(r, waitMs)), new Promise((r) => { const t = setInterval(() => { if (run.status === 'waiting') { clearInterval(t); r(); } }, 200); p.finally(() => clearInterval(t)); })]);
     return run;
   }
@@ -229,7 +290,7 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
   const timer = tickMs ? setInterval(() => { try { tick(); } catch {} }, tickMs) : null; if (timer && timer.unref) timer.unref();
 
   // ---------- lệnh cho trợ lý chat ----------
-  const summary = (r) => r.status === 'done' ? `Flow/agent "${r.title}" chạy xong.\nKết quả:\n${r.result || '(trống)'}` : r.status === 'waiting' ? `"${r.title}" đang chờ bạn duyệt: ${r.pending && r.pending.title}. Mở menu ${r.kind === 'flow' ? 'Flow' : 'Agent'} để bấm Duyệt hoặc Từ chối (lượt ${r.id}).` : r.status === 'running' ? `"${r.title}" đang chạy (lượt ${r.id}). Xem tiến độ ở menu ${r.kind === 'flow' ? 'Flow' : 'Agent'}.` : `"${r.title}" dừng: ${r.error || r.status}`;
+  const summary = (r) => r.status === 'done' ? `${r.kind === 'group' ? 'Nhóm agent' : 'Flow/agent'} "${r.title}" chạy xong.\nKết quả:\n${r.result || '(trống)'}` : r.status === 'waiting' ? `"${r.title}" đang chờ bạn duyệt: ${r.pending && r.pending.title}. Mở menu ${r.kind === 'flow' ? 'Flow' : 'Agent'} để bấm Duyệt hoặc Từ chối (lượt ${r.id}).` : r.status === 'running' ? `"${r.title}" đang chạy (lượt ${r.id}). Xem tiến độ ở menu ${r.kind === 'flow' ? 'Flow' : 'Agent'}.` : `"${r.title}" dừng: ${r.error || r.status}`;
   /** Nhập agent/skill từ link hoặc chữ dán: đọc, chuyển thành bản nháp agent (chưa lưu). useAi: nhờ model chọn thêm lệnh khi skill không ghi allowed-tools. */
   async function importDraft({ url, text, useAi }) {
     const tools = await toolDefs(); let src = { title: '', url: '' }, raw = String(text || '');
@@ -249,6 +310,22 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
       async run() { return JSON.stringify(agents().map((a) => ({ id: a.id, name: a.name, role: a.role, model: a.model, mode: a.mode, tools: a.tools.length ? a.tools : 'mọi lệnh hợp quyền', flows: a.flows })), null, 1).slice(0, 12000); } },
     { name: 'ask_agent', title: 'Giao việc cho agent', access: 'edit', plugin: 'flow', description: 'Giao một việc cho agent (theo id hoặc tên, xem list_agents hoặc mục "Agent có sẵn" trong ngữ cảnh); agent tự gọi lệnh trong phạm vi quyền của nó rồi trả kết quả. Tự giao khi việc khớp vai trò của một agent, hoặc khi người dùng gọi @tên agent.', inputSchema: { type: 'object', properties: { agent: { type: 'string', description: 'id hoặc tên agent' }, task: { type: 'string', description: 'việc cần làm' } }, required: ['agent', 'task'] },
       async run({ agent, task }) { const a = findAgent(agent); if (!a) return { text: `Không thấy agent "${agent}". Dùng list_agents.`, isError: true }; const r = await start('agent', a, task || '', 'chat', 120000); return { text: summary(r), isError: r.status === 'error', run: { id: r.id, status: r.status, kind: 'agent', title: r.title, icon: a.icon } }; } },
+    { name: 'list_agent_groups', title: 'Danh sách nhóm agent', access: 'read', plugin: 'flow', description: 'Các nhóm agent (nhiều agent cùng làm một việc theo chế độ Lần lượt, Song song, Làm – duyệt, Tranh luận): id, tên, chế độ, thành viên.', inputSchema: { type: 'object', properties: {} },
+      async run() { const g = groups(); return g.length ? g.map((x) => `${x.icon} ${x.name} [${x.id}] · ${GC.describe(x, agentName)}${x.goal ? ' · ' + x.goal : ''}`).join('\n') : 'Chưa có nhóm agent. Tạo ở menu Agent → Nhóm agent, hoặc dùng create_agent_group.'; } },
+    { name: 'ask_agent_group', title: 'Giao việc cho nhóm agent', access: 'edit', plugin: 'flow', description: 'Giao một việc cho nhóm agent (theo id hoặc tên, xem list_agent_groups). Dùng khi việc cần nhiều góc nhìn, cần soạn rồi duyệt, hoặc người dùng gọi tên nhóm. Lệnh lớn của từng agent vẫn hỏi người dùng.', inputSchema: { type: 'object', properties: { group: { type: 'string', description: 'id hoặc tên nhóm' }, task: { type: 'string', description: 'việc cần làm' } }, required: ['group', 'task'] },
+      async run({ group, task }) { const g = findGroup(group); if (!g) return { text: `Không thấy nhóm "${group}". Dùng list_agent_groups.`, isError: true }; const r = await start('group', g, task || '', 'chat', 120000); return { text: summary(r), isError: r.status === 'error', run: { id: r.id, status: r.status, kind: 'group', title: r.title, icon: r.icon } }; } },
+    { name: 'create_agent_group', title: 'Tạo nhóm agent', access: 'edit', plugin: 'flow', description: 'Tạo nhóm từ các agent đã có (xem list_agents). mode: sequential (lần lượt, agent sau nhận kết quả agent trước), parallel (song song rồi tổng hợp), loop (agent đầu làm, judge hoặc agent thứ hai duyệt, làm lại tới khi đạt), debate (tranh luận nhiều vòng rồi tổng hợp). judge: agent tổng hợp/duyệt (tuỳ chọn). rounds: số vòng 1-5.', inputSchema: { type: 'object', properties: { name: { type: 'string' }, mode: { type: 'string', enum: Object.keys(GC.MODES) }, members: { type: 'array', items: { type: 'string' }, description: 'id hoặc tên agent, theo thứ tự' }, judge: { type: 'string', description: 'id hoặc tên agent tổng hợp / duyệt' }, rounds: { type: 'number' }, goal: { type: 'string' } }, required: ['name', 'mode', 'members'] },
+      async run(a, ctx = {}) {
+        const ids = (Array.isArray(a.members) ? a.members : []).map((m) => (findAgent(m) || {}).id).filter(Boolean);
+        const miss = (Array.isArray(a.members) ? a.members : []).filter((m) => !findAgent(m));
+        if (miss.length) return { text: `Không thấy agent: ${miss.join(', ')}. Dùng list_agents hoặc create_agent trước.`, isError: true };
+        const judge = a.judge ? (findAgent(a.judge) || {}).id : '';
+        if (a.judge && !judge) return { text: `Không thấy agent tổng hợp "${a.judge}".`, isError: true };
+        const list = groups(); if (list.length >= GC.LIMITS.groups) return { text: 'Đã đủ ' + GC.LIMITS.groups + ' nhóm.', isError: true };
+        let g; try { g = GC.cleanGroup({ name: a.name, mode: a.mode, members: ids, judge, rounds: a.rounds, goal: a.goal, projectId: ctx.projectId || '', id: 'grp' + now().toString(36) }); } catch (e) { return { text: e.message, isError: true }; }
+        wj(F.groups, [g, ...list]);
+        return { text: `Đã tạo nhóm ${g.icon} ${g.name} (id ${g.id}) · ${GC.describe(g, agentName)}. Giao việc bằng ask_agent_group.` };
+      } },
     { name: 'import_agent_from_link', title: 'Nhập agent/skill từ link', access: 'read', plugin: 'flow', description: 'Đọc một skill (SKILL.md trên GitHub, gist) hoặc trang mẫu prompt agent và chuyển thành BẢN NHÁP agent Socin: chỉ giữ lệnh Socin có sẵn, báo lệnh bị bỏ và cảnh báo nội dung lạ. Không lưu. Cho người dùng xem bản nháp (tên, vai trò, lệnh, cảnh báo); họ đồng ý thì gọi create_agent với đúng name, role, instructions, mode, tools của bản nháp. Có cảnh báo thì nói rõ trước.', inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'địa chỉ SKILL.md, thư mục skill trên GitHub, hoặc trang prompt' } }, required: ['url'] },
       async run({ url }) {
         let d; try { d = await importDraft({ url, useAi: false }); } catch (e) { return { text: 'Không nhập được: ' + e.message, isError: true }; }
@@ -310,14 +387,23 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
       if (r === 'agents/import' && post) return json(res, 200, { ok: true, ...(await importDraft({ url: b.url, text: b.text, useAi: b.ai !== false })) }), true;
       if (r === 'agents/delete' && post) { const list = agents(); if (!list.some((a) => a.id === b.id)) bad('Không thấy agent', 404); wj(F.agents, list.filter((a) => a.id !== b.id)); return json(res, 200, { ok: true }), true; }
       if (r === 'agents/run' && post) { const a = agents().find((x) => x.id === b.id); if (!a) bad('Không thấy agent', 404); const t = String(b.task || '').trim(); if (!t) bad('Hãy nhập việc cần giao'); return json(res, 200, { ok: true, run: pub(await start('agent', a, t, 'tay')) }), true; }
-      if (r === 'runs') { const f = q.get('flow'), a = q.get('agent'); return json(res, 200, { runs: [...runs.values()].reverse().filter((x) => (!f || x.flowId === f) && (!a || x.agentId === a)).slice(0, 30).map((x) => ({ ...pub(x), steps: undefined, stepCount: x.steps.length })) }), true; }
+      if (r === 'groups' && !post) return json(res, 200, { groups: groups(), modes: GC.MODES }), true;
+      if (r === 'groups/save' && post) {
+        const g = GC.cleanGroup({ ...b.group, updated: now() }); const ids = new Set(agents().map((a) => a.id));
+        const miss = [...g.members, ...(g.judge ? [g.judge] : [])].filter((id) => !ids.has(id)); if (miss.length) bad('Agent không còn: ' + miss.join(', '));
+        const list = groups().filter((x) => x.id !== g.id); if (list.length >= GC.LIMITS.groups) bad('Đã đủ ' + GC.LIMITS.groups + ' nhóm');
+        wj(F.groups, [g, ...list]); return json(res, 200, { ok: true, group: g, groups: [g, ...list] }), true;
+      }
+      if (r === 'groups/delete' && post) { const list = groups(); if (!list.some((g) => g.id === b.id)) bad('Không thấy nhóm', 404); wj(F.groups, list.filter((g) => g.id !== b.id)); return json(res, 200, { ok: true }), true; }
+      if (r === 'groups/run' && post) { const g = groups().find((x) => x.id === b.id); if (!g) bad('Không thấy nhóm', 404); const t = String(b.task || '').trim(); if (!t) bad('Hãy nhập việc cần giao'); return json(res, 200, { ok: true, run: pub(await start('group', g, t, 'tay')) }), true; }
+      if (r === 'runs') { const f = q.get('flow'), a = q.get('agent'), g = q.get('group'); return json(res, 200, { runs: [...runs.values()].reverse().filter((x) => (!f || x.flowId === f) && (!a || x.agentId === a) && (!g || x.groupId === g)).slice(0, 30).map((x) => ({ ...pub(x), steps: undefined, stepCount: x.steps.length })) }), true; }
       if (r === 'run' && !post) { const x = runs.get(q.get('id')); if (!x) bad('Không thấy lượt chạy', 404); return json(res, 200, { run: pub(x) }), true; }
       if (r === 'run/decide' && post) return json(res, 200, { ok: true, run: decide(b.id, b.decision) }), true;
       if (r === 'run/stop' && post) return json(res, 200, { ok: true, run: stopRun(b.id) }), true;
       return json(res, 404, { error: 'not found' }), true;
     } catch (e) { return json(res, e.code === 404 ? 404 : 400, { error: String(e.message || e) }), true; }
   };
-  handler.tick = tick; handler.execFlow = execFlow; handler.execAgent = execAgent; handler.runs = runs;
+  handler.tick = tick; handler.execFlow = execFlow; handler.execAgent = execAgent; handler.execGroup = execGroup; handler.groups = groups; handler.runs = runs;
   Object.assign(handler, { listFlows, getFlow, findFlow, findAgent, decide, stopRun });
   return handler;
 };
