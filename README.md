@@ -160,7 +160,7 @@ Trang Tổng quan theo quy trình: Kiểm thử → Dựng app → Triển khai.
 Cập nhật trên Mac: `cd ~/shub && git pull && ./start.command`. Test: `node newtest.js`.
 
 ## S Creator
-Tạo content, ảnh, video từ concept theo bước: Concept → Ý tưởng → Kịch bản → Ảnh → Video → Lịch đăng. Claude cục bộ viết ý tưởng/kịch bản; giọng đọc dùng CIT Voice Studio (cổng 8001, tự quay về `say` của macOS nếu CIT tắt), ảnh dựng bằng Playwright (thẻ thương hiệu), tải lên hoặc server ảnh tương thích A1111; video ghép bằng ffmpeg (`brew install ffmpeg`). Lịch đăng đẩy bài nháp sang Socin qua khoá API, xem `docs/creator-socin.md`. Test: `node creatortest.js`.
+Tạo content, ảnh, video từ concept theo bước: Concept → Ý tưởng → Kịch bản → Ảnh → Video → Lịch đăng. AI viết ý tưởng/kịch bản dùng chung bộ chọn model của Socin Studio, mặc định **ưu tiên trên máy** (Ollama → AI Socin khi máy chưa có model → Claude Code), đổi ở tab Kết nối; giọng đọc dùng CIT Voice Studio (cổng 8001, tự quay về `say` của macOS nếu CIT tắt), ảnh dựng bằng Playwright (thẻ thương hiệu), tải lên hoặc server ảnh tương thích A1111; video ghép bằng ffmpeg (`brew install ffmpeg`). Lịch đăng đẩy bài nháp sang Socin qua khoá API, xem `docs/creator-socin.md`. Trợ lý Socin AI, agent và Flow gọi được S Creator qua các lệnh `creator_projects`, `creator_project`, `creator_create`, `creator_ideas`, `creator_script`, `creator_render` (chỉ dùng công cụ trên máy: ffmpeg, Draw Things/thẻ ảnh, CIT) và `creator_schedule` (hỏi trước; TikTok/Threads tạo bài nháp trên Socin, kênh khác xuất gói để người tự đăng). Test: `node creatortest.js`, `node creatoraitest.js`.
 
 
 ## S Xpub (nạp USDT BEP20/TRC20 cho S Prime CopyTrade Pay)

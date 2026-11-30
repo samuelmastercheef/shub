@@ -50,8 +50,8 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   const libOff = () => { const p = rj(F.library, {}); return { tools: new Set(Array.isArray(p.offTools) ? p.offTools : []), skills: new Set(Array.isArray(p.offSkills) ? p.offSkills : []) }; };
 
   // ---------- gọi chính S Hub và Socin ----------
-  async function hub(method, p, data) {
-    const r = await doFetch(`http://127.0.0.1:${cfg.port}${p}`, { method, headers: { 'content-type': 'application/json' }, body: data ? JSON.stringify(data) : undefined, signal: AbortSignal.timeout(120000) });
+  async function hub(method, p, data, ms = 120000) {
+    const r = await doFetch(`http://127.0.0.1:${cfg.port}${p}`, { method, headers: { 'content-type': 'application/json' }, body: data ? JSON.stringify(data) : undefined, signal: AbortSignal.timeout(ms) });
     let j = null; try { j = await r.json(); } catch {}
     if (!r.ok || (j && j.error && !j.ok)) throw new Error((j && (j.error || j.message)) || `S Hub trả lỗi ${r.status}`);
     return j;
@@ -81,6 +81,18 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   // ---------- sổ lệnh ----------
   const short = (v) => JSON.stringify(v, null, 1).slice(0, 12000);
   const appsBrief = async () => ((await hub('GET', '/api/apps')).apps || []).map((a) => ({ id: a.id, name: a.name, type: a.type, online: a.online, desc: a.desc }));
+  // S Creator: tóm tắt dự án cho model đọc (không đưa caption dài, ảnh nhúng)
+  const CR_AI_MS = 240000; // model trên máy viết kịch bản có thể mất vài phút
+  function crBrief(p, full) {
+    if (!p) return {};
+    const sc = (p.script && p.script.scenes) || [];
+    return { id: p.id, name: p.name, step: p.step, ai: p.ai || undefined, channels: (p.channels || []).map((c) => c.platform + (c.adapter === 'export' ? ' (xuất gói)' : '')),
+      ideas: (p.ideas || []).map((x, i) => `${i}. ${x.title} — ${x.hook}`),
+      script: p.script ? { title: p.script.title, hook: p.script.hook, seconds: sc.reduce((a, x) => a + (x.seconds || 0), 0), scenes: full ? sc.map((x, i) => `${i + 1}. (${x.seconds}s) ${x.narration}`) : sc.length } : null,
+      images: Object.keys(p.images || {}).length + '/' + sc.length,
+      video: p.video ? { status: p.video.status, error: p.video.error, file: p.video.status === 'done' ? `downloads/creator/${p.id}/video.mp4` : undefined } : null,
+      schedule: (p.schedule || []).map((x) => ({ platform: x.platform, runAt: x.runAt, status: x.status, error: x.error || undefined })) };
+  }
   const TOOLS = [
     { name: 'hub_status', title: 'Trạng thái S Hub', access: 'read', plugin: 'shub', description: 'Tổng quan máy: ứng dụng nào đang chạy, Zoom worker, số server VPS, kiểm thử gần đây, kết nối Socin, máy chủ MCP.', inputSchema: obj(),
       async run() {
@@ -121,7 +133,31 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     { name: 'sgame_status', title: 'Công cụ làm game', access: 'read', plugin: 'shub', description: 'S Game: máy đã đủ công cụ làm game, dựng 3D chưa.', inputSchema: obj(), async run() { const s = await hub('GET', '/api/sgame/status'); return short({ tools: (s.tools || []).map((t) => `${t.name}: ${t.ok ? 'có' : 'thiếu'}`), job: s.job }); } },
     { name: 'files_list', title: 'Kho file', access: 'read', plugin: 'shub', description: 'File tải về trong Kho file (backup VPS, báo cáo, build...).', inputSchema: obj({ category: str('danh mục'), q: str('tìm theo tên') }),
       async run({ category, q }) { const r = await hub('GET', `/api/files/list?size=30&category=${encodeURIComponent(category || '')}&q=${encodeURIComponent(q || '')}`); return short({ categories: r.categories, total: r.total, items: (r.items || []).map((i) => ({ name: i.name, category: i.category, size: i.size, mtime: i.mtime })) }); } },
-    { name: 'creator_projects', title: 'Dự án S Creator', access: 'read', plugin: 'shub', description: 'Dự án content trong S Creator và lịch đăng.', inputSchema: obj({ q: str('tìm') }), async run({ q }) { const r = await hub('GET', `/api/cr/projects?q=${encodeURIComponent(q || '')}`); return short((r.projects || r.items || []).slice(0, 30).map((p) => ({ id: p.id, name: p.name, step: p.step, updated: p.updated, schedule: (p.schedule || []).length }))); } },
+    { name: 'creator_projects', title: 'Dự án S Creator', access: 'read', plugin: 'shub', description: 'Danh sách dự án content trong S Creator (id, bước đang ở, số mục lịch). Xem chi tiết một dự án bằng creator_project.', inputSchema: obj({ q: str('tìm') }), async run({ q }) { const r = await hub('GET', `/api/cr/projects?q=${encodeURIComponent(q || '')}`); return short((r.projects || r.items || []).slice(0, 30).map((p) => ({ id: p.id, name: p.name, step: p.step, updated: p.updated, schedule: Array.isArray(p.schedule) ? p.schedule.length : p.schedule }))); } },
+    { name: 'creator_project', title: 'Xem dự án S Creator', access: 'read', plugin: 'shub', description: 'Chi tiết một dự án S Creator: ý tưởng (đánh số từ 0), kịch bản, ảnh từng cảnh, trạng thái dựng video, lịch đăng.', inputSchema: obj({ id: str('mã dự án (xem creator_projects)') }, ['id']),
+      async run({ id }) { return short(crBrief((await hub('GET', '/api/cr/project?id=' + encodeURIComponent(String(id || '')))).project)); } },
+    { name: 'creator_create', title: 'Tạo dự án S Creator', access: 'edit', plugin: 'shub', description: 'Tạo dự án content video ngắn mới trong S Creator từ concept. channels: nền tảng sẽ đăng (tiktok, threads, facebook, zalo, youtube); TikTok/Threads có account_id (lấy từ socin_accounts) thì lúc lên lịch tạo bài nháp trên Socin, còn lại xuất gói file để người tự đăng. auto="ideas" đề xuất ý tưởng luôn, auto="script" viết luôn kịch bản từ ý tưởng đầu tiên. AI viết theo chế độ của S Creator (mặc định ưu tiên model trên máy).',
+      inputSchema: obj({ name: str('tên dự án'), concept: str('concept, chủ đề, thông điệp'), audience: str('đối tượng xem'), tone: str('giọng điệu'), channels: { type: 'array', description: 'kênh đăng', items: obj({ platform: str('nền tảng', { enum: ['tiktok', 'threads', 'facebook', 'zalo', 'youtube'] }), account_id: str('id tài khoản trên Socin (TikTok/Threads)'), account_name: str('tên tài khoản') }, ['platform']) }, auto: str('làm tiếp tự động', { enum: ['none', 'ideas', 'script'] }) }, ['name', 'concept']),
+      async run(a) {
+        const channels = (Array.isArray(a.channels) ? a.channels : []).slice(0, 8).map((c) => { const pl = String((c && c.platform) || ''); const acc = String((c && c.account_id) || ''); return { platform: pl, accountId: acc, accountName: String((c && c.account_name) || ''), adapter: acc && (pl === 'tiktok' || pl === 'threads') ? 'socin' : 'export' }; });
+        let p = (await hub('POST', '/api/cr/project/save', { name: a.name, concept: a.concept, audience: a.audience, tone: a.tone, channels })).project;
+        if (a.auto === 'ideas' || a.auto === 'script') p = (await hub('POST', '/api/cr/ai/ideas', { id: p.id }, CR_AI_MS)).project;
+        if (a.auto === 'script') p = (await hub('POST', '/api/cr/ai/script', { id: p.id, idea: 0 }, CR_AI_MS)).project;
+        return `Đã tạo dự án S Creator "${p.name}" (id ${p.id}).\n` + short(crBrief(p));
+      } },
+    { name: 'creator_ideas', title: 'S Creator: đề xuất ý tưởng', access: 'edit', plugin: 'shub', description: 'Cho AI đề xuất (lại) các ý tưởng nội dung cho dự án S Creator. Trả danh sách ý tưởng đánh số từ 0 để chọn ở creator_script.', inputSchema: obj({ id: str('mã dự án') }, ['id']),
+      async run({ id }) { return short(crBrief((await hub('POST', '/api/cr/ai/ideas', { id }, CR_AI_MS)).project)); } },
+    { name: 'creator_script', title: 'S Creator: viết kịch bản', access: 'edit', plugin: 'shub', description: 'Viết kịch bản video ngắn (5-7 cảnh) và caption, hashtag từng kênh từ một ý tưởng đã đề xuất. Viết lại sẽ xoá ảnh và video cũ của dự án.', inputSchema: obj({ id: str('mã dự án'), idea: { type: 'integer', description: 'số thứ tự ý tưởng, từ 0' } }, ['id', 'idea']),
+      async run({ id, idea }) { return short(crBrief((await hub('POST', '/api/cr/ai/script', { id, idea: Number(idea) }, CR_AI_MS)).project, true)); } },
+    { name: 'creator_render', title: 'S Creator: dựng video', access: 'edit', plugin: 'shub', description: 'Dựng video dọc 9:16 trên máy (ffmpeg): cảnh nào thiếu ảnh thì tự vẽ bằng công cụ trên máy (Draw Things nếu đã bật, không thì thẻ biểu tượng), giọng đọc CIT Voice Studio, chữ trên hình. Chạy nền vài phút; xem tiến độ bằng creator_project.', inputSchema: obj({ id: str('mã dự án'), voice: { type: 'boolean', description: 'có giọng đọc (mặc định có)' }, captions: { type: 'boolean', description: 'có chữ trên hình (mặc định có)' } }, ['id']),
+      async run({ id, voice, captions }) {
+        const st = (await hub('GET', '/api/cr/settings')).settings || {};
+        const src = st.imageApi && st.imageSource !== 'card' ? 'api' : 'card'; // chỉ dùng công cụ vẽ trên máy
+        const p = (await hub('POST', '/api/cr/video/render', { id, voice: voice !== false, captions: captions !== false, engine: 'ffmpeg', autoImages: true, imageSource: src }, 600000)).project;
+        return `Đang dựng video cho "${p.name}" (ảnh: ${src === 'api' ? 'Draw Things / server ảnh trên máy' : 'thẻ biểu tượng'}). Gọi creator_project với id ${p.id} để xem khi nào xong.`;
+      } },
+    { name: 'creator_schedule', title: 'S Creator: lên lịch đăng', access: 'files', plugin: 'shub', description: 'Lên lịch đăng cho dự án S Creator theo các kênh đã chọn. TikTok/Threads có tài khoản Socin: tới giờ tạo bài NHÁP trên Socin để người duyệt rồi Socin mới đăng; kênh khác (Facebook, Zalo, YouTube) xuất gói file (video + nội dung) để người tự bấm đăng. Không đăng thẳng.', inputSchema: obj({ id: str('mã dự án'), start_date: str('ngày bắt đầu YYYY-MM-DD'), hours: { type: 'array', items: { type: 'integer' }, description: 'giờ đăng trong ngày, 0-23' }, gap_minutes: { type: 'integer', description: 'cách nhau giữa các kênh (phút, 0-30)' } }, ['id', 'start_date', 'hours']),
+      async run(a) { return short(crBrief((await hub('POST', '/api/cr/schedule/plan', { id: a.id, startDate: a.start_date, hours: a.hours, gapMinutes: a.gap_minutes, auto: true })).project)); } },
     { name: 'list_plugins', title: 'Plugin và kết nối', access: 'read', plugin: 'shub', description: 'Plugin trong kho Socin, máy chủ MCP đã kết nối và trạng thái.', inputSchema: obj(), async run() { return short({ installed: mcp.list(), catalog: (await catalog()).plugins.map((p) => ({ id: p.id, name: p.name, kind: p.kind, needsSocin: p.needsSocin })) }); } },
     // ---- Socin (cần đăng nhập) ----
     { name: 'socin_me', title: 'Tài khoản Socin', access: 'read', plugin: 'socin', description: 'Tài khoản Socin đang đăng nhập (tên, doanh nghiệp) và AI của doanh nghiệp.', inputSchema: obj(), async run() { const [me, ai] = await Promise.all([socinOk('GET', '/api/integration/creator/me'), socinOk('GET', '/api/integration/creator/ai/info').catch(() => null)]); return short({ ...me, ai }); } },

@@ -22,19 +22,48 @@ module.exports = function init({ WS, json, body }) {
   const has = (bin) => spawnSync('which', [bin]).status === 0;
 
   // ---- cài đặt (token Socin lưu mode 600, không bao giờ trả về client) ----
-  const getSet = () => { const o = { imageApi: '', voice: 'Linh', imageSteps: 6, imageCfg: 2, imageStyle: 'hand-drawn cartoon illustration, flat 2D, simple shapes, clean lines, vertical composition', engine: 'cit', citUrl: 'http://127.0.0.1:8001', citVoice: '', imageSource: '', videoEngine: 'ffmpeg', gemini: { key: '', imageModel: 'gemini-2.5-flash-image', videoModel: 'gemini-omni-1.1-flash' }, socin: { baseUrl: '', token: '' }, ...rj(SETF, {}) }; o.socin = { baseUrl: '', token: '', ...(o.socin || {}) }; o.socin.baseUrl = socinBase(o.socin.baseUrl); o.gemini = { key: '', imageModel: 'gemini-2.5-flash-image', videoModel: 'gemini-omni-1.1-flash', ...(o.gemini || {}) }; return o; };
-  const pubSet = () => { const s = getSet(); return { imageApi: s.imageApi, imageSteps: s.imageSteps, imageCfg: s.imageCfg, imageStyle: s.imageStyle, voice: s.voice, engine: s.engine, citUrl: s.citUrl, citVoice: s.citVoice, imageSource: s.imageSource || (s.imageApi ? 'api' : 'card'), videoEngine: s.videoEngine, gemini: { hasKey: !!s.gemini.key, imageModel: s.gemini.imageModel, videoModel: s.gemini.videoModel }, socin: { baseUrl: s.socin.baseUrl, hasToken: !!s.socin.token }, tools: { claude: has(CLAUDE()), ffmpeg: has('ffmpeg'), say: has('say'), playwright: (() => { try { require.resolve('playwright'); return true; } catch { return false; } })() } }; };
+  const getSet = () => { const o = { imageApi: '', voice: 'Linh', imageSteps: 6, imageCfg: 2, imageStyle: 'hand-drawn cartoon illustration, flat 2D, simple shapes, clean lines, vertical composition', engine: 'cit', citUrl: 'http://127.0.0.1:8001', citVoice: '', aiMode: 'offline', imageSource: '', videoEngine: 'ffmpeg', gemini: { key: '', imageModel: 'gemini-2.5-flash-image', videoModel: 'gemini-omni-1.1-flash' }, socin: { baseUrl: '', token: '' }, ...rj(SETF, {}) }; o.socin = { baseUrl: '', token: '', ...(o.socin || {}) }; o.socin.baseUrl = socinBase(o.socin.baseUrl); o.gemini = { key: '', imageModel: 'gemini-2.5-flash-image', videoModel: 'gemini-omni-1.1-flash', ...(o.gemini || {}) }; if (!AI_MODES.includes(o.aiMode)) o.aiMode = 'offline'; return o; };
+  const pubSet = () => { const s = getSet(); return { imageApi: s.imageApi, imageSteps: s.imageSteps, imageCfg: s.imageCfg, imageStyle: s.imageStyle, voice: s.voice, engine: s.engine, citUrl: s.citUrl, citVoice: s.citVoice, aiMode: s.aiMode, studioAi: !!AIH, imageSource: s.imageSource || (s.imageApi ? 'api' : 'card'), videoEngine: s.videoEngine, gemini: { hasKey: !!s.gemini.key, imageModel: s.gemini.imageModel, videoModel: s.gemini.videoModel }, socin: { baseUrl: s.socin.baseUrl, hasToken: !!s.socin.token }, tools: { claude: has(CLAUDE()), ffmpeg: has('ffmpeg'), say: has('say'), playwright: (() => { try { require.resolve('playwright'); return true; } catch { return false; } })() } }; };
 
-  // ---- Claude ----
+  // ---- Claude Code trên máy (lệnh `claude -p`) ----
   const CLAUDE = () => process.env.SHUB_CLAUDE_BIN || 'claude';
-  const ask = (prompt, ms = 180000) => new Promise((resolve, reject) => {
+  const askCli = (prompt, ms = 180000) => new Promise((resolve, reject) => {
     let o = '', e = ''; const p = spawn(CLAUDE(), ['-p', prompt], { stdio: ['ignore', 'pipe', 'pipe'] });
     const t = setTimeout(() => { p.kill('SIGKILL'); reject(new Error('Claude quá thời gian chờ')); }, ms);
     p.stdout.on('data', (d) => (o += d)); p.stderr.on('data', (d) => (e += d));
     p.on('error', () => { clearTimeout(t); reject(new Error('Không chạy được lệnh "claude". Cài Claude Code và đăng nhập trước.')); });
     p.on('close', (c) => { clearTimeout(t); c === 0 ? resolve(o.trim()) : reject(new Error((e || 'claude lỗi ' + c).slice(0, 300))); });
   });
-  const parseJson = (t) => { const a = Math.min(...['{', '['].map((c) => { const i = t.indexOf(c); return i < 0 ? 1e9 : i; })); const b = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']')); if (a >= b) bad('Claude không trả về JSON hợp lệ, thử lại'); try { return JSON.parse(t.slice(a, b + 1)); } catch { bad('Không đọc được JSON từ Claude, thử lại'); } };
+  const parseJson = (t) => { const a = Math.min(...['{', '['].map((c) => { const i = t.indexOf(c); return i < 0 ? 1e9 : i; })); const b = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']')); if (a >= b) bad('AI không trả về JSON hợp lệ, thử lại'); try { return JSON.parse(t.slice(a, b + 1)); } catch { bad('Không đọc được JSON từ Claude, thử lại'); } };
+
+  // ---- bộ não AI: dùng chung bộ chọn model của Socin Studio (socinai.ask) ----
+  // Mặc định ưu tiên chạy trên máy: Ollama → AI Socin (khi máy chưa có model) → Claude Code. Đổi ở tab Kết nối.
+  let AIH = null; // server.js gắn trợ lý Socin AI sau khi khởi tạo (handle.setAi)
+  const AI_MODES = ['offline', 'studio', 'socin', 'local', 'claude'];
+  const AI_ORDER = { offline: ['local', 'socin', 'claude'], studio: ['auto', 'claude'], socin: ['socin'], local: ['local'], claude: ['claude'] };
+  const AI_SYS = 'Bạn đang làm việc cho S Creator (tạo content video ngắn). Làm đúng yêu cầu, chỉ trả về đúng định dạng được hỏi (JSON hoặc SVG), không giải thích, không gọi lệnh.';
+  const textOfAi = (c) => (Array.isArray(c) ? c : []).filter((x) => x && x.type === 'text').map((x) => x.text).join('\n').trim();
+  async function viaStudio(prompt, pref) {
+    if (!AIH || typeof AIH.ask !== 'function') return { ok: false, error: 'Trợ lý Socin AI chưa sẵn sàng' };
+    const r = await AIH.ask({ messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [], context: AI_SYS, pref });
+    const t = r && r.ok ? textOfAi(r.content) : '';
+    if (t) return { ok: true, text: t, engine: r.engine === 'device' ? 'local' : 'socin' };
+    return { ok: false, error: (r && r.error) || 'Model không trả lời' };
+  }
+  const AI_NAME = { local: 'Model trên máy', socin: 'AI Socin', claude: 'Claude Code', auto: 'Socin Studio' };
+  /** Hỏi AI theo thứ tự của chế độ đã chọn; p (dự án) được ghi lại AI nào đã viết. */
+  async function ask(prompt, p, opt = {}) {
+    const mode = opt.mode || getSet().aiMode; const order = AI_ORDER[mode] || AI_ORDER.offline; const errs = [];
+    for (const e of order) {
+      try {
+        if (e === 'claude') { if (!has(CLAUDE())) { errs.push('Claude Code: chưa cài lệnh claude'); continue; } const t = await askCli(prompt); if (p) p.ai = 'claude'; return t; }
+        const r = await viaStudio(prompt, e);
+        if (r.ok) { if (p) p.ai = r.engine; return r.text; }
+        errs.push(`${AI_NAME[e]}: ${r.error}`);
+      } catch (x) { errs.push(`${AI_NAME[e]}: ${x.message}`); }
+    }
+    bad('Chưa có AI để viết. ' + errs.join(' · ').slice(0, 500) + '. Cài model trên máy bằng nút Model ở Socin Studio, hoặc đăng nhập Socin.', 503);
+  }
   const ctxOf = (p) => `Dự án: ${p.name}\nConcept: ${p.concept}\nĐối tượng: ${p.audience || 'chung'}\nGiọng điệu: ${p.tone || 'gần gũi, dễ hiểu'}\nKênh: ${p.channels.map((c) => c.platform).join(', ') || 'tiktok'}`;
 
   // ---- ảnh ----
@@ -71,7 +100,7 @@ module.exports = function init({ WS, json, body }) {
   }
   async function claudeSvgPng(p, sc, out) {
     let pw; try { pw = require('playwright'); } catch { bad('Cần Playwright để dựng ảnh SVG: cd ~/shub && npm i playwright && npx playwright install chromium'); }
-    const txt = await ask(`Bạn là họa sĩ vector. Vẽ MỘT ảnh minh họa phẳng (flat vector) dạng SVG, viewBox="0 0 1080 1920", có nền kín (không trong suốt), nhân vật và bối cảnh rõ ràng, màu tươi, hình khối lớn, đơn giản. KHÔNG có chữ/văn bản, không <script>, không ảnh ngoài, không font. Nhân vật (giữ nhất quán): ${p.script.character || 'một nhân vật đơn giản'}. Phong cách: ${p.script.style || 'flat 2D cartoon'}. Cảnh: ${sc.imagePrompt || sc.visual || sc.narration}. Trả về DUY NHẤT thẻ <svg ...>...</svg>.`, 240000);
+    const txt = await askCli(`Bạn là họa sĩ vector. Vẽ MỘT ảnh minh họa phẳng (flat vector) dạng SVG, viewBox="0 0 1080 1920", có nền kín (không trong suốt), nhân vật và bối cảnh rõ ràng, màu tươi, hình khối lớn, đơn giản. KHÔNG có chữ/văn bản, không <script>, không ảnh ngoài, không font. Nhân vật (giữ nhất quán): ${p.script.character || 'một nhân vật đơn giản'}. Phong cách: ${p.script.style || 'flat 2D cartoon'}. Cảnh: ${sc.imagePrompt || sc.visual || sc.narration}. Trả về DUY NHẤT thẻ <svg ...>...</svg>.`, 240000);
     const m = /<svg[\s\S]*<\/svg>/i.exec(txt); if (!m) bad('Claude không trả SVG hợp lệ, thử lại');
     const svg = m[0]; if (/<script|<foreignObject|\son\w+\s*=|javascript:|<iframe|<image|<use[^>]+href\s*=\s*["'](?!#)|href\s*=\s*["']https?:/i.test(svg)) bad('SVG có thành phần không an toàn, thử lại');
     const br = await pw.chromium.launch(); try { const cx = await br.newContext({ javaScriptEnabled: false, viewport: { width: 1080, height: 1920 } }); const pg = await cx.newPage(); await pg.setContent(`<body style="margin:0;width:1080px;height:1920px;overflow:hidden"><div style="width:1080px;height:1920px">${svg.replace(/<svg/i, '<svg width="1080" height="1920" preserveAspectRatio="xMidYMid slice"')}</div></body>`); await pg.screenshot({ path: out }); } finally { await br.close(); }
@@ -218,7 +247,7 @@ module.exports = function init({ WS, json, body }) {
   const clean = (s, n) => String(s ?? '').trim().slice(0, n);
   const chans = (a) => (Array.isArray(a) ? a : []).slice(0, 8).map((c) => { if (!PLATFORMS.includes(c.platform)) bad('Kênh không hỗ trợ: ' + c.platform); return { platform: c.platform, accountId: clean(c.accountId, 64), accountName: clean(c.accountName, 80), adapter: c.adapter === 'export' ? 'export' : 'socin' }; });
 
-  return async function handle(req, res, u) {
+  const handle = async function handle(req, res, u) {
     if (u.pathname.startsWith('/cr/file/')) { const m = u.pathname.slice(9).split('/'); if (m.length !== 2 || !ID.test(m[0]) || !/^[\w.-]{1,60}$/.test(m[1]) || m[1].startsWith('.')) return json(res, 404, {}), true; const f = path.join(outDir(m[0]), m[1]); if (!fs.existsSync(f)) return json(res, 404, {}), true; const ext = path.extname(f); res.writeHead(200, { 'Content-Type': { '.png': 'image/png', '.mp4': 'video/mp4', '.srt': 'text/plain; charset=utf-8' }[ext] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res); return true; }
     if (!u.pathname.startsWith('/api/cr/')) return false;
     try {
@@ -240,6 +269,7 @@ module.exports = function init({ WS, json, body }) {
         if (b.geminiKey) { if (!/^[\w-]{20,100}$/.test(b.geminiKey)) bad('Khóa Gemini không hợp lệ'); s.gemini = { ...s.gemini, key: b.geminiKey }; } if (b.clearGeminiKey) s.gemini = { ...s.gemini, key: '' };
         if (b.geminiImageModel !== undefined) { const v = clean(b.geminiImageModel, 60); if (!/^[\w.-]{1,60}$/.test(v)) bad('Tên model ảnh không hợp lệ'); s.gemini = { ...s.gemini, imageModel: v }; }
         if (b.geminiVideoModel !== undefined) { const v = clean(b.geminiVideoModel, 60); if (!/^[\w.-]{1,60}$/.test(v)) bad('Tên model video không hợp lệ'); s.gemini = { ...s.gemini, videoModel: v }; }
+        if (b.aiMode !== undefined) { if (!AI_MODES.includes(b.aiMode)) bad('Chế độ AI không hợp lệ'); s.aiMode = b.aiMode; }
         if (b.engine !== undefined) { if (!['cit', 'say'].includes(b.engine)) bad('Nguồn giọng không hợp lệ'); s.engine = b.engine; }
         if (b.citUrl !== undefined) { const v = clean(b.citUrl, 100).replace(/\/$/, ''); if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d{2,5})?$/.test(v)) bad('Địa chỉ CIT phải là http://127.0.0.1:<cổng> hoặc http://localhost:<cổng>'); s.citUrl = v; }
         if (b.citVoice !== undefined) { const v = clean(b.citVoice, 80); if (v && !/^[\p{L}\p{N} .()_-]{1,80}$/u.test(v)) bad('Mã giọng không hợp lệ'); s.citVoice = v; }
@@ -247,7 +277,7 @@ module.exports = function init({ WS, json, body }) {
         if (b.socinBaseUrl !== undefined) s.socin.baseUrl = socinBase(clean(b.socinBaseUrl, 200)); if (b.socinToken) { if (!/^[\w.~+-]{16,200}$/.test(b.socinToken)) bad('Token không hợp lệ'); s.socin.token = b.socinToken; } if (b.clearToken) s.socin.token = '';
         wj(SETF, s, 0o600); return json(res, 200, { ok: true, settings: pubSet() }), true; }
       if (route === 'ai/style') { const p = load(b.id); if (!p.script) bad('Chưa có kịch bản'); const sc = p.script.scenes.map((x, i) => `${i + 1}. ${x.narration} | ${x.visual || ''}`).join('\n');
-        const out = await ask(`Bạn là art director. ${ctxOf(p)}\nCác cảnh:\n${sc}\nTạo thiết kế NHẤT QUÁN để vẽ mọi cảnh. Trả về DUY NHẤT JSON: {"character":"English, ONE detailed sentence: the same main character in every scene (age, gender, face, hair, skin tone, exact clothing and colours)","style":"English, 1 sentence: shared art style, colour palette, lighting","scenes":[{"imagePrompt":"English: ONLY action, setting, mood, camera of that scene, do NOT describe the character, no text"}]} với đúng ${p.script.scenes.length} phần tử scenes, theo thứ tự.`);
+        const out = await ask(`Bạn là art director. ${ctxOf(p)}\nCác cảnh:\n${sc}\nTạo thiết kế NHẤT QUÁN để vẽ mọi cảnh. Trả về DUY NHẤT JSON: {"character":"English, ONE detailed sentence: the same main character in every scene (age, gender, face, hair, skin tone, exact clothing and colours)","style":"English, 1 sentence: shared art style, colour palette, lighting","scenes":[{"imagePrompt":"English: ONLY action, setting, mood, camera of that scene, do NOT describe the character, no text"}]} với đúng ${p.script.scenes.length} phần tử scenes, theo thứ tự.`, p);
         const r = parseJson(out); p.script.character = clean(r.character, 400); p.script.style = clean(r.style, 300); if (Array.isArray(r.scenes)) r.scenes.slice(0, p.script.scenes.length).forEach((x, i) => { if (x && x.imagePrompt) p.script.scenes[i].imagePrompt = clean(x.imagePrompt, 500); }); p.seed = 0; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
       if (route === 'image/reseed') { const p = load(b.id); p.seed = 0; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
       if (route === 'gemini/test') { const k = getSet().gemini.key; if (!k) bad('Chưa nhập khóa Gemini'); const r = await fetch(`${GB()}/v1beta/models?pageSize=1`, { headers: { 'x-goog-api-key': k }, signal: AbortSignal.timeout(15000) }).catch(() => bad('Không kết nối được Gemini')); if (!r.ok) await gErr(r, 'Gemini'); return json(res, 200, { ok: true }), true; }
@@ -262,11 +292,11 @@ module.exports = function init({ WS, json, body }) {
         Object.assign(p, { name, concept, audience: clean(b.audience, 200), tone: clean(b.tone, 100), channels: chans(b.channels) }); save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
       if (route === 'project/delete') { const p = load(b.id); if (b.confirm !== p.name) bad('Gõ đúng tên dự án để xác nhận xóa'); fs.unlinkSync(pf(p.id)); fs.rmSync(outDir(p.id), { recursive: true, force: true }); return json(res, 200, { ok: true }), true; }
       if (route === 'ai/ideas') {
-        const p = load(b.id); const out = await ask(`Bạn là chuyên gia content social. ${ctxOf(p)}\nĐề xuất 6 ý tưởng nội dung ngắn khác nhau. Trả về DUY NHẤT JSON mảng: [{"title":"","hook":"câu mở đầu thu hút","angle":"góc tiếp cận","format":"video dọc 30-45s | carousel | bài chữ"}]. Tiếng Việt.`);
-        const arr = parseJson(out); if (!Array.isArray(arr) || !arr.length) bad('Claude không đề xuất được ý tưởng'); p.ideas = arr.slice(0, 8).map((x) => ({ title: clean(x.title, 120), hook: clean(x.hook, 300), angle: clean(x.angle, 300), format: clean(x.format, 60) })); p.step = 'ideas'; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
+        const p = load(b.id); const out = await ask(`Bạn là chuyên gia content social. ${ctxOf(p)}\nĐề xuất 6 ý tưởng nội dung ngắn khác nhau. Trả về DUY NHẤT JSON mảng: [{"title":"","hook":"câu mở đầu thu hút","angle":"góc tiếp cận","format":"video dọc 30-45s | carousel | bài chữ"}]. Tiếng Việt.`, p);
+        const arr = parseJson(out); if (!Array.isArray(arr) || !arr.length) bad('AI không đề xuất được ý tưởng'); p.ideas = arr.slice(0, 8).map((x) => ({ title: clean(x.title, 120), hook: clean(x.hook, 300), angle: clean(x.angle, 300), format: clean(x.format, 60) })); p.step = 'ideas'; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
       if (route === 'ai/script') {
         const p = load(b.id); const i = Number(b.idea); if (!Number.isInteger(i) || !p.ideas[i]) bad('Chọn một ý tưởng'); p.idea = i; const idea = p.ideas[i]; const pl = p.channels.map((c) => c.platform); const plats = pl.length ? pl : ['tiktok'];
-        const out = await ask(`Bạn là biên kịch video ngắn. ${ctxOf(p)}\nÝ tưởng đã chọn: ${idea.title} — ${idea.hook} (${idea.angle})\nViết kịch bản 5-7 cảnh, tổng 30-45 giây, dọc 9:16. Trả về DUY NHẤT JSON: {"title":"","hook":"","scenes":[{"seconds":5,"narration":"lời đọc","text":"chữ ngắn trên màn hình (≤ 60 ký tự)","visual":"mô tả hình","icon":"1 emoji minh hoạ chính của cảnh","imagePrompt":"English: ONLY the action, setting, mood and camera of this scene (do NOT describe the main character; it is prepended automatically), no text, no letters"}],"character":"English, ONE detailed sentence describing the SAME main character in every scene: age, gender, face, hair, skin tone, exact clothing and colours","style":"English, 1 sentence: the shared art style, colour palette and lighting used in EVERY scene","captions":{${plats.map((x) => `"${x}":{"title":"","text":"","hashtags":["",""]}`).join(',')}}}. Tiếng Việt cho lời đọc/caption.`);
+        const out = await ask(`Bạn là biên kịch video ngắn. ${ctxOf(p)}\nÝ tưởng đã chọn: ${idea.title} — ${idea.hook} (${idea.angle})\nViết kịch bản 5-7 cảnh, tổng 30-45 giây, dọc 9:16. Trả về DUY NHẤT JSON: {"title":"","hook":"","scenes":[{"seconds":5,"narration":"lời đọc","text":"chữ ngắn trên màn hình (≤ 60 ký tự)","visual":"mô tả hình","icon":"1 emoji minh hoạ chính của cảnh","imagePrompt":"English: ONLY the action, setting, mood and camera of this scene (do NOT describe the main character; it is prepended automatically), no text, no letters"}],"character":"English, ONE detailed sentence describing the SAME main character in every scene: age, gender, face, hair, skin tone, exact clothing and colours","style":"English, 1 sentence: the shared art style, colour palette and lighting used in EVERY scene","captions":{${plats.map((x) => `"${x}":{"title":"","text":"","hashtags":["",""]}`).join(',')}}}. Tiếng Việt cho lời đọc/caption.`, p);
         const s = parseJson(out); if (!s || !Array.isArray(s.scenes) || !s.scenes.length) bad('Kịch bản không hợp lệ, thử lại');
         p.script = { title: clean(s.title, 120), hook: clean(s.hook, 300), scenes: s.scenes.slice(0, 12).map((x) => ({ seconds: Math.min(30, Math.max(2, Number(x.seconds) || 4)), narration: clean(x.narration, 500), text: clean(x.text, 80), visual: clean(x.visual, 300), icon: clean(x.icon, 8), imagePrompt: clean(x.imagePrompt, 500) })), style: clean(s.style, 300), character: clean(s.character, 400), captions: {} };
         plats.forEach((x) => { const c = (s.captions || {})[x] || {}; p.script.captions[x] = { title: clean(c.title || s.title, 120), text: clean(c.text, 2200), hashtags: (Array.isArray(c.hashtags) ? c.hashtags : []).map((h) => clean(h, 40).replace(/^#?/, '#')).slice(0, 10) }; });
@@ -299,4 +329,6 @@ module.exports = function init({ WS, json, body }) {
       return json(res, 404, { error: 'not found' }), true;
     } catch (e) { json(res, e.status || 500, { ok: false, error: String(e.message || e) }); return true; }
   };
+  handle.setAi = (a) => { AIH = a; };
+  return handle;
 };
