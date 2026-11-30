@@ -324,8 +324,8 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     return cur && typeof cur.brief === 'string' ? cur.brief : '';
   }
   /** Một lượt model trên máy (Ollama). onDelta: hỏi kiểu stream, báo từng đoạn chữ (trả lời chạy chữ dần). signal: người dùng bấm Dừng. */
-  async function llmChat(messages, tools, context, profile, onDelta, signal) {
-    const c = llmCfg();
+  async function llmChat(messages, tools, context, profile, onDelta, signal, model) {
+    const c = llmCfg(); if (model) c.model = AI.cleanLlmConfig({ model }).model; // model riêng cho một việc (vd S Creator viết kịch bản)
     try {
       await startOllama();
       const brief = await knowledgeBrief();
@@ -408,7 +408,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
 
   /** Hỏi model cho Flow và Agent (chạy ở server): AI Socin hoặc model trên máy theo pref (auto | socin | local).
    *  Trả { ok, content, engine } hoặc { ok:false, error, noModel }. */
-  async function ask({ messages, tools = [], context = '', pref = 'auto', profile = '' }) {
+  async function ask({ messages, tools = [], context = '', pref = 'auto', profile = '', model = '' }) {
     const p = pref === 'socin' || pref === 'local' ? pref : llmCfg().mode;
     let why = '';
     if (p !== 'local' && socinLink()) {
@@ -421,7 +421,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     } else if (p === 'socin') return { ok: false, noModel: true, error: 'Chưa đăng nhập Socin nên chưa dùng được AI Socin.' };
     if (p !== 'socin') {
       if ((await listModels()) === null && !ollamaBin()) return { ok: false, noModel: true, error: (why ? why + '. ' : '') + 'Chưa có model: đăng nhập Socin hoặc cài model trên máy (nút Model ở khung chat).' };
-      const r = await llmChat(messages, tools, context, profile === 'code' || profile === 'browser' ? profile : '');
+      const r = await llmChat(messages, tools, context, profile === 'code' || profile === 'browser' ? profile : '', undefined, undefined, model);
       return r.ok ? { ...r, engine: 'device' } : { ...r, noModel: true };
     }
     return { ok: false, error: why || 'Không hỏi được AI Socin' };

@@ -4,6 +4,7 @@ const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { socinBase } = require('./socinurl.js');
+const { LOCAL_MODELS } = require('./public/aicore.js');
 
 module.exports = function init({ WS, json, body }) {
   const DIR = path.join(WS, 'creator'); const PROJ = path.join(DIR, 'projects'); const OUT = path.join(WS, 'downloads', 'creator');
@@ -22,8 +23,9 @@ module.exports = function init({ WS, json, body }) {
   const has = (bin) => spawnSync('which', [bin]).status === 0;
 
   // ---- cài đặt (token Socin lưu mode 600, không bao giờ trả về client) ----
-  const getSet = () => { const o = { imageApi: '', voice: 'Linh', imageSteps: 6, imageCfg: 2, imageStyle: 'hand-drawn cartoon illustration, flat 2D, simple shapes, clean lines, vertical composition', engine: 'cit', citUrl: 'http://127.0.0.1:8001', citVoice: '', aiMode: 'offline', imageSource: '', videoEngine: 'ffmpeg', gemini: { key: '', imageModel: 'gemini-2.5-flash-image', videoModel: 'gemini-omni-1.1-flash' }, socin: { baseUrl: '', token: '' }, ...rj(SETF, {}) }; o.socin = { baseUrl: '', token: '', ...(o.socin || {}) }; o.socin.baseUrl = socinBase(o.socin.baseUrl); o.gemini = { key: '', imageModel: 'gemini-2.5-flash-image', videoModel: 'gemini-omni-1.1-flash', ...(o.gemini || {}) }; if (!AI_MODES.includes(o.aiMode)) o.aiMode = 'offline'; return o; };
-  const pubSet = () => { const s = getSet(); return { imageApi: s.imageApi, imageSteps: s.imageSteps, imageCfg: s.imageCfg, imageStyle: s.imageStyle, voice: s.voice, engine: s.engine, citUrl: s.citUrl, citVoice: s.citVoice, aiMode: s.aiMode, studioAi: !!AIH, imageSource: s.imageSource || (s.imageApi ? 'api' : 'card'), videoEngine: s.videoEngine, gemini: { hasKey: !!s.gemini.key, imageModel: s.gemini.imageModel, videoModel: s.gemini.videoModel }, socin: { baseUrl: s.socin.baseUrl, hasToken: !!s.socin.token }, tools: { claude: has(CLAUDE()), ffmpeg: has('ffmpeg'), say: has('say'), playwright: (() => { try { require.resolve('playwright'); return true; } catch { return false; } })() } }; };
+  const MODEL_RE = /^[a-z0-9._:/-]{2,80}$/i;
+  const getSet = () => { const o = { imageApi: '', voice: 'Linh', imageSteps: 6, imageCfg: 2, imageStyle: 'hand-drawn cartoon illustration, flat 2D, simple shapes, clean lines, vertical composition', engine: 'cit', citUrl: 'http://127.0.0.1:8001', citVoice: '', aiMode: 'offline', aiModel: '', imageSource: '', videoEngine: 'ffmpeg', gemini: { key: '', imageModel: 'gemini-2.5-flash-image', videoModel: 'gemini-omni-1.1-flash' }, socin: { baseUrl: '', token: '' }, ...rj(SETF, {}) }; o.socin = { baseUrl: '', token: '', ...(o.socin || {}) }; o.socin.baseUrl = socinBase(o.socin.baseUrl); o.gemini = { key: '', imageModel: 'gemini-2.5-flash-image', videoModel: 'gemini-omni-1.1-flash', ...(o.gemini || {}) }; if (!AI_MODES.includes(o.aiMode)) o.aiMode = 'offline'; if (!MODEL_RE.test(o.aiModel || '')) o.aiModel = ''; return o; };
+  const pubSet = () => { const s = getSet(); return { imageApi: s.imageApi, imageSteps: s.imageSteps, imageCfg: s.imageCfg, imageStyle: s.imageStyle, voice: s.voice, engine: s.engine, citUrl: s.citUrl, citVoice: s.citVoice, aiMode: s.aiMode, aiModel: s.aiModel, localModels: LOCAL_MODELS, studioAi: !!AIH, imageSource: s.imageSource || (s.imageApi ? 'api' : 'card'), videoEngine: s.videoEngine, gemini: { hasKey: !!s.gemini.key, imageModel: s.gemini.imageModel, videoModel: s.gemini.videoModel }, socin: { baseUrl: s.socin.baseUrl, hasToken: !!s.socin.token }, tools: { claude: has(CLAUDE()), ffmpeg: has('ffmpeg'), say: has('say'), playwright: (() => { try { require.resolve('playwright'); return true; } catch { return false; } })() } }; };
 
   // ---- Claude Code trên máy (lệnh `claude -p`) ----
   const CLAUDE = () => process.env.SHUB_CLAUDE_BIN || 'claude';
@@ -45,7 +47,11 @@ module.exports = function init({ WS, json, body }) {
   const textOfAi = (c) => (Array.isArray(c) ? c : []).filter((x) => x && x.type === 'text').map((x) => x.text).join('\n').trim();
   async function viaStudio(prompt, pref) {
     if (!AIH || typeof AIH.ask !== 'function') return { ok: false, error: 'Trợ lý Socin AI chưa sẵn sàng' };
-    const r = await AIH.ask({ messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [], context: AI_SYS, pref });
+    const q = (model) => AIH.ask({ messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [], context: AI_SYS, pref, model });
+    // Model trên máy riêng cho viết (vd Qwen3.5 9B); chưa tải về thì dùng model của Studio (vd 4B)
+    const mdl = pref === 'socin' ? '' : getSet().aiModel;
+    let r = await q(mdl);
+    if (mdl && !(r && r.ok) && /not found|pull|không tìm thấy/i.test(String(r && r.error))) r = await q('');
     const t = r && r.ok ? textOfAi(r.content) : '';
     if (t) return { ok: true, text: t, engine: r.engine === 'device' ? 'local' : 'socin' };
     return { ok: false, error: (r && r.error) || 'Model không trả lời' };
@@ -269,6 +275,7 @@ module.exports = function init({ WS, json, body }) {
         if (b.geminiKey) { if (!/^[\w-]{20,100}$/.test(b.geminiKey)) bad('Khóa Gemini không hợp lệ'); s.gemini = { ...s.gemini, key: b.geminiKey }; } if (b.clearGeminiKey) s.gemini = { ...s.gemini, key: '' };
         if (b.geminiImageModel !== undefined) { const v = clean(b.geminiImageModel, 60); if (!/^[\w.-]{1,60}$/.test(v)) bad('Tên model ảnh không hợp lệ'); s.gemini = { ...s.gemini, imageModel: v }; }
         if (b.geminiVideoModel !== undefined) { const v = clean(b.geminiVideoModel, 60); if (!/^[\w.-]{1,60}$/.test(v)) bad('Tên model video không hợp lệ'); s.gemini = { ...s.gemini, videoModel: v }; }
+        if (b.aiModel !== undefined) { const v = clean(b.aiModel, 80); if (v && !MODEL_RE.test(v)) bad('Tên model không hợp lệ'); s.aiModel = v; }
         if (b.aiMode !== undefined) { if (!AI_MODES.includes(b.aiMode)) bad('Chế độ AI không hợp lệ'); s.aiMode = b.aiMode; }
         if (b.engine !== undefined) { if (!['cit', 'say'].includes(b.engine)) bad('Nguồn giọng không hợp lệ'); s.engine = b.engine; }
         if (b.citUrl !== undefined) { const v = clean(b.citUrl, 100).replace(/\/$/, ''); if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d{2,5})?$/.test(v)) bad('Địa chỉ CIT phải là http://127.0.0.1:<cổng> hoặc http://localhost:<cổng>'); s.citUrl = v; }

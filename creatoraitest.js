@@ -74,6 +74,20 @@ socin.listen(0, async () => {
     const pj2 = JSON.parse((await req('/api/cr/project?id=ban-banh')).t).project;
     ok(!sch.isError && pj2.schedule.length === 2 && pj2.schedule.every((x) => x.status === 'queued'), 'creator_schedule xếp lịch 2 kênh, chưa gửi gì');
     const bad = await call('creator_project', { id: '../x' }); ok(bad.isError, 'mã dự án sai bị chặn');
+    ok((await req('/api/cr/settings/save', { aiModel: 'qwen3.5:9b; rm -rf' })).s === 400, 'chặn tên model lạ');
+    const sm = (await req('/api/cr/settings/save', { aiModel: 'qwen3.5:9b' })).j.settings;
+    ok(sm.aiModel === 'qwen3.5:9b' && sm.localModels.some((m) => m.id === 'qwen3.5:9b'), 'chọn model riêng để viết (Qwen3.5 9B), có danh sách model');
+
+    // ---- model riêng: chưa tải thì dùng model của Studio (chạy trong tiến trình, AI giả) ----
+    const W2 = path.join(T, 'ws2'); fs.mkdirSync(path.join(W2, 'creator'), { recursive: true });
+    fs.writeFileSync(path.join(W2, 'creator', 'settings.json'), JSON.stringify({ aiMode: 'local', aiModel: 'qwen3.5:9b' }));
+    let nextBody = {}; let out = null; const seen = [];
+    const h = require('./creator.js')({ WS: W2, json: (res, code, o) => { out = { code, ...o }; }, body: async () => nextBody });
+    h.setAi({ ask: async ({ pref, model }) => { seen.push(pref + '|' + (model || '')); return model ? { ok: false, error: 'model "qwen3.5:9b" not found, try pulling it first' } : { ok: true, engine: 'device', content: [{ type: 'text', text: JSON.stringify(IDEAS) }] }; } });
+    const hit = async (p, b) => { nextBody = b; await h({ method: 'POST' }, {}, new URL('http://x' + p)); return out; };
+    await hit('/api/cr/project/save', { name: 'Bánh', concept: 'Video bánh mì nhà làm' });
+    const r2 = await hit('/api/cr/ai/ideas', { id: 'banh' });
+    ok(r2.ok && r2.project.ai === 'local' && seen.join(',') === 'local|qwen3.5:9b,local|', 'viết bằng 9B; máy chưa tải 9B thì tự dùng model của Studio');
   } catch (e) { fail++; console.log('FAIL lỗi', e); }
   srv.kill(); socin.close(); fs.rmSync(T, { recursive: true, force: true });
   console.log(`\n${pass} đạt, ${fail} lỗi`); process.exit(fail ? 1 : 0);
