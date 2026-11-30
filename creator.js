@@ -235,23 +235,27 @@ module.exports = function init({ WS, json, body }) {
       fs.writeFileSync(path.join(d, 'noi-dung.txt'), `${it.title}\n\n${it.caption}\n`); const v = path.join(outDir(p.id), 'video.mp4'); if (fs.existsSync(v)) fs.copyFileSync(v, path.join(d, 'video.mp4'));
       return { exported: d };
     }
-    const r = await socin('/api/integration/creator/posts', 'POST', { platform: it.platform, account_id: it.accountId, title: it.title, caption: it.caption, run_at: it.runAt, external_ref: p.id + ':' + it.id, ...sizeMeta(p) });
+    if (it.adapter === 'youtube') return ch.publishLocal(p, it); // YouTube API trên máy: tải thẳng, không qua Socin
+    const yt = it.platform === 'youtube' ? { submit: true, privacy: ch.youtubePrivacy() } : {}; // YouTube qua Socin: gửi duyệt luôn, duyệt xong S Creator tự tải video lên
+    const r = await socin('/api/integration/creator/posts', 'POST', { platform: it.platform, account_id: it.accountId, title: it.title, caption: it.caption, run_at: it.runAt, external_ref: p.id + ':' + it.id, ...sizeMeta(p), ...yt });
     return { remoteId: r && r.id, note: r && r.note };
   }
+  // Kết nối kênh qua API (YouTube trên máy + đồng bộ hai chiều với Socin): xem creatorch.js
+  const ch = require('./creatorch.js')({ DIR, PROJ, OUT, rj, wj, bad, socin, save, hasSocin: () => { const s = getSet().socin; return !!(s.baseUrl && s.token); } });
   let ticking = false;
   async function tick() {
     if (ticking) return; ticking = true;
     try { for (const f of fs.readdirSync(PROJ).filter((x) => x.endsWith('.json'))) { const p = rj(path.join(PROJ, f), null); if (!p || !p.schedule) continue; let ch = false;
-      for (const it of p.schedule) { if (it.status !== 'queued' || !it.auto || new Date(it.runAt).getTime() > Date.now() + 5 * 60000) continue; // đẩy lên Socin trước 5 phút; Socin tự đăng đúng giờ
+      for (const it of p.schedule) { if (it.status !== 'queued' || !it.auto || new Date(it.runAt).getTime() > Date.now() + (it.adapter === 'youtube' ? 0 : 5 * 60000)) continue; // đẩy lên Socin trước 5 phút (Socin tự đăng đúng giờ); YouTube trên máy thì đúng giờ mới tải
         it.status = 'sending'; ch = true; wj(pf(p.id), p);
         try { it.result = await publish(p, it); it.status = 'sent'; it.error = ''; it.sentAt = Date.now(); } catch (e) { it.status = 'failed'; it.error = String(e.message).slice(0, 300); } }
-      if (ch) save(p); } } catch {} ticking = false;
+      if (ch) save(p); } await ch.autoSync(); } catch {} ticking = false;
   }
   if (!process.env.SHUB_NO_TIMER) setInterval(tick, 60000).unref();
 
   const view = (p) => ({ ...p, video: p.video && p.video.status === 'rendering' && !jobs.has(p.id) ? { status: 'error', error: 'Lần dựng trước bị gián đoạn (server khởi động lại). Bấm dựng lại.' } : p.video, images: p.images || {}, hasVideo: fs.existsSync(path.join(outDir(p.id), 'video.mp4')) });
   const clean = (s, n) => String(s ?? '').trim().slice(0, n);
-  const chans = (a) => (Array.isArray(a) ? a : []).slice(0, 8).map((c) => { if (!PLATFORMS.includes(c.platform)) bad('Kênh không hỗ trợ: ' + c.platform); return { platform: c.platform, accountId: clean(c.accountId, 64), accountName: clean(c.accountName, 80), adapter: c.adapter === 'export' ? 'export' : 'socin' }; });
+  const chans = (a) => (Array.isArray(a) ? a : []).slice(0, 8).map((c) => { if (!PLATFORMS.includes(c.platform)) bad('Kênh không hỗ trợ: ' + c.platform); return { platform: c.platform, accountId: clean(c.accountId, 64), accountName: clean(c.accountName, 80), adapter: c.adapter === 'export' ? 'export' : c.adapter === 'youtube' && c.platform === 'youtube' ? 'youtube' : 'socin' }; });
 
   const handle = async function handle(req, res, u) {
     if (u.pathname.startsWith('/cr/file/')) { const m = u.pathname.slice(9).split('/'); if (m.length !== 2 || !ID.test(m[0]) || !/^[\w.-]{1,60}$/.test(m[1]) || m[1].startsWith('.')) return json(res, 404, {}), true; const f = path.join(outDir(m[0]), m[1]); if (!fs.existsSync(f)) return json(res, 404, {}), true; const ext = path.extname(f); res.writeHead(200, { 'Content-Type': { '.png': 'image/png', '.mp4': 'video/mp4', '.srt': 'text/plain; charset=utf-8' }[ext] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res); return true; }
@@ -292,7 +296,8 @@ module.exports = function init({ WS, json, body }) {
       if (route === 'image/enable') { const url = clean(b.url, 100); if (!/^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(url)) bad('Địa chỉ không hợp lệ'); const st = getSet(); st.imageApi = url; if (b.turbo) { st.imageSteps = 6; st.imageCfg = 2; } wj(SETF, st, 0o600); return json(res, 200, { ok: true, settings: pubSet() }), true; }
       if (route === 'voice/list') { const h = await citHealth(); let voices = []; if (h.ok) { try { voices = await citVoices(); } catch (e) { h.ok = false; h.error = e.message; } } return json(res, 200, { ok: true, health: h, voices }), true; }
       if (route === 'voice/test') { const t = clean(b.text, 200) || 'Xin chào, đây là giọng đọc thử của S Creator.'; const f = path.join(WS, 'creator', '.voice-test.mp3'); await citSpeak(t, clean(b.voice, 80) || getSet().citVoice, f); const buf = fs.readFileSync(f); fs.unlinkSync(f); return json(res, 200, { ok: true, audio: 'data:audio/mpeg;base64,' + buf.toString('base64') }), true; }
-      if (route === 'socin/accounts') { const r = await socin('/api/integration/creator/accounts', 'GET'); return json(res, 200, { ok: true, accounts: (r && r.accounts) || [] }), true; }
+      if (route === 'socin/accounts') return json(res, 200, { ok: true, accounts: await ch.accounts() }), true; // kênh Socin + kênh YouTube nối trên máy
+      if (await ch.handle(route, req, res, q, b, json)) return true;
       if (route === 'project/save') {
         const name = clean(b.name, 80), concept = clean(b.concept, 2000); if (!name) bad('Thiếu tên dự án'); if (concept.length < 5) bad('Hãy mô tả concept (ít nhất vài từ)');
         let p; if (b.id) { p = load(b.id); } else { let id = slug(name), n = id, i = 2; while (fs.existsSync(pf(n))) n = id + '-' + i++; p = { id: n, step: 'concept', ideas: [], idea: null, script: null, images: {}, video: null, schedule: [], created: Date.now() }; }
