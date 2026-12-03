@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4796 = PORT();
 // Test S Remote: Socin giả, lệnh open/brew giả, thư mục Applications giả. Không cần mạng.
 const { spawn } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubr-')); const WS = path.join(T, 'ws'); const APPS = path.join(T, 'Applications'); fs.mkdirSync(APPS);
@@ -20,7 +21,7 @@ const socin = http.createServer((q, r) => {
     j(404, { error: 'not_found' });
   });
 });
-const P = 4796;
+const P = PORT_4796;
 const req = (p, o) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o ? 'POST' : 'GET', headers: o ? { Origin: 'http://127.0.0.1:' + P } : {} }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, t: d, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o ? JSON.stringify(o) : undefined); });
 
 socin.listen(0, async () => {

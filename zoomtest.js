@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4795 = PORT();
 // Test S Zoom worker: repo git giả chứa zoom-worker giả, npm giả, Socin giả. Không cần mạng, không cần Chrome.
 const { spawn, execSync } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubz-')); const WS = path.join(T, 'ws');
@@ -24,7 +25,7 @@ let claims = 0, seenAuth = '';
 const socin = http.createServer((q, r) => {
   if (q.url === '/api/integration/creator/zoom-worker' && q.method === 'POST') { linkHits++; const j = (c, o) => { r.writeHead(c, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(o)); }; if (q.headers.authorization !== 'Bearer ' + SPCR) return j(401, { error: 'unauthorized' }); if (linkMode === 'forbidden') return j(403, { error: 'forbidden' }); return j(200, { token: TOKEN, configured: true }); }
   if (q.url === '/api/integration/zoom-worker/claim') { claims++; seenAuth = q.headers.authorization; r.writeHead(q.headers.authorization === 'Bearer ' + TOKEN ? 204 : 401); return r.end(); } r.writeHead(404); r.end(); });
-const P = 4795;
+const P = PORT_4795;
 const req = (p, o) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o ? 'POST' : 'GET', headers: o ? { Origin: 'http://127.0.0.1:' + P } : {} }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, t: d, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o ? JSON.stringify(o) : undefined); });
 
 socin.listen(0, async () => {

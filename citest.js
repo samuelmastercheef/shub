@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4797 = PORT();
 // Test Socin CI: GitHub giả (API + repo git cục bộ), không cần mạng.
 const { spawn, execSync } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path'); const crypto = require('crypto');
 const Y = require('./ciyaml');
@@ -207,7 +208,7 @@ const api = http.createServer(async (q, r) => {
 // npx giả: ghi lại lệnh để biết Socin CI gọi đúng bản pnpm (không cần mạng)
 const FAKEBIN = path.join(T, 'fakebin'); fs.mkdirSync(FAKEBIN, { recursive: true });
 fs.writeFileSync(path.join(FAKEBIN, 'npx'), '#!/bin/sh\necho "FAKE_NPX $*"\n', { mode: 0o755 });
-const P = 4797;
+const P = PORT_4797;
 const req = (p, o) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o ? 'POST' : 'GET', headers: o ? { Origin: 'http://127.0.0.1:' + P } : {} }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, t: d, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o ? JSON.stringify(o) : undefined); });
 const waitRun = async (id, ms = 30000) => { let j; for (let i = 0; i < ms / 150; i++) { j = (await req('/api/ci/run?id=' + encodeURIComponent(id))).j; if (j.run && !['queued', 'running'].includes(j.run.state)) return j; await sleep(150); } return j; };
 

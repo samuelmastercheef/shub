@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4793 = PORT();
 // Test S Creator: Claude giả, ffmpeg thật, Socin giả.
 const { spawn } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubc-')); const WS = path.join(T, 'ws');
@@ -32,9 +33,9 @@ elif echo "$2" | grep -q "biên kịch"; then echo 'Đây: {"title":"5 mẹo v�
 elif echo "$2" | grep -q "họa sĩ vector"; then echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1920"><rect width="1080" height="1920" fill="#0B7F8F"/><circle cx="540" cy="900" r="300" fill="#FFB020"/></svg>';
 elif echo "$2" | grep -q "art director"; then echo '{"character":"A 25-year-old Vietnamese man, short black hair, white t-shirt","style":"flat 2D cartoon, teal palette","scenes":[{"imagePrompt":"checking phone at desk, shocked"},{"imagePrompt":"cheering with fireworks"}]}';
 else echo ok; fi\n`, { mode: 0o755 });
-  fs.writeFileSync(path.join(T, 'c.json'), JSON.stringify({ port: 4793, workspace: WS }));
+  fs.writeFileSync(path.join(T, 'c.json'), JSON.stringify({ port: PORT_4793, workspace: WS }));
   const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, SHUB_GEMINI_BASE: 'http://127.0.0.1:' + gem.address().port, SHUB_CONFIG: path.join(T, 'c.json'), SHUB_CLAUDE_BIN: bin, SHUB_NO_TIMER: '1' }, stdio: 'ignore' });
-  await new Promise((r) => setTimeout(r, 900)); const P = 4793;
+  await new Promise((r) => setTimeout(r, 900)); const P = PORT_4793;
   try {
     ok((await post('/api/cr/project/save', { name: 'x', concept: 'a' }, P)).s === 400, 'concept quá ngắn bị chặn');
     ok((await post('/api/cr/project/save', { name: 'x', concept: 'abc def', channels: [{ platform: 'bogus' }] }, P)).s === 400, 'kênh lạ bị chặn');

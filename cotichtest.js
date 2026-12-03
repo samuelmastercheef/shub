@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4795 = PORT();
 // Test Đất cổ tích: dựng thư mục dự án giả (tướng, game, kênh, tập phim), kiểm tra tổng hợp và chặn đọc file ngoài thư mục.
 const { spawn } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : (fail++, console.log('FAIL', m)); if (c) console.log('ok  ', m); };
@@ -17,7 +18,7 @@ w('kenh-youtube/brand/avatar-800.png'); w('kenh-youtube/brand/_xem-avatar-tron.p
 w('lang-co-tich/tap-01/tap-01-ngay-hoi-lang.mp4'); w('lang-co-tich/tap-01/tap-01-ngay-hoi-lang.v1.mp4'); w('lang-co-tich/tap-01/doc-tung.mp4'); w('lang-co-tich/nen-chung/san-dinh.png');
 w('thu-3d/hunyuan/.venv/x.mp4'); w('thu-3d/.venv/lib/y.md'); fs.writeFileSync(path.join(T, 'bimat.txt'), 'secret');
 fs.writeFileSync(path.join(T, 'open'), `#!/bin/bash\necho "$@" >> ${OPENLOG}\n`, { mode: 0o755 });
-const P = 4795;
+const P = PORT_4795;
 const req = (p, o, hd = {}) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o ? 'POST' : 'GET', headers: { ...(o ? { Origin: 'http://127.0.0.1:' + P } : {}), ...hd } }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, h: r.headers, t: d, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o ? JSON.stringify(o) : undefined); });
 (async () => {
   fs.writeFileSync(path.join(T, 'c.json'), JSON.stringify({ port: P, workspace: path.join(T, 'ws'), sgame: { cotichDir: D } }));
