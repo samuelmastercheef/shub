@@ -299,6 +299,19 @@ api.listen(0, async () => {
     await req('/api/ci/repo', { full: 'lucid/beta', commands: 'echo lai' });
     x = (await req('/api/ci/rerun', { id: x.id })).j; j = await waitRun(x.id); ok(j.run.state === 'success', 'chạy lại một lượt cũ');
 
+    // khoá git còn sót (git bị ngắt giữa chừng) → tự dọn; Socin Studio khác đang giữ repo → báo rõ, không đổ cho token
+    const betaDir = path.join(WS, 'ci', 'repos', 'lucid__beta');
+    fs.writeFileSync(path.join(betaDir, '.git', 'shallow.lock'), ''); fs.writeFileSync(path.join(betaDir, '.git', 'index.lock'), '');
+    x = (await req('/api/ci/run', { full: 'lucid/beta' })).j; j = await waitRun(x.id);
+    ok(j.run.state === 'success' && /Xoá khoá git còn sót: \.git\/shallow\.lock/.test(j.log) && !fs.existsSync(path.join(betaDir, '.git', 'index.lock')), 'tự xoá shallow.lock, index.lock còn sót rồi kéo mã bình thường: ' + j.run.description);
+    const other = spawn('sleep', ['30']);
+    fs.writeFileSync(path.join(WS, 'ci', 'repos', 'lucid__beta.socinci-lock'), String(other.pid));
+    x = (await req('/api/ci/run', { full: 'lucid/beta' })).j; j = await waitRun(x.id);
+    ok(j.run.state === 'error' && /Socin Studio khác/.test(j.run.description) && !/token/.test(j.run.description), 'repo đang bị Socin Studio khác giữ → báo đúng nguyên nhân: ' + j.run.description);
+    other.kill(); await sleep(200);
+    x = (await req('/api/ci/run', { full: 'lucid/beta' })).j; j = await waitRun(x.id);
+    ok(j.run.state === 'success' && !fs.existsSync(path.join(WS, 'ci', 'repos', 'lucid__beta.socinci-lock')), 'khoá của tiến trình đã tắt được bỏ qua, chạy xong thì nhả khoá');
+
     // khoá: file 600, API không trả giá trị
     const secF = path.join(WS, 'ci', 'secrets.json');
     ok((fs.statSync(secF).mode & 0o777) === 0o600 && fs.readFileSync(secF, 'utf8').includes(SECRET), 'khoá lưu file mode 600');

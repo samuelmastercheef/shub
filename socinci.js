@@ -143,7 +143,7 @@ module.exports = function init({ WS, cfg, json, body }) {
       if (qi < 0) break;
       const id = queue.splice(qi, 1)[0]; const r = runs.get(id); if (!r || r.state !== 'queued') continue;
       const slot = { run: r, child: null, cancelled: '' }; active.set(id, slot);
-      execute(r, slot).catch((e) => { r.state = 'error'; r.description = String(e.message || e).slice(0, 300); }).finally(() => { r.finished = Date.now(); saveRun(r); active.delete(id); setImmediate(pump); });
+      execute(r, slot).catch((e) => { r.state = 'error'; r.description = String(e.message || e).slice(0, 300); }).finally(() => { unlockRepo(r.full); r.finished = Date.now(); saveRun(r); active.delete(id); setImmediate(pump); });
     }
   }
 
@@ -171,8 +171,51 @@ module.exports = function init({ WS, cfg, json, body }) {
       p.on('close', (code) => { clearTimeout(t); resolve({ code, out }); }); p.on('error', (e) => { clearTimeout(t); resolve({ code: 1, out: String(e) }); });
     });
   }
+  // Khoá theo repo giữa các tiến trình: hai Socin Studio dùng chung thư mục làm việc không được cùng kéo một repo.
+  const repoLocks = new Set();
+  const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+  function lockRepo(full) {
+    fs.mkdirSync(REPOS, { recursive: true });
+    const f = path.join(REPOS, full.replace('/', '__') + '.socinci-lock');
+    for (let i = 0; i < 2; i++) {
+      try { fs.writeFileSync(f, String(process.pid), { flag: 'wx' }); repoLocks.add(full); return; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+      const pid = Number(String(fs.readFileSync(f, 'utf8')).trim());
+      if (pid && pid !== process.pid && pidAlive(pid)) bad(`Một Socin Studio khác (tiến trình ${pid}) đang chạy repo này trong cùng thư mục làm việc. Chỉ nên mở một Socin Studio bật Socin CI.`);
+      try { fs.rmSync(f, { force: true }); } catch {}
+    }
+    bad('Không tạo được khoá cho repo ' + full);
+  }
+  function unlockRepo(full) {
+    if (!repoLocks.delete(full)) return;
+    try { fs.rmSync(path.join(REPOS, full.replace('/', '__') + '.socinci-lock'), { force: true }); } catch {}
+  }
+  // Khoá git (*.lock) còn sót khi git bị ngắt giữa chừng (tắt máy, tắt Studio, quá giờ). Đang giữ khoá repo thì chắc chắn không còn git nào của Socin CI chạy ở đây.
+  function clearGitLocks(dir, log) {
+    const g = path.join(dir, '.git'); const found = [];
+    const walk = (d, depth) => {
+      let ents = []; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+      for (const e of ents) {
+        const f = path.join(d, e.name);
+        if (e.isDirectory()) { if (depth < 6 && e.name !== 'objects') walk(f, depth + 1); }
+        else if (e.name.endsWith('.lock')) found.push(f);
+      }
+    };
+    walk(g, 0);
+    for (const f of found) { try { fs.rmSync(f, { force: true }); log(`[Socin CI] Xoá khoá git còn sót: ${path.relative(dir, f)}\n`); } catch {} }
+  }
+  function fetchError(out) {
+    const o = String(out || '');
+    if (/\.lock'?: File exists|Another git process/i.test(o)) return 'Không kéo được mã: khoá git đang bị giữ (có tiến trình git khác trong repo này).';
+    if (/Could not resolve host|Failed to connect|timed out|Connection (reset|refused)|Network is unreachable|SSL|TLS/i.test(o)) return 'Không kéo được mã: lỗi mạng tới GitHub. Kiểm tra Internet rồi chạy lại.';
+    if (/Authentication failed|could not read Username|terminal prompts disabled|returned error: 40[134]|Repository not found|not found/i.test(o)) return 'Không kéo được mã: token không đọc được repo này (hết hạn hoặc thiếu quyền Contents: Read).';
+    if (/No space left/i.test(o)) return 'Không kéo được mã: ổ đĩa đầy.';
+    const line = o.split('\n').map((x) => x.trim()).find((x) => /^(fatal|error):/i.test(x));
+    return 'Không kéo được mã (git fetch lỗi)' + (line ? ': ' + line.slice(0, 200) : '.');
+  }
   async function checkout(r, log) {
     const dir = path.join(REPOS, r.full.replace('/', '__'));
+    lockRepo(r.full);
+    if (fs.existsSync(path.join(dir, '.git'))) clearGitLocks(dir, log);
     if (!fs.existsSync(path.join(dir, '.git'))) {
       fs.mkdirSync(dir, { recursive: true });
       await git(['init', '-q'], dir, r.acct, log);
@@ -180,7 +223,7 @@ module.exports = function init({ WS, cfg, json, body }) {
     } else await git(['remote', 'set-url', 'origin', `${GIT_HOST}/${r.full}.git`], dir, r.acct, log);
     let f = await git(['fetch', '-q', '--depth', '50', '--no-tags', 'origin', r.sha], dir, r.acct, log);
     if (f.code !== 0) f = await git(['fetch', '-q', '--depth', '50', '--no-tags', 'origin', r.kind === 'pr' ? `refs/pull/${r.pr}/head` : `refs/heads/${r.ref}`], dir, r.acct, log);
-    if (f.code !== 0) bad('Không kéo được mã (git fetch lỗi). Kiểm tra token có quyền đọc repo.');
+    if (f.code !== 0) bad(fetchError(f.out));
     const c = await git(['-c', 'advice.detachedHead=false', 'checkout', '-q', '-f', '--detach', r.sha], dir, r.acct, log);
     if (c.code !== 0) bad('Không checkout được commit ' + r.sha.slice(0, 7));
     await git(['clean', '-ffdxq', '-e', 'node_modules', '-e', '.venv'], dir, r.acct, log);
