@@ -55,6 +55,7 @@
           "package.json",
           "LICENSE*",
           "public/**",
+          "plugins/**",
           "docs/**",
           "extension/**",
           "!desktop/**",

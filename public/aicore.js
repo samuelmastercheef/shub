@@ -215,8 +215,11 @@ Quy tắc:
     };
     if (!deps.model) return local();
     const max = deps.maxSteps || 16;
+    // Hộp thư: tin người dùng nhắn thêm khi lượt đang chạy (luồng, khung chat) được ghép vào trước bước kế tiếp.
+    const drain = () => { const t = deps.inbox ? deps.inbox() : []; if (!t || !t.length) return false; msgs = appendUser(msgs, t.map((x) => ({ type: 'text', text: String(x) }))); deps.onUpdate(msgs); return true; };
     for (let step = 0; step < max; step++) {
       if (deps.aborted()) return { messages: msgs, source: 'llm' };
+      if (step > 0) drain();
       const r = await deps.model(msgs);
       if (!r.ok) {
         if (r.fallback && step === 0) return local();
@@ -226,11 +229,27 @@ Quy tắc:
       const content = r.content && r.content.length ? r.content : [{ type: 'text', text: '(không có trả lời)' }];
       push({ role: 'assistant', content });
       const calls = content.filter((b) => b.type === 'tool_use');
-      if (!calls.length) return { messages: msgs, source: 'llm' };
+      if (!calls.length) { if (!deps.aborted() && drain()) continue; return { messages: msgs, source: 'llm' }; }
       push({ role: 'user', content: await runCalls(calls, deps) });
     }
     push({ role: 'assistant', content: [{ type: 'text', text: `Đã làm ${max} bước liên tiếp nên tạm dừng. Gõ "tiếp tục" nếu muốn làm tiếp.` }] });
     return { messages: msgs, source: 'llm' };
+  }
+
+  // ---------- Thư viện plugin: lệnh gọi qua socin_run ----------
+  // socin_run({name, arguments, offset}) gọi một lệnh trong thư viện (kể cả lệnh plugin chưa nạp vào danh sách của model).
+  // Nơi chạy lệnh (chat, luồng, máy trạm, cổng MCP) mở gói rồi xử lý như gọi thẳng lệnh đó: vẫn hỏi quyền theo lệnh bên trong.
+  const RUN_CAP = 4000;
+  function unwrapRun(name, input) {
+    if (name !== 'socin_run') return null;
+    const i = input && typeof input === 'object' ? input : {};
+    return { name: String(i.name || '').trim(), input: i.arguments && typeof i.arguments === 'object' && !Array.isArray(i.arguments) ? i.arguments : {}, offset: Math.max(0, Math.floor(Number(i.offset) || 0)) };
+  }
+  /** Cắt kết quả dài cho model (mặc định 4.000 ký tự), kèm cách đọc tiếp bằng offset. */
+  function capText(text, offset = 0, max = RUN_CAP) {
+    const t = String(text ?? ''); if (!offset && t.length <= max) return t;
+    const part = t.slice(offset, offset + max); const next = offset + part.length; const rest = t.length - next;
+    return part + (rest > 0 ? `\n…(còn ${rest} ký tự, gọi lại socin_run với offset ${next} để đọc tiếp)` : '');
   }
 
   // ---------- Model trên máy (Ollama) ----------
@@ -425,6 +444,6 @@ Quy tắc:
     return parts.join('\n').slice(0, LIMITS.contextChars);
   }
 
-  return { LIMITS, SYSTEM, MODES, pickTools, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, POLICIES, canAlways, decide, cleanPolicies, cleanGrants, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn,
+  return { LIMITS, SYSTEM, MODES, pickTools, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, POLICIES, canAlways, decide, cleanPolicies, cleanGrants, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn, unwrapRun, capText, RUN_CAP,
     LOCAL_MODELS, DEFAULT_LOCAL_MODEL, OLLAMA_URL, LOCAL_NUM_CTX, cleanLlmConfig, localTools, toOllama, fromOllama, ollamaBody, ollamaStreamAcc, liveVisible, streamPost, cleanChats, cleanProjects, contextText };
 });

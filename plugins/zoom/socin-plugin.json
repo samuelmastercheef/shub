@@ -1,0 +1,26 @@
+{
+  "id": "zoom",
+  "name": "Zoom worker",
+  "icon": "🎥",
+  "version": "1.0.0",
+  "category": "system",
+  "description": "Bật, tắt, khởi động lại Zoom worker và xem trạng thái.",
+  "tools": [
+    "zoom_status",
+    "zoom_start",
+    "zoom_stop",
+    "zoom_restart"
+  ],
+  "skills": [],
+  "run": {
+    "lazy": true,
+    "idleMinutes": 10
+  },
+  "needs": [
+    "Khoá Zoom quản lý trong admin Socin"
+  ],
+  "permissions": [
+    "process"
+  ],
+  "ui": "/zoom.html"
+}

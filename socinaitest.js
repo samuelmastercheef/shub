@@ -91,7 +91,7 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
     const home = await req('/'); ok(home.s === 200 && /Socin Studio/.test(home.t) && /chat\.js/.test(home.t), 'trang chính là Socin Studio');
     ok((await req('/apps.html')).t.includes('CATS'), 'trang Ứng dụng (S Hub cũ) vẫn còn');
     let tools = (await req('/api/ai/tools')).j.tools.map((t) => t.name);
-    ok(tools.includes('hub_status') && tools.includes('open_app') && !tools.some((n) => n.startsWith('socin_')), 'sổ lệnh: lệnh S Hub có, lệnh Socin ẩn khi offline');
+    ok(tools.includes('hub_status') && tools.includes('open_app') && !tools.some((n) => n.startsWith('socin_') && n !== 'socin_find' && n !== 'socin_run'), 'sổ lệnh: lệnh S Hub có, lệnh Socin ẩn khi offline');
     ok(!tools.includes('xpub') && !tools.some((n) => /xpub|sweep/.test(n)), 'không có lệnh ví');
     const st = await req('/api/ai/call', { name: 'hub_status', input: {} });
     ok(!st.j.isError && /apps/.test(st.j.text), 'chạy lệnh hub_status');
@@ -186,6 +186,10 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
     await req('/api/ai/projects', { projects: [{ id: 'p1', name: 'VPS khách', instructions: 'Kiểm tra trước', notes: [{ title: 'QT', text: 'B1' }] }] });
     await req('/api/ai/chats', { chats: [{ id: 'c1', title: 'Thử', updatedAt: 1, projectId: 'p1', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }] });
     ok((await req('/api/ai/chats')).j.chats[0].projectId === 'p1' && (await req('/api/ai/projects')).j.projects[0].files[0].name === 'QT.md', 'lưu cuộc trò chuyện và dự án (tài liệu cũ thành tệp dự án)');
+    await req('/api/ai/chats', { chats: [{ id: 'k1', title: 'Một', updatedAt: 1, messages: [] }, { id: 'k2', title: 'Hai', updatedAt: 2, messages: [] }, { id: 'c1', title: 'Thử', updatedAt: 1, projectId: 'p1', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }] });
+    await req('/api/ai/chats/upsert', { chats: [{ id: 'k1', title: 'Một sửa', updatedAt: 9, messages: [] }], remove: ['k2'] });
+    const kc = (await req('/api/ai/chats')).j.chats;
+    ok(kc.length === 2 && kc[0].title === 'Một sửa' && !kc.some((c) => c.id === 'k2') && kc.some((c) => c.id === 'c1'), 'lưu riêng cuộc trò chuyện vừa đổi (thêm/sửa/xoá), giữ nguyên các cuộc khác');
     const llm = (await req('/api/ai/llm')).j;
     ok(llm.config.model === 'qwen3.5:4b' && llm.config.mode === 'auto' && llm.choices.length >= 3, 'trạng thái model trên máy, mặc định Qwen3.5 4B, Tự động');
     ok((await req('/api/ai/llm/config', { mode: 'local' })).j.config.mode === 'local', 'đổi chế độ Model');

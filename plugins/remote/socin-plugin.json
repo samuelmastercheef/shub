@@ -1,0 +1,24 @@
+{
+  "id": "remote",
+  "name": "Điều khiển từ xa",
+  "icon": "🖱",
+  "version": "1.0.0",
+  "category": "system",
+  "description": "Danh sách máy từ xa và mở kết nối RustDesk/Tailscale.",
+  "tools": [
+    "remote_devices",
+    "remote_connect",
+    "socin_remote_devices"
+  ],
+  "skills": [],
+  "run": {
+    "lazy": true,
+    "idleMinutes": 10
+  },
+  "needs": [],
+  "permissions": [
+    "network",
+    "process"
+  ],
+  "ui": "/remote.html"
+}

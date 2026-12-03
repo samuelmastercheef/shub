@@ -1,0 +1,27 @@
+{
+  "id": "ci",
+  "name": "Socin CI",
+  "icon": "🚦",
+  "version": "1.0.0",
+  "category": "dev",
+  "description": "CI chạy trên máy thay GitHub Actions: xem trạng thái, chạy kiểm thử cho repo.",
+  "tools": [
+    "ci_status",
+    "ci_run",
+    "run_tests",
+    "test_reports"
+  ],
+  "skills": [],
+  "run": {
+    "lazy": true,
+    "idleMinutes": 10
+  },
+  "needs": [
+    "GitHub token (lưu ở máy)"
+  ],
+  "permissions": [
+    "network",
+    "process"
+  ],
+  "ui": "/ci.html"
+}

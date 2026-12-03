@@ -184,6 +184,17 @@ const until = async (fn, ms = 5000) => { for (let i = 0; i < ms / 50; i++) { con
   threads.message(t1.id, 'thêm phần ngân sách');
   await until(() => t1.status === 'done' && t1.messages.length > 4);
   ok(t1.messages.some((m) => m.role === 'user' && /ngân sách/.test(JSON.stringify(m))), 'nhắn tiếp vào luồng đã xong');
+  // hộp thư: nhắn vào luồng đang chạy, AI đọc ở bước kế tiếp (không phải dừng luồng)
+  const tb = threads.start({ title: 'Việc lâu có nhắn thêm', task: 'việc lâu cần sửa hướng' });
+  await sleep(50);
+  ok(tb.status === 'working' && threads.message(tb.id, 'đổi sang báo cáo ngắn') && threads.brief(tb).inbox === 1, 'nhắn vào luồng đang chạy: tin vào hộp thư, không báo lỗi');
+  await until(() => tb.status === 'done' && !(tb.inbox || []).length);
+  const ib = tb.messages.findIndex((m) => m.role === 'user' && /nhắn thêm trong lúc bạn đang làm/.test(JSON.stringify(m)) && /báo cáo ngắn/.test(JSON.stringify(m)));
+  ok(tb.status === 'done' && ib > 0 && tb.messages.slice(ib + 1).some((m) => m.role === 'assistant'), 'luồng đọc tin nhắn thêm rồi trả lời tiếp trong cùng lượt');
+  const tc = threads.start({ title: 'Việc lâu bị dừng', task: 'việc lâu rồi dừng' }); await sleep(30);
+  threads.message(tc.id, 'tin sẽ bị bỏ'); threads.stop(tc.id);
+  await until(() => tc.status === 'stopped');
+  ok(tc.status === 'stopped' && !(tc.inbox || []).length && !JSON.stringify(tc.messages).includes('tin sẽ bị bỏ'), 'bấm Dừng thì bỏ hộp thư, không chạy tiếp');
   r = await ai.callTool('thread_message', { thread: 'kế hoạch tuần', text: 'đổi thứ 2 thành thứ 3' }, {});
   ok(!r.isError && /Đã chuyển/.test(r.text), 'trợ lý chuyển tin vào luồng theo tên');
   await until(() => t1.status === 'done');
