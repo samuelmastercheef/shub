@@ -1,0 +1,28 @@
+{
+  "id": "desktop",
+  "name": "Điều khiển máy tính",
+  "icon": "🖥",
+  "version": "1.0.0",
+  "category": "system",
+  "description": "Xem và thao tác ứng dụng trên máy (mỗi thao tác hỏi người dùng).",
+  "tools": [
+    "desktop_status",
+    "desktop_apps",
+    "desktop_windows",
+    "desktop_snapshot",
+    "desktop_click",
+    "desktop_type",
+    "desktop_press",
+    "desktop_scroll",
+    "desktop_launch"
+  ],
+  "skills": [],
+  "run": {
+    "lazy": true,
+    "idleMinutes": 10
+  },
+  "needs": [],
+  "permissions": [
+    "desktop"
+  ]
+}

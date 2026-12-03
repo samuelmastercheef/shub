@@ -157,14 +157,16 @@ module.exports = function station({ WS, cfg, json, body, ai, code, fetchImpl, au
   async function chatPlan(cmd, S, sid, c) {
     const mode = capMode(cmd.mode, c.maxMode);
     const all = (await ai.allTools(true)).filter((t) => AI.allowedBy(mode, t.access));
-    const apiTools = all.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
+    const apiTools = all.filter((t) => !t.lazy).map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
     const project = cmd.project ? (ai.projects() || []).find((p) => p.id === cmd.project) : null;
     const context = [AI.contextText({ now: new Date().toLocaleString('vi-VN'), project }),
       `Bạn đang chạy trên MÁY TRẠM "${c.name || hostname()}". Người dùng${cmd.by ? ' ' + cmd.by : ''} nhắn từ máy khác qua Socin: họ không nhìn thấy màn hình máy trạm, nên nói rõ kết quả bằng chữ. Ứng dụng mở bằng open_app hiện trên màn hình máy trạm.`].join('\n');
     return {
       model: modelFor(cmd.pref, apiTools, context),
       localCtx: { toolNames: all.map((t) => t.name), apps: [] },
-      runTool: async (name, input) => {
+      runTool: async function exec(name, input) {
+        const w = AI.unwrapRun(name, input);
+        if (w) { if (!w.name || w.name === 'socin_run') return { text: 'Thiếu tên lệnh (lấy từ socin_find)', isError: true }; const r = await exec(w.name, w.input); return { ...r, text: AI.capText(r.text, w.offset) }; }
         const def = all.find((t) => t.name === name);
         if (!def) return { text: `Lệnh "${name}" không có hoặc vượt mức quyền đang chọn.`, isError: true };
         let confirmed = false;

@@ -9,6 +9,8 @@ const path = require('path');
 const AI = require('./public/aicore.js');
 const P = require('./public/projcore.js');
 
+const INBOX_MAX = 10;
+const INBOX_NOTE = 'Người dùng nhắn thêm trong lúc bạn đang làm (ưu tiên làm theo, đổi hướng nếu cần):';
 const THREAD_SYSTEM = (th) => `Bạn đang làm một LUỒNG riêng tên "${th.title}" trong Socin Studio, chạy song song với khung chat chính. Việc được giao:\n${th.task}\nLàm lần lượt bằng các lệnh được phép, không hỏi lại trừ khi thiếu thông tin bắt buộc. Nội dung dài (báo cáo, kế hoạch, trang, mã) thì tạo artifact. Xong thì trả lời ngắn gọn kết quả cuối cùng: đã làm gì, kết quả ở đâu, việc còn lại.`;
 
 module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = () => Date.now(), tickMs = 30000, maxParallel = 3 }) {
@@ -29,7 +31,7 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
   let reports = Array.isArray(saved.reports) ? saved.reports.filter((r) => r && r.id).slice(-200) : [];
   let saveT = null;
   const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { wj(F.threads, { threads: [...threads.values()].slice(-P.LIMITS.threads), reports: reports.slice(-200) }); } catch {} }, 250); };
-  const brief = (t) => ({ id: t.id, title: t.title, projectId: t.projectId, parentId: t.parentId, task: t.task.slice(0, 300), status: t.status, via: t.via, scheduleId: t.scheduleId, summary: t.summary, result: t.result.slice(0, 600), error: t.error, pending: t.pending, engine: t.engine, mode: t.mode, createdAt: t.createdAt, updatedAt: t.updatedAt, messages: t.messages.length, queued: !!t.queued });
+  const brief = (t) => ({ id: t.id, title: t.title, projectId: t.projectId, parentId: t.parentId, task: t.task.slice(0, 300), status: t.status, via: t.via, scheduleId: t.scheduleId, summary: t.summary, result: t.result.slice(0, 600), error: t.error, pending: t.pending, engine: t.engine, mode: t.mode, createdAt: t.createdAt, updatedAt: t.updatedAt, messages: t.messages.length, queued: !!t.queued, inbox: (t.inbox || []).length });
   function report(th) {
     reports.push({ id: P.rid('rp'), threadId: th.id, parentId: th.parentId, projectId: th.projectId, title: th.title, status: th.status, via: th.via, text: P.reportText(th), at: now(), delivered: false });
     persist();
@@ -55,7 +57,7 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
     try {
       if (th.flowRun) return await runFlowTarget(th);
       const tools = (await ai.allTools(true)).filter((t) => t.plugin !== 'thread' && AI.allowedBy(th.mode, t.access));
-      const apiTools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
+      const apiTools = tools.filter((t) => !t.lazy).map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
       const q = `${th.task}\n${AI.textOf(th.messages[th.messages.length - 1] || { content: [] })}`;
       const budget = ai.budget ? ai.budget() : 'large';
       const pc = proj && th.projectId ? (await proj.contextFor(th.projectId, q, { budget })).text : '';
@@ -67,7 +69,9 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
           return { ok: false, fallback: !!r.noModel, error: r.error };
         },
         localCtx: { toolNames: tools.map((t) => t.name), apps: [] },
-        runTool: async (name, input) => {
+        runTool: async function exec(name, input) {
+          const w = AI.unwrapRun(name, input);
+          if (w) { if (!w.name || w.name === 'socin_run') return { text: 'Thiếu tên lệnh (lấy từ socin_find)', isError: true }; const r = await exec(w.name, w.input); return { ...r, text: AI.capText(r.text, w.offset) }; }
           const def = tools.find((t) => t.name === name);
           if (!def) return { text: `Lệnh ${name} không có hoặc vượt quyền "${AI.MODES[th.mode]}" của luồng`, isError: true };
           if (AI.needsAsk(def.access)) {
@@ -78,6 +82,7 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
         },
         onUpdate: (msgs) => { th.messages = msgs.slice(-P.LIMITS.threadMessages); th.updatedAt = now(); persist(); },
         aborted: () => !!th.stop,
+        inbox: () => { const t = th.inbox || []; th.inbox = []; return t.length ? [`${INBOX_NOTE}\n${t.join('\n\n')}`] : []; },
         maxSteps: 20,
       });
       th.messages = res.messages.slice(-P.LIMITS.threadMessages);
@@ -87,6 +92,8 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
       th.status = th.stop ? 'stopped' : res.error ? 'failed' : 'done'; th.error = res.error || '';
     } catch (e) { th.status = th.stop ? 'stopped' : 'failed'; th.error = String(e.message || e); }
     finally { release(); th.pending = null; th.updatedAt = now(); report(th); }
+    // tin đến sát lúc vừa xong: chạy tiếp một lượt thay vì bỏ sót
+    if (th.inbox && th.inbox.length) { const t = th.inbox; th.inbox = []; if (!th.stop) turn(th, t.join('\n\n')).catch(() => {}); }
     return th;
   }
   /** Luồng chạy một flow hoặc agent (từ lịch): theo dõi lượt chạy của Flow, chờ duyệt thì báo "chờ bạn". */
@@ -132,9 +139,14 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
   }
   function start(o) { const th = create(o); if (o.flowRun) th.flowRun = o.flowRun; turn(th, o.flowRun ? '' : th.task).catch(() => {}); return th; }
   const getT = (id) => threads.get(String(id || '')) || bad('Không thấy luồng', 404);
+  /** Nhắn vào luồng. Luồng đang chạy thì tin vào hộp thư, AI đọc ở bước kế tiếp (sửa hướng giữa chừng, không phải dừng). */
   function message(id, text, mode) {
-    const th = getT(id); if (th.status === 'working' || th.status === 'waiting') bad('Luồng đang chạy, chờ xong hoặc bấm Dừng trước');
+    const th = getT(id);
     if (!String(text || '').trim()) bad('Tin nhắn trống');
+    if (th.status === 'working' || th.status === 'waiting') {
+      if (th.flowRun) bad('Luồng đang chạy flow, chờ xong hoặc bấm Dừng trước');
+      th.inbox = [...(th.inbox || []), String(text).slice(0, 20000)].slice(-INBOX_MAX); th.updatedAt = now(); persist(); return th;
+    }
     if (mode && ['read', 'edit', 'full'].includes(mode)) th.mode = mode;
     turn(th, text).catch(() => {}); return th;
   }
@@ -143,7 +155,7 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
     if (th.pending && th.pending.name === 'flow' && th.pending.input && th.pending.input.runId) { flow.decide(th.pending.input.runId, decision); th.pending = null; th.status = 'working'; persist(); return th; }
     const w = waiters.get(th.id); if (!w) bad('Luồng này không chờ duyệt'); w(decision === 'ok' ? 'ok' : 'no'); return th;
   }
-  function stop(id) { const th = getT(id); th.stop = true; const w = waiters.get(th.id); if (w) w('no'); if (th.status === 'waiting') { th.status = 'stopped'; th.updatedAt = now(); persist(); } return th; }
+  function stop(id) { const th = getT(id); th.stop = true; th.inbox = []; const w = waiters.get(th.id); if (w) w('no'); if (th.status === 'waiting') { th.status = 'stopped'; th.updatedAt = now(); persist(); } return th; }
 
   // ---------- định kỳ ----------
   const schedules = () => (Array.isArray(rj(F.schedules, [])) ? rj(F.schedules, []) : []).map(P.cleanSchedule);

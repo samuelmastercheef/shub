@@ -40,6 +40,7 @@ else echo ok; fi\n`, { mode: 0o755 });
     ok((await post('/api/cr/project/save', { name: 'x', concept: 'abc def', channels: [{ platform: 'bogus' }] }, P)).s === 400, 'kênh lạ bị chặn');
     const pr = await post('/api/cr/project/save', { name: 'Mẹo vốn', concept: 'Chuỗi video mẹo quản lý vốn', channels: [{ platform: 'tiktok', accountId: 'acc1', accountName: 'alter.sam96', adapter: 'socin' }, { platform: 'threads', adapter: 'export' }] }, P); ok(pr.j.ok && pr.j.project.id === 'meo-von', 'tạo dự án');
     const id = 'meo-von';
+    ok(JSON.parse((await get('/api/cr/settings', P)).t).settings.aiMode === 'offline', 'mặc định ưu tiên AI trên máy'); await post('/api/cr/settings/save', { aiMode: 'claude' }, P); // test này dùng Claude giả
     const ide = await post('/api/cr/ai/ideas', { id }, P); ok(ide.j.project.ideas.length === 2 && ide.j.project.step === 'ideas', 'Claude đề xuất ý tưởng');
     ok((await post('/api/cr/ai/script', { id, idea: 9 }, P)).s === 400, 'chọn ý tưởng không có bị chặn');
     const sc = await post('/api/cr/ai/script', { id, idea: 0 }, P); ok(sc.j.project.script.scenes.length === 2 && sc.j.project.script.captions.tiktok.hashtags[0] === '#vốn', 'kịch bản + caption + hashtag');

@@ -1,0 +1,26 @@
+{
+  "id": "gpu",
+  "name": "GPU Socin",
+  "icon": "⚡",
+  "version": "1.0.0",
+  "category": "socin",
+  "description": "Chạy model GPU qua Socin (tạo ảnh, dựng 3D), xem job và chi phí.",
+  "tools": [
+    "gpu_models",
+    "gpu_run",
+    "gpu_job",
+    "gpu_jobs"
+  ],
+  "skills": [],
+  "run": {
+    "lazy": true,
+    "idleMinutes": 10
+  },
+  "needs": [
+    "Đăng nhập Socin"
+  ],
+  "permissions": [
+    "network",
+    "paid"
+  ]
+}

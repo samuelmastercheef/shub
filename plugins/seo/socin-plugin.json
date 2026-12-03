@@ -1,0 +1,22 @@
+{
+  "id": "seo",
+  "name": "SEO",
+  "icon": "🔎",
+  "version": "1.0.0",
+  "category": "content",
+  "description": "Kiểm tra SEO trang, schema, robots.txt và sitemap.",
+  "tools": [
+    "seo_page_check",
+    "seo_schema",
+    "seo_sitemap"
+  ],
+  "skills": [],
+  "run": {
+    "lazy": true,
+    "idleMinutes": 10
+  },
+  "needs": [],
+  "permissions": [
+    "network"
+  ]
+}

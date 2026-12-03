@@ -191,3 +191,4 @@ textarea.artcode{width:100%;height:calc(100vh - 250px);resize:vertical}
 .pvcode .pvbar{flex-wrap:wrap}.pvcode .pvbar button{white-space:nowrap}.pvcode .pvbar>span:first-child{white-space:nowrap}
 .umchk{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:4px 0}.umchk input{width:auto;flex:none;margin-top:3px}
 .umadd{display:flex;gap:6px;margin:10px 0;flex-wrap:wrap}.umadd select{width:auto;flex:none}.umadd input{flex:1;min-width:160px}
+.inboxnote{margin:6px 2px 0;padding:6px 10px;border-radius:10px;background:var(--soft)}.inboxnote a{cursor:pointer}

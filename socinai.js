@@ -50,8 +50,8 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   const libOff = () => { const p = rj(F.library, {}); return { tools: new Set(Array.isArray(p.offTools) ? p.offTools : []), skills: new Set(Array.isArray(p.offSkills) ? p.offSkills : []) }; };
 
   // ---------- gọi chính S Hub và Socin ----------
-  async function hub(method, p, data) {
-    const r = await doFetch(`http://127.0.0.1:${cfg.port}${p}`, { method, headers: { 'content-type': 'application/json' }, body: data ? JSON.stringify(data) : undefined, signal: AbortSignal.timeout(120000) });
+  async function hub(method, p, data, ms = 120000) {
+    const r = await doFetch(`http://127.0.0.1:${cfg.port}${p}`, { method, headers: { 'content-type': 'application/json' }, body: data ? JSON.stringify(data) : undefined, signal: AbortSignal.timeout(ms) });
     let j = null; try { j = await r.json(); } catch {}
     if (!r.ok || (j && j.error && !j.ok)) throw new Error((j && (j.error || j.message)) || `S Hub trả lỗi ${r.status}`);
     return j;
@@ -81,6 +81,18 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   // ---------- sổ lệnh ----------
   const short = (v) => JSON.stringify(v, null, 1).slice(0, 12000);
   const appsBrief = async () => ((await hub('GET', '/api/apps')).apps || []).map((a) => ({ id: a.id, name: a.name, type: a.type, online: a.online, desc: a.desc }));
+  // S Creator: tóm tắt dự án cho model đọc (không đưa caption dài, ảnh nhúng)
+  const CR_AI_MS = 240000; // model trên máy viết kịch bản có thể mất vài phút
+  function crBrief(p, full) {
+    if (!p) return {};
+    const sc = (p.script && p.script.scenes) || [];
+    return { id: p.id, name: p.name, step: p.step, ai: p.ai || undefined, channels: (p.channels || []).map((c) => c.platform + (c.adapter === 'export' ? ' (xuất gói)' : '')),
+      ideas: (p.ideas || []).map((x, i) => `${i}. ${x.title} — ${x.hook}`),
+      script: p.script ? { title: p.script.title, hook: p.script.hook, seconds: sc.reduce((a, x) => a + (x.seconds || 0), 0), scenes: full ? sc.map((x, i) => `${i + 1}. (${x.seconds}s) ${x.narration}`) : sc.length } : null,
+      images: Object.keys(p.images || {}).length + '/' + sc.length,
+      video: p.video ? { status: p.video.status, error: p.video.error, file: p.video.status === 'done' ? `downloads/creator/${p.id}/video.mp4` : undefined } : null,
+      schedule: (p.schedule || []).map((x) => ({ platform: x.platform, runAt: x.runAt, status: x.status, error: x.error || undefined })) };
+  }
   const TOOLS = [
     { name: 'hub_status', title: 'Trạng thái S Hub', access: 'read', plugin: 'shub', description: 'Tổng quan máy: ứng dụng nào đang chạy, Zoom worker, số server VPS, kiểm thử gần đây, kết nối Socin, máy chủ MCP.', inputSchema: obj(),
       async run() {
@@ -121,7 +133,31 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     { name: 'sgame_status', title: 'Công cụ làm game', access: 'read', plugin: 'shub', description: 'S Game: máy đã đủ công cụ làm game, dựng 3D chưa.', inputSchema: obj(), async run() { const s = await hub('GET', '/api/sgame/status'); return short({ tools: (s.tools || []).map((t) => `${t.name}: ${t.ok ? 'có' : 'thiếu'}`), job: s.job }); } },
     { name: 'files_list', title: 'Kho file', access: 'read', plugin: 'shub', description: 'File tải về trong Kho file (backup VPS, báo cáo, build...).', inputSchema: obj({ category: str('danh mục'), q: str('tìm theo tên') }),
       async run({ category, q }) { const r = await hub('GET', `/api/files/list?size=30&category=${encodeURIComponent(category || '')}&q=${encodeURIComponent(q || '')}`); return short({ categories: r.categories, total: r.total, items: (r.items || []).map((i) => ({ name: i.name, category: i.category, size: i.size, mtime: i.mtime })) }); } },
-    { name: 'creator_projects', title: 'Dự án S Creator', access: 'read', plugin: 'shub', description: 'Dự án content trong S Creator và lịch đăng.', inputSchema: obj({ q: str('tìm') }), async run({ q }) { const r = await hub('GET', `/api/cr/projects?q=${encodeURIComponent(q || '')}`); return short((r.projects || r.items || []).slice(0, 30).map((p) => ({ id: p.id, name: p.name, step: p.step, updated: p.updated, schedule: (p.schedule || []).length }))); } },
+    { name: 'creator_projects', title: 'Dự án S Creator', access: 'read', plugin: 'shub', description: 'Danh sách dự án content trong S Creator (id, bước đang ở, số mục lịch). Xem chi tiết một dự án bằng creator_project.', inputSchema: obj({ q: str('tìm') }), async run({ q }) { const r = await hub('GET', `/api/cr/projects?q=${encodeURIComponent(q || '')}`); return short((r.projects || r.items || []).slice(0, 30).map((p) => ({ id: p.id, name: p.name, step: p.step, updated: p.updated, schedule: Array.isArray(p.schedule) ? p.schedule.length : p.schedule }))); } },
+    { name: 'creator_project', title: 'Xem dự án S Creator', access: 'read', plugin: 'shub', description: 'Chi tiết một dự án S Creator: ý tưởng (đánh số từ 0), kịch bản, ảnh từng cảnh, trạng thái dựng video, lịch đăng.', inputSchema: obj({ id: str('mã dự án (xem creator_projects)') }, ['id']),
+      async run({ id }) { return short(crBrief((await hub('GET', '/api/cr/project?id=' + encodeURIComponent(String(id || '')))).project)); } },
+    { name: 'creator_create', title: 'Tạo dự án S Creator', access: 'edit', plugin: 'shub', description: 'Tạo dự án content video ngắn mới trong S Creator từ concept. channels: nền tảng sẽ đăng (tiktok, threads, facebook, zalo, youtube); TikTok/Threads có account_id (lấy từ socin_accounts) thì lúc lên lịch tạo bài nháp trên Socin, còn lại xuất gói file để người tự đăng. auto="ideas" đề xuất ý tưởng luôn, auto="script" viết luôn kịch bản từ ý tưởng đầu tiên. AI viết theo chế độ của S Creator (mặc định ưu tiên model trên máy).',
+      inputSchema: obj({ name: str('tên dự án'), concept: str('concept, chủ đề, thông điệp'), audience: str('đối tượng xem'), tone: str('giọng điệu'), channels: { type: 'array', description: 'kênh đăng', items: obj({ platform: str('nền tảng', { enum: ['tiktok', 'threads', 'facebook', 'zalo', 'youtube'] }), account_id: str('id tài khoản trên Socin (TikTok/Threads)'), account_name: str('tên tài khoản') }, ['platform']) }, auto: str('làm tiếp tự động', { enum: ['none', 'ideas', 'script'] }) }, ['name', 'concept']),
+      async run(a) {
+        const channels = (Array.isArray(a.channels) ? a.channels : []).slice(0, 8).map((c) => { const pl = String((c && c.platform) || ''); const acc = String((c && c.account_id) || ''); return { platform: pl, accountId: acc, accountName: String((c && c.account_name) || ''), adapter: acc && (pl === 'tiktok' || pl === 'threads') ? 'socin' : 'export' }; });
+        let p = (await hub('POST', '/api/cr/project/save', { name: a.name, concept: a.concept, audience: a.audience, tone: a.tone, channels })).project;
+        if (a.auto === 'ideas' || a.auto === 'script') p = (await hub('POST', '/api/cr/ai/ideas', { id: p.id }, CR_AI_MS)).project;
+        if (a.auto === 'script') p = (await hub('POST', '/api/cr/ai/script', { id: p.id, idea: 0 }, CR_AI_MS)).project;
+        return `Đã tạo dự án S Creator "${p.name}" (id ${p.id}).\n` + short(crBrief(p));
+      } },
+    { name: 'creator_ideas', title: 'S Creator: đề xuất ý tưởng', access: 'edit', plugin: 'shub', description: 'Cho AI đề xuất (lại) các ý tưởng nội dung cho dự án S Creator. Trả danh sách ý tưởng đánh số từ 0 để chọn ở creator_script.', inputSchema: obj({ id: str('mã dự án') }, ['id']),
+      async run({ id }) { return short(crBrief((await hub('POST', '/api/cr/ai/ideas', { id }, CR_AI_MS)).project)); } },
+    { name: 'creator_script', title: 'S Creator: viết kịch bản', access: 'edit', plugin: 'shub', description: 'Viết kịch bản video ngắn (5-7 cảnh) và caption, hashtag từng kênh từ một ý tưởng đã đề xuất. Viết lại sẽ xoá ảnh và video cũ của dự án.', inputSchema: obj({ id: str('mã dự án'), idea: { type: 'integer', description: 'số thứ tự ý tưởng, từ 0' } }, ['id', 'idea']),
+      async run({ id, idea }) { return short(crBrief((await hub('POST', '/api/cr/ai/script', { id, idea: Number(idea) }, CR_AI_MS)).project, true)); } },
+    { name: 'creator_render', title: 'S Creator: dựng video', access: 'edit', plugin: 'shub', description: 'Dựng video dọc 9:16 trên máy (ffmpeg): cảnh nào thiếu ảnh thì tự vẽ bằng công cụ trên máy (Draw Things nếu đã bật, không thì thẻ biểu tượng), giọng đọc CIT Voice Studio, chữ trên hình. Chạy nền vài phút; xem tiến độ bằng creator_project.', inputSchema: obj({ id: str('mã dự án'), voice: { type: 'boolean', description: 'có giọng đọc (mặc định có)' }, captions: { type: 'boolean', description: 'có chữ trên hình (mặc định có)' } }, ['id']),
+      async run({ id, voice, captions }) {
+        const st = (await hub('GET', '/api/cr/settings')).settings || {};
+        const src = st.imageApi && st.imageSource !== 'card' ? 'api' : 'card'; // chỉ dùng công cụ vẽ trên máy
+        const p = (await hub('POST', '/api/cr/video/render', { id, voice: voice !== false, captions: captions !== false, engine: 'ffmpeg', autoImages: true, imageSource: src }, 600000)).project;
+        return `Đang dựng video cho "${p.name}" (ảnh: ${src === 'api' ? 'Draw Things / server ảnh trên máy' : 'thẻ biểu tượng'}). Gọi creator_project với id ${p.id} để xem khi nào xong.`;
+      } },
+    { name: 'creator_schedule', title: 'S Creator: lên lịch đăng', access: 'files', plugin: 'shub', description: 'Lên lịch đăng cho dự án S Creator theo các kênh đã chọn. TikTok/Threads có tài khoản Socin: tới giờ tạo bài NHÁP trên Socin để người duyệt rồi Socin mới đăng; kênh khác (Facebook, Zalo, YouTube) xuất gói file (video + nội dung) để người tự bấm đăng. Không đăng thẳng.', inputSchema: obj({ id: str('mã dự án'), start_date: str('ngày bắt đầu YYYY-MM-DD'), hours: { type: 'array', items: { type: 'integer' }, description: 'giờ đăng trong ngày, 0-23' }, gap_minutes: { type: 'integer', description: 'cách nhau giữa các kênh (phút, 0-30)' } }, ['id', 'start_date', 'hours']),
+      async run(a) { return short(crBrief((await hub('POST', '/api/cr/schedule/plan', { id: a.id, startDate: a.start_date, hours: a.hours, gapMinutes: a.gap_minutes, auto: true })).project)); } },
     { name: 'list_plugins', title: 'Plugin và kết nối', access: 'read', plugin: 'shub', description: 'Plugin trong kho Socin, máy chủ MCP đã kết nối và trạng thái.', inputSchema: obj(), async run() { return short({ installed: mcp.list(), catalog: (await catalog()).plugins.map((p) => ({ id: p.id, name: p.name, kind: p.kind, needsSocin: p.needsSocin })) }); } },
     // ---- Socin (cần đăng nhập) ----
     { name: 'socin_me', title: 'Tài khoản Socin', access: 'read', plugin: 'socin', description: 'Tài khoản Socin đang đăng nhập (tên, doanh nghiệp) và AI của doanh nghiệp.', inputSchema: obj(), async run() { const [me, ai] = await Promise.all([socinOk('GET', '/api/integration/creator/me'), socinOk('GET', '/api/integration/creator/ai/info').catch(() => null)]); return short({ ...me, ai }); } },
@@ -175,9 +211,11 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   ];
   const BY = new Map(TOOLS.map((t) => [t.name, t]));
   /** Lệnh hiện cho model/MCP. withMcp: thêm lệnh của máy chủ MCP khác (chỉ dùng trong chat, không mở lại qua cổng MCP của S Hub). */
+  // Thư viện plugin (plugins.js): plugin tắt thì bỏ lệnh; plugin đang cất (lazy) thì lệnh có cờ lazy: không gửi sẵn cho model, gọi qua socin_find/socin_run.
+  let gate = null;
   async function allTools(withMcp, { includeOff = false } = {}) {
     const off = includeOff ? new Set() : libOff().tools;
-    const own = TOOLS.filter((t) => (t.plugin !== 'socin' || socinLink()) && !off.has(t.name) && (typeof t.when !== 'function' || t.when())).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, access: t.access, plugin: t.plugin, ...(t.noAlways ? { noAlways: true } : {}), ...(t.gateway === false ? { gateway: false } : {}) }));
+    const own = TOOLS.filter((t) => (t.plugin !== 'socin' || socinLink()) && !off.has(t.name) && (includeOff || !gate || !gate.disabled(t.name)) && (typeof t.when !== 'function' || t.when())).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, access: t.access, plugin: t.plugin, ...(t.noAlways ? { noAlways: true } : {}), ...(t.gateway === false ? { gateway: false } : {}), ...(t.root ? { root: true } : {}), ...(gate && gate.plugin(t.name) ? { lib: gate.plugin(t.name) } : {}), ...(gate && gate.lazy(t.name) ? { lazy: true } : {}) }));
     return withMcp ? [...own, ...(await mcp.allTools()).filter((t) => !off.has(t.name)).map((t) => ({ ...t, plugin: 'mcp:' + t.server }))] : own;
   }
   async function callTool(name, args, { confirmed, mode = 'edit', via = 'chat', ctx = {} } = {}) {
@@ -193,6 +231,8 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
       try { return await mcp.call(name, args); } catch (e) { return { text: e.message, isError: true }; }
     }
     if (!t || (t.plugin === 'socin' && !socinLink())) return { text: `Không có lệnh "${name}"${t ? ' (cần đăng nhập Socin)' : ''}`, isError: true };
+    if (gate && gate.disabled(name)) return { text: `Lệnh "${name}" thuộc plugin ${gate.plugin(name)} đang tắt ở Thư viện của Socin Studio.`, isError: true };
+    if (gate) gate.touch(name);
     if (!AI.allowedBy(mode, t.access)) return { text: `Quyền hiện tại chưa cho phép lệnh ${name}.`, isError: true };
     const d = AI.decide(t, policies());
     if (d === 'deny') return { text: `Người dùng đã chặn lệnh "${name}" (đổi ở bảng lệnh / trong khung chat).`, isError: true };
@@ -288,8 +328,8 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     return cur && typeof cur.brief === 'string' ? cur.brief : '';
   }
   /** Một lượt model trên máy (Ollama). onDelta: hỏi kiểu stream, báo từng đoạn chữ (trả lời chạy chữ dần). signal: người dùng bấm Dừng. */
-  async function llmChat(messages, tools, context, profile, onDelta, signal) {
-    const c = llmCfg();
+  async function llmChat(messages, tools, context, profile, onDelta, signal, model) {
+    const c = llmCfg(); if (model) c.model = AI.cleanLlmConfig({ model }).model; // model riêng cho một việc (vd S Creator viết kịch bản)
     try {
       await startOllama();
       const brief = await knowledgeBrief();
@@ -372,7 +412,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
 
   /** Hỏi model cho Flow và Agent (chạy ở server): AI Socin hoặc model trên máy theo pref (auto | socin | local).
    *  Trả { ok, content, engine } hoặc { ok:false, error, noModel }. */
-  async function ask({ messages, tools = [], context = '', pref = 'auto', profile = '' }) {
+  async function ask({ messages, tools = [], context = '', pref = 'auto', profile = '', model = '' }) {
     const p = pref === 'socin' || pref === 'local' ? pref : llmCfg().mode;
     let why = '';
     if (p !== 'local' && socinLink()) {
@@ -385,7 +425,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     } else if (p === 'socin') return { ok: false, noModel: true, error: 'Chưa đăng nhập Socin nên chưa dùng được AI Socin.' };
     if (p !== 'socin') {
       if ((await listModels()) === null && !ollamaBin()) return { ok: false, noModel: true, error: (why ? why + '. ' : '') + 'Chưa có model: đăng nhập Socin hoặc cài model trên máy (nút Model ở khung chat).' };
-      const r = await llmChat(messages, tools, context, profile === 'code' || profile === 'browser' ? profile : '');
+      const r = await llmChat(messages, tools, context, profile === 'code' || profile === 'browser' ? profile : '', undefined, undefined, model);
       return r.ok ? { ...r, engine: 'device' } : { ...r, noModel: true };
     }
     return { ok: false, error: why || 'Không hỏi được AI Socin' };
@@ -394,7 +434,11 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   function register(defs) { for (const d of defs) { if (BY.has(d.name)) continue; TOOLS.push(d); BY.set(d.name, d); } }
 
   // ---------- cổng MCP của S Hub (cho Claude, ChatGPT, Cursor...) ----------
-  const mcpCfg = () => { const c = rj(F.mcp, {}); return { enabled: c.enabled === true, token: typeof c.token === 'string' && c.token.length >= 24 ? c.token : '', mode: ['read', 'edit', 'full'].includes(c.mode) ? c.mode : 'edit' }; };
+  // toolset: all = mọi lệnh như trước; lean = lệnh lõi + plugin đang dùng (plugin khác qua socin_find/socin_run); compact = chỉ lệnh gốc (ít token nhất)
+  const TOOLSETS = ['all', 'lean', 'compact'];
+  const mcpCfg = () => { const c = rj(F.mcp, {}); return { enabled: c.enabled === true, token: typeof c.token === 'string' && c.token.length >= 24 ? c.token : '', mode: ['read', 'edit', 'full'].includes(c.mode) ? c.mode : 'edit', toolset: TOOLSETS.includes(c.toolset) ? c.toolset : 'all' }; };
+  const ROOT_TOOLS = new Set(['socin_find', 'socin_run', 'hub_status', 'knowledge_search']);
+  const inToolset = (d, set) => set === 'all' || (set === 'compact' ? ROOT_TOOLS.has(d.name) : !d.lazy);
   const saveMcp = (c) => wj(F.mcp, c, 0o600);
   const ensureToken = () => { const c = mcpCfg(); if (!c.token) { c.token = crypto.randomBytes(24).toString('base64url'); saveMcp(c); } return c; };
   const mcpLog = [];
@@ -409,12 +453,17 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     switch (msg.method) {
       case 'initialize': return reply({ protocolVersion: typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'socin-hub', title: 'Socin (S Hub)', version: '1.0.0' }, instructions: INSTRUCTIONS });
       case 'ping': return reply({});
-      case 'tools/list': return reply({ tools: mcpVisible((await allTools(false)).filter((d) => d.gateway !== false), c.mode).map((d) => ({ name: d.name, title: d.title, description: d.description, inputSchema: d.inputSchema, annotations: { readOnlyHint: d.access === 'read', destructiveHint: d.access === 'files' } })) });
+      case 'tools/list': return reply({ tools: mcpVisible((await allTools(false)).filter((d) => d.gateway !== false && inToolset(d, c.toolset)), c.mode).map((d) => ({ name: d.name, title: d.title, description: d.description, inputSchema: d.inputSchema, annotations: { readOnlyHint: d.access === 'read', destructiveHint: d.access === 'files' } })) });
       case 'tools/call': {
+        // socin_run: mở gói, kiểm tra quyền cổng theo lệnh bên trong, cắt kết quả dài
+        const w = AI.unwrapRun(String(msg.params?.name || ''), msg.params?.arguments);
+        if (w && (!w.name || w.name === 'socin_run')) return reply({ content: [{ type: 'text', text: 'Thiếu tên lệnh (lấy từ socin_find)' }], isError: true });
+        if (w) msg = { ...msg, params: { name: w.name, arguments: w.input } };
         const name = String(msg.params?.name || ''); const def = (await allTools(false)).find((d) => d.name === name && d.gateway !== false);
         if (!def || !mcpVisible([def], c.mode).length) return reply({ content: [{ type: 'text', text: `Không có lệnh "${name}" hoặc cổng MCP đang để quyền thấp hơn (đổi ở S Hub → Plugin → Cổng MCP).` }], isError: true });
         const r = await callTool(name, msg.params?.arguments || {}, { confirmed: true, mode: 'full', via: 'mcp' });
         mcpLog.unshift({ at: Date.now(), tool: name, ok: !r.isError }); mcpLog.length = Math.min(mcpLog.length, 20);
+        if (w) r.text = AI.capText(r.text, w.offset);
         return reply({ content: [{ type: 'text', text: r.text }, ...(r.image ? [{ type: 'image', mimeType: r.image.split(';')[0].slice(5), data: r.image.split(',')[1] }] : [])], isError: !!r.isError });
       }
       case 'resources/list': return reply({ resources: [] });
@@ -425,7 +474,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   const claudeDesktopPath = () => process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json') : process.platform === 'win32' ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json') : path.join(os.homedir(), '.config', 'Claude', 'claude_desktop_config.json');
   // Trong app desktop, process.execPath là tệp chạy Electron: cần ELECTRON_RUN_AS_NODE để chạy như Node, không mở cửa sổ app.
   const stdioEntry = () => ({ command: process.execPath, args: [path.join(ROOT, 'mcp-stdio.js')], env: { SHUB_WORKSPACE: WS, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) } });
-  const mcpPub = () => { const c = mcpCfg(); return { enabled: c.enabled, mode: c.mode, url: `http://127.0.0.1:${cfg.port}/mcp`, token: c.token, log: mcpLog.slice(0, 10), stdio: stdioEntry(), claudeDesktop: claudeDesktopPath(), cursor: { mcpServers: { socin: { url: `http://127.0.0.1:${cfg.port}/mcp`, headers: { Authorization: `Bearer ${c.token}` } } } } }; };
+  const mcpPub = () => { const c = mcpCfg(); return { enabled: c.enabled, mode: c.mode, toolset: c.toolset, url: `http://127.0.0.1:${cfg.port}/mcp`, token: c.token, log: mcpLog.slice(0, 10), stdio: stdioEntry(), claudeDesktop: claudeDesktopPath(), cursor: { mcpServers: { socin: { url: `http://127.0.0.1:${cfg.port}/mcp`, headers: { Authorization: `Bearer ${c.token}` } } } } }; };
   function addToClaudeDesktop() {
     const f = claudeDesktopPath(); let j = {};
     if (fs.existsSync(f)) { try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { bad('File cấu hình Claude Desktop đang lỗi JSON, sửa tay trước: ' + f); } fs.copyFileSync(f, f + '.bak-shub'); }
@@ -542,6 +591,11 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
       // cuộc trò chuyện + dự án
       if (r === 'chats' && !post) return json(res, 200, { chats: chats() }), true;
       if (r === 'chats' && post) { const b = await bigBody(req); wj(F.chats, AI.cleanChats(b.chats)); return json(res, 200, { ok: true }), true; }
+      // lưu từng cuộc trò chuyện vừa đổi (thay vì gửi cả kho mỗi lần gõ): chats = các cuộc thêm/sửa, remove = id cần xoá
+      if (r === 'chats/upsert' && post) {
+        const b = await bigBody(req); const put = AI.cleanChats(Array.isArray(b.chats) ? b.chats : []); const del = new Set([...(Array.isArray(b.remove) ? b.remove : []), ...put.map((c) => c.id)].map(String));
+        wj(F.chats, AI.cleanChats([...put, ...chats().filter((c) => !del.has(c.id))])); return json(res, 200, { ok: true }), true;
+      }
       if (r === 'projects' && !post) return json(res, 200, { projects: projects() }), true;
       if (r === 'projects' && post) { const b = await bigBody(req); if (handler.proj) handler.proj.saveFromBrowser(b.projects); else wj(F.projects, ProjCore.cleanProjects(b.projects)); return json(res, 200, { ok: true, projects: projects() }), true; }
       // model trên máy
@@ -563,6 +617,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
         const b = await body(req); const c = ensureToken();
         if (b.enabled !== undefined) c.enabled = !!b.enabled;
         if (['read', 'edit', 'full'].includes(b.mode)) c.mode = b.mode;
+        if (TOOLSETS.includes(b.toolset)) c.toolset = b.toolset;
         if (b.newToken) c.token = crypto.randomBytes(24).toString('base64url');
         saveMcp(c); return json(res, 200, mcpPub()), true;
       }
@@ -573,7 +628,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   handler.onListen = (port) => { try { wj(F.run, { url: `http://127.0.0.1:${port}/mcp`, pid: process.pid }, 0o600); } catch {} };
   /** Ngân sách ngữ cảnh dự án: model nhỏ trên máy (chế độ Trên máy, hoặc chưa đăng nhập Socin) thì gọn hơn. */
   handler.budget = () => (llmCfg().mode === 'local' || !socinLink() ? 'small' : 'large');
-  handler.callTool = callTool; handler.allTools = allTools; handler.policies = policies; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
+  handler.callTool = callTool; handler.allTools = allTools; handler.setGate = (g) => { gate = g; }; handler.policies = policies; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
   return handler;
 };
 module.exports.PLUGINS_OFFLINE = PLUGINS_OFFLINE;
