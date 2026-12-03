@@ -1,0 +1,21 @@
+{
+  "id": "sgame",
+  "name": "S Game",
+  "icon": "🎮",
+  "version": "1.0.0",
+  "category": "design",
+  "description": "Trạng thái dự án game và công cụ Game & 3D.",
+  "tools": [
+    "sgame_status"
+  ],
+  "skills": [],
+  "run": {
+    "lazy": true,
+    "idleMinutes": 10
+  },
+  "needs": [],
+  "permissions": [
+    "files"
+  ],
+  "ui": "/sgame.html"
+}

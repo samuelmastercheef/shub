@@ -211,9 +211,11 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   ];
   const BY = new Map(TOOLS.map((t) => [t.name, t]));
   /** Lệnh hiện cho model/MCP. withMcp: thêm lệnh của máy chủ MCP khác (chỉ dùng trong chat, không mở lại qua cổng MCP của S Hub). */
+  // Thư viện plugin (plugins.js): plugin tắt thì bỏ lệnh; plugin đang cất (lazy) thì lệnh có cờ lazy: không gửi sẵn cho model, gọi qua socin_find/socin_run.
+  let gate = null;
   async function allTools(withMcp, { includeOff = false } = {}) {
     const off = includeOff ? new Set() : libOff().tools;
-    const own = TOOLS.filter((t) => (t.plugin !== 'socin' || socinLink()) && !off.has(t.name) && (typeof t.when !== 'function' || t.when())).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, access: t.access, plugin: t.plugin, ...(t.noAlways ? { noAlways: true } : {}), ...(t.gateway === false ? { gateway: false } : {}) }));
+    const own = TOOLS.filter((t) => (t.plugin !== 'socin' || socinLink()) && !off.has(t.name) && (includeOff || !gate || !gate.disabled(t.name)) && (typeof t.when !== 'function' || t.when())).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, access: t.access, plugin: t.plugin, ...(t.noAlways ? { noAlways: true } : {}), ...(t.gateway === false ? { gateway: false } : {}), ...(t.root ? { root: true } : {}), ...(gate && gate.plugin(t.name) ? { lib: gate.plugin(t.name) } : {}), ...(gate && gate.lazy(t.name) ? { lazy: true } : {}) }));
     return withMcp ? [...own, ...(await mcp.allTools()).filter((t) => !off.has(t.name)).map((t) => ({ ...t, plugin: 'mcp:' + t.server }))] : own;
   }
   async function callTool(name, args, { confirmed, mode = 'edit', via = 'chat', ctx = {} } = {}) {
@@ -229,6 +231,8 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
       try { return await mcp.call(name, args); } catch (e) { return { text: e.message, isError: true }; }
     }
     if (!t || (t.plugin === 'socin' && !socinLink())) return { text: `Không có lệnh "${name}"${t ? ' (cần đăng nhập Socin)' : ''}`, isError: true };
+    if (gate && gate.disabled(name)) return { text: `Lệnh "${name}" thuộc plugin ${gate.plugin(name)} đang tắt ở Thư viện của Socin Studio.`, isError: true };
+    if (gate) gate.touch(name);
     if (!AI.allowedBy(mode, t.access)) return { text: `Quyền hiện tại chưa cho phép lệnh ${name}.`, isError: true };
     const d = AI.decide(t, policies());
     if (d === 'deny') return { text: `Người dùng đã chặn lệnh "${name}" (đổi ở bảng lệnh / trong khung chat).`, isError: true };
@@ -430,7 +434,11 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   function register(defs) { for (const d of defs) { if (BY.has(d.name)) continue; TOOLS.push(d); BY.set(d.name, d); } }
 
   // ---------- cổng MCP của S Hub (cho Claude, ChatGPT, Cursor...) ----------
-  const mcpCfg = () => { const c = rj(F.mcp, {}); return { enabled: c.enabled === true, token: typeof c.token === 'string' && c.token.length >= 24 ? c.token : '', mode: ['read', 'edit', 'full'].includes(c.mode) ? c.mode : 'edit' }; };
+  // toolset: all = mọi lệnh như trước; lean = lệnh lõi + plugin đang dùng (plugin khác qua socin_find/socin_run); compact = chỉ lệnh gốc (ít token nhất)
+  const TOOLSETS = ['all', 'lean', 'compact'];
+  const mcpCfg = () => { const c = rj(F.mcp, {}); return { enabled: c.enabled === true, token: typeof c.token === 'string' && c.token.length >= 24 ? c.token : '', mode: ['read', 'edit', 'full'].includes(c.mode) ? c.mode : 'edit', toolset: TOOLSETS.includes(c.toolset) ? c.toolset : 'all' }; };
+  const ROOT_TOOLS = new Set(['socin_find', 'socin_run', 'hub_status', 'knowledge_search']);
+  const inToolset = (d, set) => set === 'all' || (set === 'compact' ? ROOT_TOOLS.has(d.name) : !d.lazy);
   const saveMcp = (c) => wj(F.mcp, c, 0o600);
   const ensureToken = () => { const c = mcpCfg(); if (!c.token) { c.token = crypto.randomBytes(24).toString('base64url'); saveMcp(c); } return c; };
   const mcpLog = [];
@@ -445,12 +453,17 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     switch (msg.method) {
       case 'initialize': return reply({ protocolVersion: typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'socin-hub', title: 'Socin (S Hub)', version: '1.0.0' }, instructions: INSTRUCTIONS });
       case 'ping': return reply({});
-      case 'tools/list': return reply({ tools: mcpVisible((await allTools(false)).filter((d) => d.gateway !== false), c.mode).map((d) => ({ name: d.name, title: d.title, description: d.description, inputSchema: d.inputSchema, annotations: { readOnlyHint: d.access === 'read', destructiveHint: d.access === 'files' } })) });
+      case 'tools/list': return reply({ tools: mcpVisible((await allTools(false)).filter((d) => d.gateway !== false && inToolset(d, c.toolset)), c.mode).map((d) => ({ name: d.name, title: d.title, description: d.description, inputSchema: d.inputSchema, annotations: { readOnlyHint: d.access === 'read', destructiveHint: d.access === 'files' } })) });
       case 'tools/call': {
+        // socin_run: mở gói, kiểm tra quyền cổng theo lệnh bên trong, cắt kết quả dài
+        const w = AI.unwrapRun(String(msg.params?.name || ''), msg.params?.arguments);
+        if (w && (!w.name || w.name === 'socin_run')) return reply({ content: [{ type: 'text', text: 'Thiếu tên lệnh (lấy từ socin_find)' }], isError: true });
+        if (w) msg = { ...msg, params: { name: w.name, arguments: w.input } };
         const name = String(msg.params?.name || ''); const def = (await allTools(false)).find((d) => d.name === name && d.gateway !== false);
         if (!def || !mcpVisible([def], c.mode).length) return reply({ content: [{ type: 'text', text: `Không có lệnh "${name}" hoặc cổng MCP đang để quyền thấp hơn (đổi ở S Hub → Plugin → Cổng MCP).` }], isError: true });
         const r = await callTool(name, msg.params?.arguments || {}, { confirmed: true, mode: 'full', via: 'mcp' });
         mcpLog.unshift({ at: Date.now(), tool: name, ok: !r.isError }); mcpLog.length = Math.min(mcpLog.length, 20);
+        if (w) r.text = AI.capText(r.text, w.offset);
         return reply({ content: [{ type: 'text', text: r.text }, ...(r.image ? [{ type: 'image', mimeType: r.image.split(';')[0].slice(5), data: r.image.split(',')[1] }] : [])], isError: !!r.isError });
       }
       case 'resources/list': return reply({ resources: [] });
@@ -461,7 +474,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   const claudeDesktopPath = () => process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json') : process.platform === 'win32' ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json') : path.join(os.homedir(), '.config', 'Claude', 'claude_desktop_config.json');
   // Trong app desktop, process.execPath là tệp chạy Electron: cần ELECTRON_RUN_AS_NODE để chạy như Node, không mở cửa sổ app.
   const stdioEntry = () => ({ command: process.execPath, args: [path.join(ROOT, 'mcp-stdio.js')], env: { SHUB_WORKSPACE: WS, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) } });
-  const mcpPub = () => { const c = mcpCfg(); return { enabled: c.enabled, mode: c.mode, url: `http://127.0.0.1:${cfg.port}/mcp`, token: c.token, log: mcpLog.slice(0, 10), stdio: stdioEntry(), claudeDesktop: claudeDesktopPath(), cursor: { mcpServers: { socin: { url: `http://127.0.0.1:${cfg.port}/mcp`, headers: { Authorization: `Bearer ${c.token}` } } } } }; };
+  const mcpPub = () => { const c = mcpCfg(); return { enabled: c.enabled, mode: c.mode, toolset: c.toolset, url: `http://127.0.0.1:${cfg.port}/mcp`, token: c.token, log: mcpLog.slice(0, 10), stdio: stdioEntry(), claudeDesktop: claudeDesktopPath(), cursor: { mcpServers: { socin: { url: `http://127.0.0.1:${cfg.port}/mcp`, headers: { Authorization: `Bearer ${c.token}` } } } } }; };
   function addToClaudeDesktop() {
     const f = claudeDesktopPath(); let j = {};
     if (fs.existsSync(f)) { try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { bad('File cấu hình Claude Desktop đang lỗi JSON, sửa tay trước: ' + f); } fs.copyFileSync(f, f + '.bak-shub'); }
@@ -604,6 +617,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
         const b = await body(req); const c = ensureToken();
         if (b.enabled !== undefined) c.enabled = !!b.enabled;
         if (['read', 'edit', 'full'].includes(b.mode)) c.mode = b.mode;
+        if (TOOLSETS.includes(b.toolset)) c.toolset = b.toolset;
         if (b.newToken) c.token = crypto.randomBytes(24).toString('base64url');
         saveMcp(c); return json(res, 200, mcpPub()), true;
       }
@@ -614,7 +628,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   handler.onListen = (port) => { try { wj(F.run, { url: `http://127.0.0.1:${port}/mcp`, pid: process.pid }, 0o600); } catch {} };
   /** Ngân sách ngữ cảnh dự án: model nhỏ trên máy (chế độ Trên máy, hoặc chưa đăng nhập Socin) thì gọn hơn. */
   handler.budget = () => (llmCfg().mode === 'local' || !socinLink() ? 'small' : 'large');
-  handler.callTool = callTool; handler.allTools = allTools; handler.policies = policies; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
+  handler.callTool = callTool; handler.allTools = allTools; handler.setGate = (g) => { gate = g; }; handler.policies = policies; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
   return handler;
 };
 module.exports.PLUGINS_OFFLINE = PLUGINS_OFFLINE;

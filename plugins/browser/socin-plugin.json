@@ -1,0 +1,31 @@
+{
+  "id": "browser",
+  "name": "Trình duyệt Socin",
+  "icon": "🌐",
+  "version": "1.0.0",
+  "category": "system",
+  "description": "Tiện ích Socin trên Chrome/Edge: mở trang, đọc, điền, bấm, lấy dữ liệu.",
+  "tools": [
+    "browser_status",
+    "browser_task",
+    "browser_tabs",
+    "browser_open",
+    "browser_read",
+    "browser_extract",
+    "browser_click",
+    "browser_type",
+    "browser_fill"
+  ],
+  "skills": [],
+  "run": {
+    "lazy": true,
+    "idleMinutes": 10
+  },
+  "needs": [
+    "Tiện ích Socin trên Chrome/Edge"
+  ],
+  "permissions": [
+    "browser"
+  ],
+  "ui": "/browser.html"
+}

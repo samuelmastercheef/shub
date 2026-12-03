@@ -236,6 +236,22 @@ Quy tắc:
     return { messages: msgs, source: 'llm' };
   }
 
+  // ---------- Thư viện plugin: lệnh gọi qua socin_run ----------
+  // socin_run({name, arguments, offset}) gọi một lệnh trong thư viện (kể cả lệnh plugin chưa nạp vào danh sách của model).
+  // Nơi chạy lệnh (chat, luồng, máy trạm, cổng MCP) mở gói rồi xử lý như gọi thẳng lệnh đó: vẫn hỏi quyền theo lệnh bên trong.
+  const RUN_CAP = 4000;
+  function unwrapRun(name, input) {
+    if (name !== 'socin_run') return null;
+    const i = input && typeof input === 'object' ? input : {};
+    return { name: String(i.name || '').trim(), input: i.arguments && typeof i.arguments === 'object' && !Array.isArray(i.arguments) ? i.arguments : {}, offset: Math.max(0, Math.floor(Number(i.offset) || 0)) };
+  }
+  /** Cắt kết quả dài cho model (mặc định 4.000 ký tự), kèm cách đọc tiếp bằng offset. */
+  function capText(text, offset = 0, max = RUN_CAP) {
+    const t = String(text ?? ''); if (!offset && t.length <= max) return t;
+    const part = t.slice(offset, offset + max); const next = offset + part.length; const rest = t.length - next;
+    return part + (rest > 0 ? `\n…(còn ${rest} ký tự, gọi lại socin_run với offset ${next} để đọc tiếp)` : '');
+  }
+
   // ---------- Model trên máy (Ollama) ----------
   const LOCAL_MODELS = [
     { id: 'qwen3.5:4b', label: 'Qwen3.5 4B', sizeGb: 3.4, ramGb: 6, recommended: true, note: 'Đề xuất cho máy 16 GB: gọi lệnh tốt, hiểu tiếng Việt khá, đọc được ảnh.' },
@@ -428,6 +444,6 @@ Quy tắc:
     return parts.join('\n').slice(0, LIMITS.contextChars);
   }
 
-  return { LIMITS, SYSTEM, MODES, pickTools, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, POLICIES, canAlways, decide, cleanPolicies, cleanGrants, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn,
+  return { LIMITS, SYSTEM, MODES, pickTools, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, POLICIES, canAlways, decide, cleanPolicies, cleanGrants, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn, unwrapRun, capText, RUN_CAP,
     LOCAL_MODELS, DEFAULT_LOCAL_MODEL, OLLAMA_URL, LOCAL_NUM_CTX, cleanLlmConfig, localTools, toOllama, fromOllama, ollamaBody, ollamaStreamAcc, liveVisible, streamPost, cleanChats, cleanProjects, contextText };
 });

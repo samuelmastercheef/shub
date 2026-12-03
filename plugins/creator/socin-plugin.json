@@ -1,0 +1,28 @@
+{
+  "id": "creator",
+  "name": "S Creator",
+  "icon": "🎬",
+  "version": "1.0.0",
+  "category": "content",
+  "description": "Dự án video: ý tưởng, kịch bản, dựng, lên lịch đăng.",
+  "tools": [
+    "creator_projects",
+    "creator_project",
+    "creator_create",
+    "creator_ideas",
+    "creator_script",
+    "creator_render",
+    "creator_schedule"
+  ],
+  "skills": [],
+  "run": {
+    "lazy": true,
+    "idleMinutes": 10
+  },
+  "needs": [],
+  "permissions": [
+    "network",
+    "process"
+  ],
+  "ui": "/creator.html"
+}

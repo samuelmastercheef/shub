@@ -391,6 +391,8 @@ const stationHandle = require('./station')({ WS, cfg, json, body, ai: aiHandle, 
 const browserHandle = require('./socinbrowser')({ WS, json, body, ai: aiHandle });
 // Điều khiển ứng dụng máy tính qua agent-desktop (tuỳ chọn, mặc định tắt, mỗi thao tác hỏi người dùng)
 const desktopHandle = require('./socindesktop')({ WS, json, body, ai: aiHandle });
+// Thư viện plugin: plugins/<id>/socin-plugin.json; lệnh plugin cất trong thư viện, AI gọi khi cần (socin_find, socin_run)
+const pluginsHandle = require('./plugins')({ WS, ROOT, json, body, ai: aiHandle });
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   // Chặn truy cập từ trang web lạ / DNS rebinding: chỉ nhận Host và Origin là local
@@ -411,6 +413,7 @@ const server = http.createServer(async (req, res) => {
     if (await remoteHandle(req, res, u)) return;
     if (await sgameHandle(req, res, u)) return;
     if (await cotichHandle(req, res, u)) return;
+    if (await pluginsHandle(req, res, u)) return;
     if (await aiHandle(req, res, u)) return;
     if (await flowHandle(req, res, u)) return;
     if (await codeHandle(req, res, u)) return;

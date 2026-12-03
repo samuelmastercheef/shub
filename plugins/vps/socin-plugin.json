@@ -1,0 +1,30 @@
+{
+  "id": "vps",
+  "name": "S VPS",
+  "icon": "🖥",
+  "version": "1.0.0",
+  "category": "system",
+  "description": "Quản lý VPS: trạng thái, nhật ký, triển khai bản mới, sao lưu.",
+  "tools": [
+    "vps_servers",
+    "vps_status",
+    "vps_logs",
+    "vps_deploy",
+    "vps_backup"
+  ],
+  "skills": [
+    "Deploy và kiểm tra sau cập nhật"
+  ],
+  "run": {
+    "lazy": true,
+    "idleMinutes": 10
+  },
+  "needs": [
+    "Khoá SSH tới VPS (lưu ở máy)"
+  ],
+  "permissions": [
+    "network",
+    "ssh"
+  ],
+  "ui": "/vps.html"
+}

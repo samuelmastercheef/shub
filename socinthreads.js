@@ -57,7 +57,7 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
     try {
       if (th.flowRun) return await runFlowTarget(th);
       const tools = (await ai.allTools(true)).filter((t) => t.plugin !== 'thread' && AI.allowedBy(th.mode, t.access));
-      const apiTools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
+      const apiTools = tools.filter((t) => !t.lazy).map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
       const q = `${th.task}\n${AI.textOf(th.messages[th.messages.length - 1] || { content: [] })}`;
       const budget = ai.budget ? ai.budget() : 'large';
       const pc = proj && th.projectId ? (await proj.contextFor(th.projectId, q, { budget })).text : '';
@@ -69,7 +69,9 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
           return { ok: false, fallback: !!r.noModel, error: r.error };
         },
         localCtx: { toolNames: tools.map((t) => t.name), apps: [] },
-        runTool: async (name, input) => {
+        runTool: async function exec(name, input) {
+          const w = AI.unwrapRun(name, input);
+          if (w) { if (!w.name || w.name === 'socin_run') return { text: 'Thiếu tên lệnh (lấy từ socin_find)', isError: true }; const r = await exec(w.name, w.input); return { ...r, text: AI.capText(r.text, w.offset) }; }
           const def = tools.find((t) => t.name === name);
           if (!def) return { text: `Lệnh ${name} không có hoặc vượt quyền "${AI.MODES[th.mode]}" của luồng`, isError: true };
           if (AI.needsAsk(def.access)) {

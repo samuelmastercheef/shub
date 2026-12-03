@@ -91,7 +91,7 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
     const home = await req('/'); ok(home.s === 200 && /Socin Studio/.test(home.t) && /chat\.js/.test(home.t), 'trang chính là Socin Studio');
     ok((await req('/apps.html')).t.includes('CATS'), 'trang Ứng dụng (S Hub cũ) vẫn còn');
     let tools = (await req('/api/ai/tools')).j.tools.map((t) => t.name);
-    ok(tools.includes('hub_status') && tools.includes('open_app') && !tools.some((n) => n.startsWith('socin_')), 'sổ lệnh: lệnh S Hub có, lệnh Socin ẩn khi offline');
+    ok(tools.includes('hub_status') && tools.includes('open_app') && !tools.some((n) => n.startsWith('socin_') && n !== 'socin_find' && n !== 'socin_run'), 'sổ lệnh: lệnh S Hub có, lệnh Socin ẩn khi offline');
     ok(!tools.includes('xpub') && !tools.some((n) => /xpub|sweep/.test(n)), 'không có lệnh ví');
     const st = await req('/api/ai/call', { name: 'hub_status', input: {} });
     ok(!st.j.isError && /apps/.test(st.j.text), 'chạy lệnh hub_status');
