@@ -175,6 +175,17 @@ jobs:
           python -c "import sys; print('PY_PREFIX=' + sys.prefix)"
           echo "VENV=$VIRTUAL_ENV"
           pip --version
+  rs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: dtolnay/rust-toolchain@1.80.0
+        with: { components: 'rustfmt, clippy', targets: wasm32-unknown-unknown }
+      - run: echo "TC=$RUSTUP_TOOLCHAIN"
+  fl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: subosito/flutter-action@v2
+      - run: echo SHOULD_NOT_RUN_FLUTTER
 `;
 mkRepo('delta', { '.github/workflows/ci.yml': DELTA_WF, 'package.json': JSON.stringify({ name: 'delta', packageManager: 'pnpm@7.33.0' }), 'pnpm-lock.yaml': 'lockfileVersion: 5.4\n' });
 mkRepo('gamma', { '.socin-ci.yml': 'env:\n  G: gamma\nsteps:\n  - echo "socin-ci-file $G"\n  - name: Bước hai\n    run: echo buoc-hai\n' });
@@ -208,6 +219,7 @@ const api = http.createServer(async (q, r) => {
 // npx giả: ghi lại lệnh để biết Socin CI gọi đúng bản pnpm (không cần mạng)
 const FAKEBIN = path.join(T, 'fakebin'); fs.mkdirSync(FAKEBIN, { recursive: true });
 fs.writeFileSync(path.join(FAKEBIN, 'npx'), '#!/bin/sh\necho "FAKE_NPX $*"\n', { mode: 0o755 });
+fs.writeFileSync(path.join(FAKEBIN, 'rustup'), '#!/bin/sh\necho "FAKE_RUSTUP $*"\n', { mode: 0o755 });
 const P = PORT_4797;
 const req = (p, o) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o ? 'POST' : 'GET', headers: o ? { Origin: 'http://127.0.0.1:' + P } : {} }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, t: d, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o ? JSON.stringify(o) : undefined); });
 const waitRun = async (id, ms = 30000) => { let j; for (let i = 0; i < ms / 150; i++) { j = (await req('/api/ci/run?id=' + encodeURIComponent(id))).j; if (j.run && !['queued', 'running'].includes(j.run.state)) return j; await sleep(150); } return j; };
@@ -271,8 +283,11 @@ api.listen(0, async () => {
     // pnpm/action-setup + setup-python: máy thiếu đúng bản pnpm và Python chặn pip (PEP 668) vẫn chạy được
     x = (await req('/api/ci/run', { full: 'lucid/delta' })).j; j = await waitRun(x.id, 90000);
     ok(/FAKE_NPX --yes pnpm@7\.33\.0 install --frozen-lockfile/.test(j.log), 'pnpm khác bản/thiếu → gọi đúng pnpm@7.33.0 qua npx: ' + j.run.description);
-    ok(/PY_PREFIX=.*ci\/py\/lucid__delta/.test(j.log) && /VENV=.*lucid__delta/.test(j.log) && /pip \d/.test(j.log) && j.run.state === 'success', 'setup-python → môi trường Python riêng của repo, có python và pip');
+    ok(/PY_PREFIX=.*ci\/py\/lucid__delta/.test(j.log) && /VENV=.*lucid__delta/.test(j.log) && /pip \d/.test(j.log) && j.run.jobs.find((y) => y.name === 'py').state === 'success', 'setup-python → môi trường Python riêng của repo, có python và pip');
     ok(j.run.jobs.find((y) => y.name === 'py').steps[0].note.includes('máy chưa có bản này'), 'Python khác bản thì ghi rõ trong ghi chú');
+    ok(/FAKE_RUSTUP toolchain install 1\.80\.0 --profile minimal --no-self-update --component rustfmt --component clippy --target wasm32-unknown-unknown/.test(j.log) && /TC=1\.80\.0/.test(j.log), 'dtolnay/rust-toolchain → rustup cài đúng toolchain, component, target và dùng cho bước sau');
+    const fl = j.run.jobs.find((y) => y.name === 'fl');
+    ok(fl.state === 'failure' && /chưa cài Flutter/.test(fl.steps[0].note) && !/SHOULD_NOT_RUN_FLUTTER/.test(j.log), 'máy thiếu công cụ của setup-* → báo rõ, không chạy tiếp như đã xong');
     x = (await req('/api/ci/run', { full: 'lucid/gamma' })).j; j = await waitRun(x.id);
     ok(j.run.state === 'success' && /socin-ci-file gamma/.test(j.log) && /buoc-hai/.test(j.log) && j.run.source === '.socin-ci.yml', 'đọc lệnh từ .socin-ci.yml');
 

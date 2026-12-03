@@ -40,6 +40,8 @@ Theo thứ tự, gặp cái nào trước thì dùng:
    - `actions/checkout`, `setup-node/go…` coi như có sẵn (dùng công cụ cài trên máy).
    - `pnpm/action-setup` (hoặc repo có `pnpm-lock.yaml` / `packageManager: pnpm@…`): máy thiếu pnpm hoặc khác bản thì Socin CI gọi đúng bản qua `npx pnpm@<bản>`, không cần cài tay.
    - `actions/setup-python`: Socin CI tạo môi trường Python riêng cho từng repo (`~/TestHubWorkspace/ci/py/`), nên `python`, `pip install` chạy được cả khi Python của Homebrew chặn cài gói. Máy không có đúng bản Python thì dùng bản có sẵn và ghi chú trong nhật ký.
+   - `dtolnay/rust-toolchain` / `actions-rs/toolchain`: máy có rustup thì Socin CI cài đúng toolchain, `components`, `targets` workflow ghi. Máy chưa cài Rust thì bước này báo đỏ kèm lệnh cài (`curl https://sh.rustup.rs -sSf | sh -s -- -y`), không để tới bước `cargo` mới lỗi "command not found". `~/.cargo/bin` luôn có trong PATH.
+   - `setup-go/java/dotnet`, Bun, Flutter, Ruby, Deno, uv: dùng bản cài sẵn trên máy; máy chưa có thì báo rõ thiếu gì.
    - Action khác (cache, upload-artifact, docker…) bỏ qua, ghi rõ trong nhật ký.
    - Job `runs-on: windows-*` bỏ qua trên Mac. Lệnh `apt-get` bỏ qua trên Mac (cài sẵn bằng Homebrew).
    - Job cho runner tự host khác máy (vd `runs-on: [self-hosted, linux]` khi máy là Mac) bỏ qua. Job `ubuntu-*` vẫn chạy thử trên Mac.

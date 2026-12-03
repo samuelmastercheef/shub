@@ -332,7 +332,7 @@ module.exports = function init({ WS, cfg, json, body }) {
 
   // ---------- Chạy ----------
   const SKIP_ACTIONS = /^(actions\/(cache|upload-artifact|download-artifact|github-script|labeler|stale|configure-pages|upload-pages-artifact|deploy-pages)|docker\/|softprops\/|peaceiris\/|codecov\/|github\/codeql-action)/i;
-  const SETUP_ACTIONS = /^(actions\/setup-(node|python|go|java|dotnet)|pnpm\/action-setup|oven-sh\/setup-bun|subosito\/flutter-action|dtolnay\/rust-toolchain|ruby\/setup-ruby|denoland\/setup-deno|astral-sh\/setup-uv)/i;
+  const SETUP_ACTIONS = /^(actions\/setup-(node|python|go|java|dotnet)|pnpm\/action-setup|oven-sh\/setup-bun|subosito\/flutter-action|dtolnay\/rust-toolchain|actions-rs\/toolchain|ruby\/setup-ruby|denoland\/setup-deno|astral-sh\/setup-uv)/i;
   // bước phát hành/triển khai: mặc định không chạy (CI chỉ kiểm tra), bật riêng từng repo bằng "Cho chạy bước phát hành"
   const PUBLISH_NAME = /(release|publish|deploy|phát hành|triển khai|đăng lên|upload|tải lên|push image|đẩy lên)/i;
   const PUBLISH_RUN = /(\bgh\s+release\b|\bnpm\s+publish\b|\byarn\s+(npm\s+)?publish\b|\bpnpm\s+publish\b|\bdocker\s+push\b|\bgit\s+push\b|\btwine\s+upload\b|\bcargo\s+publish\b|\bfastlane\b|\baltool\b|\bnotarytool\s+submit\b|\bvercel\b.*--prod|\bnetlify\s+deploy\b|\bwrangler\s+(deploy|publish)\b|\bfirebase\s+deploy\b|\bflyctl\s+deploy\b|\bgsutil\s+(cp|rsync)\b|\baws\s+s3\s+(cp|sync)\b|\brsync\b.*@|\bscp\b|\bssh\s+\S+@|uploads\.github\.com|\/releases\b)/i;
@@ -359,7 +359,8 @@ module.exports = function init({ WS, cfg, json, body }) {
   }
 
   // ---------- Công cụ thay cho actions/setup-* (máy GitHub có sẵn, máy mình phải tự lo) ----------
-  const COMMON_BIN = PLATFORM === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : PLATFORM === 'linux' ? ['/usr/local/bin'] : [];
+  // ~/.cargo/bin: rustup cài cargo ở đây, nhưng Socin Studio mở từ Dock không đọc .zshrc nên PATH thường thiếu
+  const COMMON_BIN = [...(PLATFORM === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : PLATFORM === 'linux' ? ['/usr/local/bin'] : []), path.join(os.homedir(), '.cargo', 'bin')];
   const pathWith = (extra) => [...extra, process.env.PATH || '', ...COMMON_BIN].filter(Boolean).join(path.delimiter);
   const whichIn = (bin, extra) => { const r = spawnSync('sh', ['-c', `command -v ${bin}`], { encoding: 'utf8', env: { ...process.env, PATH: pathWith(extra) } }); return r.status === 0 ? r.stdout.trim().split('\n')[0] : ''; };
   const verOf = (bin, extra) => { const r = spawnSync(bin, ['--version'], { encoding: 'utf8', env: { ...process.env, PATH: pathWith(extra) }, timeout: 20000 }); return r.status === 0 ? (String(r.stdout || r.stderr).match(/\d+\.\d+(\.\d+)?/) || [''])[0] : ''; };
@@ -381,6 +382,32 @@ module.exports = function init({ WS, cfg, json, body }) {
     log(`[Socin CI] pnpm ${have ? have + ' khác bản' : 'chưa cài'} → dùng ${spec} qua npx\n`);
     return `dùng ${spec} (qua npx)${have ? `, máy có ${have}` : ''}`;
   }
+  // Rust (dtolnay/rust-toolchain, actions-rs/toolchain): có rustup thì cài đúng toolchain + component + target; không có Rust thì báo lỗi rõ, không coi là xong.
+  const listOf = (v) => String(v || '').split(/[\s,]+/).map((x) => x.trim()).filter((x) => /^[\w.+-]+$/.test(x));
+  function ensureRust(u, w, extra, dynEnv, log) {
+    const ref = (String(u).split('@')[1] || '').trim();
+    let tc = String(w.toolchain || '').trim() || (/^(stable|beta|nightly|\d+\.\d+(\.\d+)?|nightly-\d{4}-\d{2}-\d{2})$/.test(ref) ? ref : 'stable');
+    if (!/^[\w.+-]+$/.test(tc)) tc = 'stable';
+    const comps = listOf(w.components); const targets = listOf(w.targets || w.target);
+    const rustup = whichIn('rustup', extra);
+    if (rustup) {
+      const args = ['toolchain', 'install', tc, '--profile', 'minimal', '--no-self-update', ...comps.flatMap((c) => ['--component', c]), ...targets.flatMap((t) => ['--target', t])];
+      log(`[Socin CI] rustup ${args.join(' ')}\n`);
+      const r = spawnSync(rustup, args, { encoding: 'utf8', env: { ...process.env, PATH: pathWith(extra) }, timeout: 15 * 60000 });
+      log(String(r.stdout || '') + String(r.stderr || ''));
+      if (r.status !== 0) throw new Error(`rustup không cài được toolchain ${tc}`);
+      dynEnv.RUSTUP_TOOLCHAIN = tc;
+      return `Rust ${tc} qua rustup${comps.length ? ', ' + comps.join(', ') : ''}${targets.length ? ', target ' + targets.join(', ') : ''}`;
+    }
+    if (whichIn('cargo', extra)) {
+      const miss = comps.filter((c) => (c === 'rustfmt' || c === 'clippy') && spawnSync('cargo', [c === 'rustfmt' ? 'fmt' : 'clippy', '--version'], { env: { ...process.env, PATH: pathWith(extra) } }).status !== 0);
+      if (miss.length) throw new Error(`Máy có cargo nhưng thiếu ${miss.join(', ')} (không có rustup để cài thêm). Cài Rust bằng rustup: curl https://sh.rustup.rs -sSf | sh -s -- -y`);
+      return `Rust có sẵn trên máy (${verOf('cargo', extra) || 'cargo'}), không có rustup nên không đổi toolchain`;
+    }
+    throw new Error('Máy chưa cài Rust (không có cargo, rustup). Cài một lần trong Terminal: curl https://sh.rustup.rs -sSf | sh -s -- -y rồi chạy lại.');
+  }
+  // setup-* khác: máy GitHub tự cài, máy mình phải có sẵn. Không có thì báo rõ thay vì để bước sau lỗi "command not found".
+  const SETUP_BIN = [[/setup-go/i, 'go', 'Go'], [/setup-java/i, 'java', 'Java'], [/setup-dotnet/i, 'dotnet', '.NET'], [/setup-bun/i, 'bun', 'Bun'], [/flutter-action/i, 'flutter', 'Flutter'], [/setup-ruby/i, 'ruby', 'Ruby'], [/setup-deno/i, 'deno', 'Deno'], [/setup-uv/i, 'uv', 'uv']];
   // Python: tạo môi trường ảo riêng cho repo (như setup-python), để "python", "pip install" chạy được cả khi Python của Homebrew chặn cài gói (PEP 668)
   function ensurePython(full, dir, want, extra, dynEnv, log) {
     let w = String(want || '').trim();
@@ -495,6 +522,8 @@ module.exports = function init({ WS, cfg, json, body }) {
             try {
               if (/pnpm\/action-setup/i.test(u)) note = ensurePnpm(dir, evalStr(w.version, ctx), toolDir, extraPath, log) || note;
               else if (/setup-python/i.test(u)) note = ensurePython(r.full, dir, evalStr(w['python-version'], ctx), extraPath, dynEnv, log);
+              else if (/rust-toolchain|actions-rs\/toolchain/i.test(u)) note = ensureRust(u, Object.fromEntries(Object.entries(w).map(([k, v]) => [k, evalStr(v, ctx)])), extraPath, dynEnv, log);
+              else { const sb = SETUP_BIN.find(([re]) => re.test(u)); if (sb && !whichIn(sb[1], extraPath)) throw new Error(`Máy chưa cài ${sb[2]} (không có lệnh ${sb[1]}). Cài trên máy rồi chạy lại.`); }
             } catch (e) { log(`[Socin CI] ✗ ${sname}: ${e.message}\n`); stepDone('failure', e.message); jobStatus = 'failure'; failedAt = failedAt || sname; continue; }
             if (/setup-node/i.test(u)) { const want = String((st.with || {})['node-version'] || ''); const have = spawnSync('node', ['-v'], { encoding: 'utf8' }).stdout.trim(); note = `Node trên máy ${have || 'chưa có'}${want ? `, workflow muốn ${want}` : ''}`; if (want && have && !have.replace(/^v/, '').startsWith(String(want).replace(/\.x$/, '').split('.')[0] + '.')) note += ' (khác bản, có thể lệch kết quả)'; }
             log(`[Socin CI] ▸ ${sname}: ${note}\n`); stepDone('success', note); continue;
