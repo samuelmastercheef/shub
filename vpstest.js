@@ -2,7 +2,7 @@ const PORT = require('./testport.js'); const PORT_4798 = PORT();
 // Tự kiểm tra S VPS: dùng shim ssh chạy bash cục bộ (HOME giả) làm "VPS".
 const { execSync, spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vt-'));
+const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'vt-'));
 const fakeHome = path.join(tmp, 'home'); fs.mkdirSync(fakeHome);
 const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin);
 fs.writeFileSync(path.join(bin, 'ssh'), `#!/bin/bash\nexport HOME=${fakeHome}\nlast="\${@: -1}"\nif [ "$last" = "bash -s" ]; then exec bash -s; else exec bash -c "$last"; fi\n`, { mode: 0o755 });

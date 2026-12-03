@@ -42,7 +42,7 @@ case "$DB_MODE" in
   custom) mkdir -p "$X/db"; echo "  + dump tùy chỉnh"; bash -c "$DB_CMD" 2>/dev/null | gzip > "$X/db/custom.sql.gz" || echo "  ! lệnh dump lỗi";;
 esac
 if [ -n "$BK_VOLUMES" ]; then mkdir -p "$X/vol"; for v in $BK_VOLUMES; do echo "  + docker volume $v"; DK run --rm -v "$v":/v:ro -v "$X/vol":/out alpine tar -czf "/out/$v.tar.gz" -C /v . 2>&1 | tail -n 2; done; fi
-{ echo "time=$(date -Is)"; echo "host=$(hostname)"; echo "label=$LABEL"
+{ echo "time=$(date +%Y-%m-%dT%H:%M:%S%z)"; echo "host=$(hostname)"; echo "label=$LABEL"
   while IFS= read -r d; do [ -z "$d" ] && continue; d="\${d/#\\~/$HOME}"; [ -d "$d/.git" ] && echo "commit $d $(git -C "$d" log -1 --pretty='%h %s' 2>/dev/null)"; done <<< "$BK_GITDIRS"; } > "$X/MANIFEST.txt"
 [ \${#EXIST[@]} -eq 0 ] && [ ! -d "$X/db" ] && [ ! -d "$X/vol" ] && bkfail "không có gì để backup: hãy điền thư mục cần backup hoặc thêm dự án"
 tar -czf "$BDIR/$NAME.part" "\${EXC[@]}" -C / "\${EXIST[@]}" -C "$S" __shub__ 2>/tmp/shub-tar.err || { tail -n 3 /tmp/shub-tar.err; bkfail "tar lỗi"; }
@@ -50,7 +50,7 @@ tar -tzf "$BDIR/$NAME.part" >/dev/null 2>&1 || bkfail "file backup không đọc
 mv "$BDIR/$NAME.part" "$BDIR/$NAME"
 ( cd "$BDIR" && sha256sum "$NAME" > "$NAME.sha256" )
 COMMITS=$(grep '^commit ' "$X/MANIFEST.txt" | awk '{n=split($2,a,"/"); printf "%s@%s,", a[n], $3}' | sed 's/,$//')
-printf '%s\\t%s\\t%s\\n' "$(date -Is)" "$LABEL" "$COMMITS" > "$BDIR/$NAME.meta"
+printf '%s\\t%s\\t%s\\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$LABEL" "$COMMITS" > "$BDIR/$NAME.meta"
 [ "$PIN" = "1" ] && touch "$BDIR/$NAME.pin"
 SZ=$(du -h "$BDIR/$NAME" | cut -f1)
 echo "✅ Backup xong: $NAME ($SZ), đã kiểm tra đọc được"
