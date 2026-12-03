@@ -114,8 +114,9 @@ module.exports = function init({ WS, cfg, json, body }) {
     // t: { full, acct, kind: 'branch'|'pr', ref, pr, title, base, sha, before, fork }
     const key = t.kind === 'pr' ? 'pr/' + t.pr : 'branch/' + t.ref;
     if (trigger === 'poll') {
-      // cùng commit đã/đang chạy (nhánh và PR trùng commit) thì thôi
-      const dup = [...runs.values()].some((r) => r.full === t.full && r.sha === t.sha && r.state !== 'cancelled');
+      // cùng commit đã/đang chạy (nhánh và PR trùng commit) thì thôi. Lượt bị bỏ qua (workflow không chạy cho nhánh đó) hay lỗi kéo mã thì không tính:
+      // vd commit đẩy lên nhánh phụ trước (bỏ qua), rồi gộp fast-forward vào main cùng commit → main vẫn phải chạy.
+      const dup = [...runs.values()].some((r) => r.full === t.full && r.sha === t.sha && !['cancelled', 'skipped', 'error'].includes(r.state));
       if (dup) return null;
     }
     // commit mới thay commit cũ cùng nhánh/PR: bỏ lượt đang chờ, dừng lượt đang chạy

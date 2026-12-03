@@ -209,6 +209,7 @@ const api = http.createServer(async (q, r) => {
   if (p === '/user') return send(200, { login: 'lucid' });
   if (p === '/user/repos') return send(200, Object.entries(R).map(([n, x]) => ({ full_name: 'lucid/' + n, private: n !== 'gamma', fork: false, archived: !!x.archived, default_branch: x.branch, pushed_at: x.pushed, html_url: 'https://github.com/lucid/' + n })));
   if ((m = p.match(/^\/repos\/lucid\/(\w+)\/git\/ref\/heads\/(.+)$/))) { try { return send(200, { object: { sha: head(m[1], decodeURIComponent(m[2])) } }); } catch { return send(404, { message: 'Not Found' }); } }
+  if ((m = p.match(/^\/repos\/lucid\/(\w+)\/branches$/))) { const out = sh(`git for-each-ref --format='%(refname:short) %(objectname)' refs/heads`, path.join(GIT, 'lucid', m[1] + '.git')).split('\n').filter(Boolean).map((l) => { const [name, sha] = l.split(' '); return { name, commit: { sha } }; }); return send(200, out); }
   if ((m = p.match(/^\/repos\/lucid\/(\w+)\/pulls$/))) return send(200, pulls[m[1]] || []);
   if ((m = p.match(/^\/repos\/lucid\/(\w+)\/pulls\/(\d+)$/))) { const x = (pulls[m[1]] || []).find((y) => y.number === Number(m[2])); return x ? send(200, x) : send(404, { message: 'Not Found' }); }
   if ((m = p.match(/^\/repos\/lucid\/(\w+)\/statuses\/(\w+)$/)) && q.method === 'POST') { statuses.push({ repo: m[1], sha: m[2], ...JSON.parse(b) }); return send(201, { ok: 1 }); }
@@ -327,6 +328,16 @@ api.listen(0, async () => {
     other.kill(); await sleep(200);
     x = (await req('/api/ci/run', { full: 'lucid/beta' })).j; j = await waitRun(x.id);
     ok(j.run.state === 'success' && !fs.existsSync(path.join(WS, 'ci', 'repos', 'lucid__beta.socinci-lock')), 'khoá của tiến trình đã tắt được bỏ qua, chạy xong thì nhả khoá');
+
+    // commit lên nhánh phụ (workflow chỉ chạy cho main → bỏ qua), rồi gộp fast-forward vào main cùng commit → main vẫn chạy
+    await req('/api/ci/settings', { allBranches: true });
+    const shaF = commit('alpha', { 'ff.txt': 'ff' }, 'nhanh phu', 'feat/ff'); R.alpha.pushed = now();
+    pl = (await req('/api/ci/poll', {})).j; ok(pl.queued.length === 1, 'bật mọi nhánh: commit nhánh phụ xếp lượt');
+    j = await waitRun(pl.queued[0]); ok(j.run.state === 'skipped', 'workflow chỉ cho main → lượt nhánh phụ bị bỏ qua: ' + j.run.state);
+    sh(`git update-ref refs/heads/main ${shaF}`, path.join(GIT, 'lucid', 'alpha.git')); R.alpha.pushed = now();
+    pl = (await req('/api/ci/poll', {})).j; ok(pl.queued.length === 1, 'gộp fast-forward vào main (cùng commit) → main vẫn được chạy');
+    if (pl.queued.length) { j = await waitRun(pl.queued[0]); ok(j.run.ref === 'main' && j.run.state === 'success' && statuses.filter((x) => x.sha === shaF).pop().state === 'success', 'lượt main đạt, báo success lên commit: ' + j.run.state); }
+    await req('/api/ci/settings', { allBranches: false });
 
     // khoá: file 600, API không trả giá trị
     const secF = path.join(WS, 'ci', 'secrets.json');
