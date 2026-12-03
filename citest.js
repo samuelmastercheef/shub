@@ -157,11 +157,30 @@ jobs:
 `;
 mkRepo('alpha', { '.github/workflows/ci.yml': WF, '.github/workflows/release.yml': RELEASE, 'README.md': 'a' });
 mkRepo('beta', { 'package.json': JSON.stringify({ name: 'beta', scripts: { test: 'echo chay-test-beta && exit 3' } }) });
+const DELTA_WF = `on: [push]
+jobs:
+  ts:
+    runs-on: macos-latest
+    steps:
+      - uses: pnpm/action-setup@v4
+        with: { version: 7.33.0 }
+      - run: pnpm install --frozen-lockfile
+  py:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.99' }
+      - run: |
+          python -c "import sys; print('PY_PREFIX=' + sys.prefix)"
+          echo "VENV=$VIRTUAL_ENV"
+          pip --version
+`;
+mkRepo('delta', { '.github/workflows/ci.yml': DELTA_WF, 'package.json': JSON.stringify({ name: 'delta', packageManager: 'pnpm@7.33.0' }), 'pnpm-lock.yaml': 'lockfileVersion: 5.4\n' });
 mkRepo('gamma', { '.socin-ci.yml': 'env:\n  G: gamma\nsteps:\n  - echo "socin-ci-file $G"\n  - name: Bước hai\n    run: echo buoc-hai\n' });
 
 // ---------- GitHub API giả ----------
 const now = () => new Date().toISOString();
-const R = { alpha: { pushed: now(), branch: 'main' }, beta: { pushed: now(), branch: 'main' }, gamma: { pushed: now(), branch: 'main' }, old: { pushed: now(), branch: 'main', archived: true } };
+const R = { alpha: { pushed: now(), branch: 'main' }, beta: { pushed: now(), branch: 'main' }, gamma: { pushed: now(), branch: 'main' }, delta: { pushed: now(), branch: 'main' }, old: { pushed: now(), branch: 'main', archived: true } };
 const pulls = { alpha: [] }; const statuses = []; let hits = 0, notModified = 0, authBad = 0;
 const head = (name, br) => sh(`git rev-parse refs/heads/${br}`, path.join(GIT, 'lucid', name + '.git'));
 const api = http.createServer(async (q, r) => {
@@ -185,20 +204,23 @@ const api = http.createServer(async (q, r) => {
   send(404, { message: 'Not Found ' + p });
 });
 
+// npx giả: ghi lại lệnh để biết Socin CI gọi đúng bản pnpm (không cần mạng)
+const FAKEBIN = path.join(T, 'fakebin'); fs.mkdirSync(FAKEBIN, { recursive: true });
+fs.writeFileSync(path.join(FAKEBIN, 'npx'), '#!/bin/sh\necho "FAKE_NPX $*"\n', { mode: 0o755 });
 const P = 4797;
 const req = (p, o) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o ? 'POST' : 'GET', headers: o ? { Origin: 'http://127.0.0.1:' + P } : {} }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, t: d, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o ? JSON.stringify(o) : undefined); });
 const waitRun = async (id, ms = 30000) => { let j; for (let i = 0; i < ms / 150; i++) { j = (await req('/api/ci/run?id=' + encodeURIComponent(id))).j; if (j.run && !['queued', 'running'].includes(j.run.state)) return j; await sleep(150); } return j; };
 
 api.listen(0, async () => {
   fs.writeFileSync(path.join(T, 'c.json'), JSON.stringify({ port: P, workspace: WS }));
-  const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, SHUB_CONFIG: path.join(T, 'c.json'), SHUB_NO_TIMER: '1', SHUB_NO_SGAME_BOOT: '1', SHUB_GH_API: 'http://127.0.0.1:' + api.address().port, SHUB_CI_GIT_BASE: 'file://' + GIT, SHUB_CI_PLATFORM: 'darwin', SHUB_CI_NO_GH_CLI: '1', GITHUB_TOKEN: TOKEN }, stdio: ['ignore', 'ignore', 'inherit'] });
+  const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, SHUB_CONFIG: path.join(T, 'c.json'), SHUB_NO_TIMER: '1', SHUB_NO_SGAME_BOOT: '1', SHUB_GH_API: 'http://127.0.0.1:' + api.address().port, SHUB_CI_GIT_BASE: 'file://' + GIT, SHUB_CI_PLATFORM: 'darwin', PATH: FAKEBIN + ':' + process.env.PATH, SHUB_CI_NO_GH_CLI: '1', GITHUB_TOKEN: TOKEN }, stdio: ['ignore', 'ignore', 'inherit'] });
   await sleep(1000);
   try {
     ok((await req('/api/apps')).j.apps.some((a) => a.id === 'ci' && a.type === 'internal'), 'Socin CI có trong danh sách công cụ');
     ok((await req('/ci.html')).s === 200, 'trang ci.html mở được');
     let st = (await req('/api/ci/status')).j;
     ok(st.hasToken && st.accounts[0].login === 'lucid' && !st.enabled, 'một token chung, đọc được tài khoản, mặc định đang tắt');
-    ok(st.repos.length === 4 && st.repos.find((x) => x.full === 'lucid/old').on === false && st.repos.filter((x) => x.on).length === 3, 'thấy mọi repo của tài khoản, repo lưu trữ mặc định không theo dõi');
+    ok(st.repos.length === 5 && st.repos.find((x) => x.full === 'lucid/old').on === false && st.repos.filter((x) => x.on).length === 4, 'thấy mọi repo của tài khoản, repo lưu trữ mặc định không theo dõi');
     ok((await req('/api/ci/settings', { enabled: true })).s === 200, 'bật theo dõi');
     let pl = (await req('/api/ci/poll', {})).j;
     ok(pl.ok && pl.queued.length === 0, 'lần hỏi đầu chỉ ghi mốc, không chạy lại commit cũ: ' + (pl.error || ''));
@@ -245,6 +267,11 @@ api.listen(0, async () => {
 
     // gamma: .socin-ci.yml
     x = (await req('/api/ci/run', { full: 'gamma' })).j; ok(x.error && /Tên repo/.test(x.error), 'tên repo sai dạng bị chặn');
+    // pnpm/action-setup + setup-python: máy thiếu đúng bản pnpm và Python chặn pip (PEP 668) vẫn chạy được
+    x = (await req('/api/ci/run', { full: 'lucid/delta' })).j; j = await waitRun(x.id, 90000);
+    ok(/FAKE_NPX --yes pnpm@7\.33\.0 install --frozen-lockfile/.test(j.log), 'pnpm khác bản/thiếu → gọi đúng pnpm@7.33.0 qua npx: ' + j.run.description);
+    ok(/PY_PREFIX=.*ci\/py\/lucid__delta/.test(j.log) && /VENV=.*lucid__delta/.test(j.log) && /pip \d/.test(j.log) && j.run.state === 'success', 'setup-python → môi trường Python riêng của repo, có python và pip');
+    ok(j.run.jobs.find((y) => y.name === 'py').steps[0].note.includes('máy chưa có bản này'), 'Python khác bản thì ghi rõ trong ghi chú');
     x = (await req('/api/ci/run', { full: 'lucid/gamma' })).j; j = await waitRun(x.id);
     ok(j.run.state === 'success' && /socin-ci-file gamma/.test(j.log) && /buoc-hai/.test(j.log) && j.run.source === '.socin-ci.yml', 'đọc lệnh từ .socin-ci.yml');
 

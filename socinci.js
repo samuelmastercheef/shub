@@ -315,6 +315,54 @@ module.exports = function init({ WS, cfg, json, body }) {
     return STATUS_FN.test(e) ? v : v && implicitOk;
   }
 
+  // ---------- Công cụ thay cho actions/setup-* (máy GitHub có sẵn, máy mình phải tự lo) ----------
+  const COMMON_BIN = PLATFORM === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : PLATFORM === 'linux' ? ['/usr/local/bin'] : [];
+  const pathWith = (extra) => [...extra, process.env.PATH || '', ...COMMON_BIN].filter(Boolean).join(path.delimiter);
+  const whichIn = (bin, extra) => { const r = spawnSync('sh', ['-c', `command -v ${bin}`], { encoding: 'utf8', env: { ...process.env, PATH: pathWith(extra) } }); return r.status === 0 ? r.stdout.trim().split('\n')[0] : ''; };
+  const verOf = (bin, extra) => { const r = spawnSync(bin, ['--version'], { encoding: 'utf8', env: { ...process.env, PATH: pathWith(extra) }, timeout: 20000 }); return r.status === 0 ? (String(r.stdout || r.stderr).match(/\d+\.\d+(\.\d+)?/) || [''])[0] : ''; };
+  // pnpm: dùng bản workflow/packageManager yêu cầu. Thiếu hoặc khác bản thì tạo lệnh "pnpm" gọi đúng bản qua npx (npm có sẵn cùng Node).
+  function ensurePnpm(dir, want, toolDir, extra, log) {
+    let ver = String(want || '').trim();
+    if (!ver) { try { const pm = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).packageManager || ''; const m = String(pm).match(/^pnpm@(\d[^+\s]*)/); if (m) ver = m[1]; } catch {} }
+    const usesPnpm = ver || fs.existsSync(path.join(dir, 'pnpm-lock.yaml'));
+    if (!usesPnpm) return '';
+    const have = whichIn('pnpm', extra) ? verOf('pnpm', extra) : '';
+    const major = (v) => String(v).replace(/^[^\d]*/, '').split('.')[0];
+    if (have && (!ver || major(have) === major(ver))) return `pnpm ${have} có sẵn trên máy`;
+    if (!whichIn('npx', extra)) throw new Error('Máy chưa có Node/npm nên không dựng được pnpm');
+    fs.mkdirSync(toolDir, { recursive: true });
+    const spec = 'pnpm@' + (ver || '10');
+    fs.writeFileSync(path.join(toolDir, 'pnpm'), `#!/bin/sh\nexec npx --yes ${spec} "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(toolDir, 'pnpx'), `#!/bin/sh\nexec npx --yes ${spec} dlx "$@"\n`, { mode: 0o755 });
+    if (!extra.includes(toolDir)) extra.unshift(toolDir);
+    log(`[Socin CI] pnpm ${have ? have + ' khác bản' : 'chưa cài'} → dùng ${spec} qua npx\n`);
+    return `dùng ${spec} (qua npx)${have ? `, máy có ${have}` : ''}`;
+  }
+  // Python: tạo môi trường ảo riêng cho repo (như setup-python), để "python", "pip install" chạy được cả khi Python của Homebrew chặn cài gói (PEP 668)
+  function ensurePython(full, dir, want, extra, dynEnv, log) {
+    let w = String(want || '').trim();
+    if (!w) { try { w = fs.readFileSync(path.join(dir, '.python-version'), 'utf8').trim().split('\n')[0]; } catch {} }
+    const mm = (w.match(/(\d+)\.(\d+)/) || [])[0] || '';
+    const cands = [];
+    if (mm) cands.push('python' + mm, ...COMMON_BIN.map((b) => path.join(b, 'python' + mm)));
+    cands.push('python3', ...COMMON_BIN.map((b) => path.join(b, 'python3')), '/usr/bin/python3');
+    let py = ''; for (const c of cands) { const p = c.includes('/') ? (fs.existsSync(c) ? c : '') : whichIn(c, extra); if (p) { py = p; break; } }
+    if (!py) throw new Error('Máy chưa có Python 3 (cài: brew install python)');
+    const pv = verOf(py, extra);
+    const venv = path.join(DIR, 'py', full.replace('/', '__') + '-' + (pv.split('.').slice(0, 2).join('.') || 'py'));
+    const vpy = path.join(venv, 'bin', 'python');
+    if (!fs.existsSync(vpy) || spawnSync(vpy, ['-V']).status !== 0) {
+      try { fs.rmSync(venv, { recursive: true, force: true }); } catch {}
+      fs.mkdirSync(path.dirname(venv), { recursive: true });
+      const c = spawnSync(py, ['-m', 'venv', venv], { encoding: 'utf8', timeout: 120000 });
+      if (c.status !== 0) throw new Error('Không tạo được môi trường Python: ' + String(c.stderr || c.stdout).trim().slice(-300));
+      log(`[Socin CI] Tạo môi trường Python riêng cho repo: ${venv}\n`);
+    }
+    const bin = path.join(venv, 'bin'); if (!extra.includes(bin)) extra.unshift(bin);
+    dynEnv.VIRTUAL_ENV = venv; dynEnv.pythonLocation = venv; delete dynEnv.PYTHONHOME;
+    return `Python ${pv}${mm && !pv.startsWith(mm) ? ` (workflow muốn ${w}, máy chưa có bản này)` : ''}, môi trường riêng của repo`;
+  }
+
   async function execute(r, slot) {
     const s = settings(); const sec = secrets().repos[r.full] || {};
     const masks = [tokenOf(r.acct), ...Object.values(sec)].filter((x) => x && String(x).length >= 4).map(String);
@@ -382,6 +430,9 @@ module.exports = function init({ WS, cfg, json, body }) {
       const jobDeadline = Math.min(deadline, j['timeout-minutes'] ? Date.now() + Number(j['timeout-minutes']) * 60000 : deadline);
       const files = { GITHUB_ENV: path.join(tmp, 'env'), GITHUB_PATH: path.join(tmp, 'path'), GITHUB_OUTPUT: path.join(tmp, 'output'), GITHUB_STEP_SUMMARY: path.join(tmp, 'summary') };
       let dynEnv = {}; let extraPath = []; let jobStatus = 'success'; jr.outputs = {};
+      const toolDir = path.join(tmp, 'tools-' + r.jobs.length);
+      // repo dùng pnpm (pnpm-lock.yaml / packageManager) mà máy thiếu: chuẩn bị sẵn, kể cả khi workflow không có pnpm/action-setup
+      try { ensurePnpm(dir, '', toolDir, extraPath, log); } catch (e) { log(`[Socin CI] ${e.message}\n`); }
       const steps = Array.isArray(j.steps) ? j.steps : [];
       for (let si = 0; si < steps.length; si++) {
         const st = steps[si] || {}; ctx.job.status = jobStatus;
@@ -397,6 +448,11 @@ module.exports = function init({ WS, cfg, json, body }) {
           if (/^actions\/checkout@/i.test(u)) { log(`[Socin CI] ▸ ${sname}: mã đã sẵn ở ${dir}\n`); stepDone('success', 'đã có mã'); continue; }
           if (SETUP_ACTIONS.test(u)) {
             let note = 'dùng bản có sẵn trên máy';
+            const w = st.with || {};
+            try {
+              if (/pnpm\/action-setup/i.test(u)) note = ensurePnpm(dir, evalStr(w.version, ctx), toolDir, extraPath, log) || note;
+              else if (/setup-python/i.test(u)) note = ensurePython(r.full, dir, evalStr(w['python-version'], ctx), extraPath, dynEnv, log);
+            } catch (e) { log(`[Socin CI] ✗ ${sname}: ${e.message}\n`); stepDone('failure', e.message); jobStatus = 'failure'; failedAt = failedAt || sname; continue; }
             if (/setup-node/i.test(u)) { const want = String((st.with || {})['node-version'] || ''); const have = spawnSync('node', ['-v'], { encoding: 'utf8' }).stdout.trim(); note = `Node trên máy ${have || 'chưa có'}${want ? `, workflow muốn ${want}` : ''}`; if (want && have && !have.replace(/^v/, '').startsWith(String(want).replace(/\.x$/, '').split('.')[0] + '.')) note += ' (khác bản, có thể lệch kết quả)'; }
             log(`[Socin CI] ▸ ${sname}: ${note}\n`); stepDone('success', note); continue;
           }
@@ -432,7 +488,7 @@ module.exports = function init({ WS, cfg, json, body }) {
         // token GitHub của Socin Studio không lọt vào lệnh của repo (workflow cần thì nhập ở secrets)
         if (process.env.GITHUB_TOKEN && env.GITHUB_TOKEN === process.env.GITHUB_TOKEN) delete env.GITHUB_TOKEN;
         if (process.env.GH_TOKEN && env.GH_TOKEN === process.env.GH_TOKEN) delete env.GH_TOKEN;
-        env.PATH = [...extraPath, env.PATH || process.env.PATH].join(path.delimiter);
+        env.PATH = [...extraPath, env.PATH || process.env.PATH, ...COMMON_BIN].join(path.delimiter);
         log(`[Socin CI] ▸ ${sname}\n`);
         const t0 = Date.now(); slot.timedOut = false;
         const code = await new Promise((resolve) => {
