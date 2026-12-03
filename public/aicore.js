@@ -215,8 +215,11 @@ Quy tắc:
     };
     if (!deps.model) return local();
     const max = deps.maxSteps || 16;
+    // Hộp thư: tin người dùng nhắn thêm khi lượt đang chạy (luồng, khung chat) được ghép vào trước bước kế tiếp.
+    const drain = () => { const t = deps.inbox ? deps.inbox() : []; if (!t || !t.length) return false; msgs = appendUser(msgs, t.map((x) => ({ type: 'text', text: String(x) }))); deps.onUpdate(msgs); return true; };
     for (let step = 0; step < max; step++) {
       if (deps.aborted()) return { messages: msgs, source: 'llm' };
+      if (step > 0) drain();
       const r = await deps.model(msgs);
       if (!r.ok) {
         if (r.fallback && step === 0) return local();
@@ -226,7 +229,7 @@ Quy tắc:
       const content = r.content && r.content.length ? r.content : [{ type: 'text', text: '(không có trả lời)' }];
       push({ role: 'assistant', content });
       const calls = content.filter((b) => b.type === 'tool_use');
-      if (!calls.length) return { messages: msgs, source: 'llm' };
+      if (!calls.length) { if (!deps.aborted() && drain()) continue; return { messages: msgs, source: 'llm' }; }
       push({ role: 'user', content: await runCalls(calls, deps) });
     }
     push({ role: 'assistant', content: [{ type: 'text', text: `Đã làm ${max} bước liên tiếp nên tạm dừng. Gõ "tiếp tục" nếu muốn làm tiếp.` }] });

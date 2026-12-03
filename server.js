@@ -358,7 +358,7 @@ const startCmdOf = (a) => (a.type === 'launch' ? a.command : a.startCommand) || 
 // ---------- HTTP ----------
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
 const body = (req) => new Promise((r) => { let b = ''; req.on('data', (d) => (b += d)); req.on('end', () => { try { r(JSON.parse(b || '{}')); } catch { r({}); } }); });
-const MIME = { '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.png': 'image/png', '.js': 'text/javascript', '.css': 'text/css; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
+const MIME = { '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.png': 'image/png', '.js': 'text/javascript', '.css': 'text/css; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
 
 const vpsHandle = require('./vps')({ WS, json, body });
 const ghHandle = require('./github')({ WS, cfg, json, body });
@@ -487,7 +487,7 @@ const server = http.createServer(async (req, res) => {
     // Màn chính là Socin Studio; trang Ứng dụng (S Hub cũ) ở /apps.html
     const f = u.pathname === '/' ? 'chat.html' : u.pathname === '/index.html' ? 'apps.html' : u.pathname.slice(1);
     const p = path.join(ROOT, 'public', path.normalize(f));
-    if (p.startsWith(path.join(ROOT, 'public')) && fs.existsSync(p)) { res.writeHead(200, { 'Content-Type': MIME[path.extname(p)] || 'text/plain' }); return fs.createReadStream(p).pipe(res); }
+    if (p.startsWith(path.join(ROOT, 'public')) && fs.existsSync(p)) { res.writeHead(200, { 'Content-Type': MIME[path.extname(p)] || 'text/plain', ...(p.endsWith('.woff2') ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : {}) }); return fs.createReadStream(p).pipe(res); }
     json(res, 404, { error: 'not found' });
   } catch (e) { json(res, 500, { error: String(e.message || e) }); }
 });

@@ -578,6 +578,11 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
       // cuộc trò chuyện + dự án
       if (r === 'chats' && !post) return json(res, 200, { chats: chats() }), true;
       if (r === 'chats' && post) { const b = await bigBody(req); wj(F.chats, AI.cleanChats(b.chats)); return json(res, 200, { ok: true }), true; }
+      // lưu từng cuộc trò chuyện vừa đổi (thay vì gửi cả kho mỗi lần gõ): chats = các cuộc thêm/sửa, remove = id cần xoá
+      if (r === 'chats/upsert' && post) {
+        const b = await bigBody(req); const put = AI.cleanChats(Array.isArray(b.chats) ? b.chats : []); const del = new Set([...(Array.isArray(b.remove) ? b.remove : []), ...put.map((c) => c.id)].map(String));
+        wj(F.chats, AI.cleanChats([...put, ...chats().filter((c) => !del.has(c.id))])); return json(res, 200, { ok: true }), true;
+      }
       if (r === 'projects' && !post) return json(res, 200, { projects: projects() }), true;
       if (r === 'projects' && post) { const b = await bigBody(req); if (handler.proj) handler.proj.saveFromBrowser(b.projects); else wj(F.projects, ProjCore.cleanProjects(b.projects)); return json(res, 200, { ok: true, projects: projects() }), true; }
       // model trên máy

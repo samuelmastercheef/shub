@@ -186,6 +186,10 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
     await req('/api/ai/projects', { projects: [{ id: 'p1', name: 'VPS khách', instructions: 'Kiểm tra trước', notes: [{ title: 'QT', text: 'B1' }] }] });
     await req('/api/ai/chats', { chats: [{ id: 'c1', title: 'Thử', updatedAt: 1, projectId: 'p1', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }] });
     ok((await req('/api/ai/chats')).j.chats[0].projectId === 'p1' && (await req('/api/ai/projects')).j.projects[0].files[0].name === 'QT.md', 'lưu cuộc trò chuyện và dự án (tài liệu cũ thành tệp dự án)');
+    await req('/api/ai/chats', { chats: [{ id: 'k1', title: 'Một', updatedAt: 1, messages: [] }, { id: 'k2', title: 'Hai', updatedAt: 2, messages: [] }, { id: 'c1', title: 'Thử', updatedAt: 1, projectId: 'p1', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }] });
+    await req('/api/ai/chats/upsert', { chats: [{ id: 'k1', title: 'Một sửa', updatedAt: 9, messages: [] }], remove: ['k2'] });
+    const kc = (await req('/api/ai/chats')).j.chats;
+    ok(kc.length === 2 && kc[0].title === 'Một sửa' && !kc.some((c) => c.id === 'k2') && kc.some((c) => c.id === 'c1'), 'lưu riêng cuộc trò chuyện vừa đổi (thêm/sửa/xoá), giữ nguyên các cuộc khác');
     const llm = (await req('/api/ai/llm')).j;
     ok(llm.config.model === 'qwen3.5:4b' && llm.config.mode === 'auto' && llm.choices.length >= 3, 'trạng thái model trên máy, mặc định Qwen3.5 4B, Tự động');
     ok((await req('/api/ai/llm/config', { mode: 'local' })).j.config.mode === 'local', 'đổi chế độ Model');
