@@ -37,7 +37,9 @@ Theo thứ tự, gặp cái nào trước thì dùng:
    ```
    Có thể dùng `on:` và `jobs:` giống workflow GitHub.
 3. **Workflow có sẵn** trong `.github/workflows`: Socin CI đọc file, chọn workflow chạy cho push/pull_request (hiểu `branches`, `paths`), chạy các bước `run:` theo `needs`, `if`, `env`, `matrix`, `working-directory`, `continue-on-error`, `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `vars.X`, `secrets.X`.
-   - `actions/checkout` và `setup-node/python/go…` coi như có sẵn (dùng công cụ cài trên máy).
+   - `actions/checkout`, `setup-node/go…` coi như có sẵn (dùng công cụ cài trên máy).
+   - `pnpm/action-setup` (hoặc repo có `pnpm-lock.yaml` / `packageManager: pnpm@…`): máy thiếu pnpm hoặc khác bản thì Socin CI gọi đúng bản qua `npx pnpm@<bản>`, không cần cài tay.
+   - `actions/setup-python`: Socin CI tạo môi trường Python riêng cho từng repo (`~/TestHubWorkspace/ci/py/`), nên `python`, `pip install` chạy được cả khi Python của Homebrew chặn cài gói. Máy không có đúng bản Python thì dùng bản có sẵn và ghi chú trong nhật ký.
    - Action khác (cache, upload-artifact, docker…) bỏ qua, ghi rõ trong nhật ký.
    - Job `runs-on: windows-*` bỏ qua trên Mac. Lệnh `apt-get` bỏ qua trên Mac (cài sẵn bằng Homebrew).
    - Job cho runner tự host khác máy (vd `runs-on: [self-hosted, linux]` khi máy là Mac) bỏ qua. Job `ubuntu-*` vẫn chạy thử trên Mac.
