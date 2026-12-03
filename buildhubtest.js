@@ -8,7 +8,7 @@ const req = (p, o) => new Promise((res) => { const rq = http.request({ host: '12
 const build = async () => (await req('/api/apps')).j.apps.find((a) => a.id === 'build');
 (async () => {
   fs.writeFileSync(path.join(T, 'c.json'), JSON.stringify({ port: P, workspace: path.join(T, 'ws') }));
-  const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, HOME: T, SHUB_CONFIG: path.join(T, 'c.json'), SHUB_NO_TIMER: '1', SHUB_NO_SGAME_BOOT: '1', SHUB_OPEN_BIN: 'true', GITHUB_TOKEN: '' }, stdio: 'ignore' });
+  const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, HOME: T, SHUB_CONFIG: path.join(T, 'c.json'), SHUB_NO_TIMER: '1', SHUB_NO_SGAME_BOOT: '1', SHUB_OPEN_BIN: 'true', GITHUB_TOKEN: '', SHUB_SCAN_PORTS: String(BP) }, stdio: 'ignore' });
   await sleep(1000);
   try {
     let b = await build();

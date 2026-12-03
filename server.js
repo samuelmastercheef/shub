@@ -301,7 +301,9 @@ let scanCache = { at: 0, map: [] };
 async function scanLocalApps() {
   if (Date.now() - scanCache.at < 8000) return scanCache.map;
   const r = sh('lsof -iTCP -sTCP:LISTEN -P -n 2>/dev/null | awk \'NR>1{print $9}\' | sed \'s/.*://\' | sort -un');
-  const ports = (r.stdout || '').split('\n').map(Number).filter((p) => p >= 1024 && p !== cfg.port).slice(0, 60);
+  let ports = (r.stdout || '').split('\n').map(Number).filter((p) => p >= 1024 && p !== cfg.port).slice(0, 60);
+  // SHUB_SCAN_PORTS (test): chỉ xét các cổng này, để app thật đang chạy trên máy (vd S Build Hub) không lẫn vào kết quả
+  if (process.env.SHUB_SCAN_PORTS !== undefined) { const only = new Set(String(process.env.SHUB_SCAN_PORTS).split(',').map(Number).filter(Boolean)); ports = ports.filter((p) => only.has(p)); }
   const map = [];
   await Promise.all(ports.map(async (p) => {
     try {
