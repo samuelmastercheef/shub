@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4793 = PORT();
 // Test Socin Studio: lõi trợ lý (aicore), sổ lệnh, Socin giả (AI có gọi lệnh, kho plugin), máy chủ MCP giả (HTTP + stdio),
 // cổng MCP của S Hub và cầu nối stdio. Không cần mạng, không cần Ollama.
 const { spawn } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
@@ -7,7 +8,7 @@ const bridge = require('./mcp-stdio.js');
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubai-')); const WS = path.join(T, 'ws');
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : (fail++, console.log('FAIL', m)); if (c) console.log('ok  ', m); };
 const SPCR = 'spcr_chat_key_0123456789abcdef';
-const P = 4793;
+const P = PORT_4793;
 const req = (p, o, headers = {}) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o !== undefined ? 'POST' : 'GET', headers: { ...(o !== undefined ? { Origin: 'http://127.0.0.1:' + P, 'content-type': 'application/json' } : {}), ...headers } }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, t: d, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o !== undefined ? JSON.stringify(o) : undefined); });
 
 // ---- lõi (thuần) ----

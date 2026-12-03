@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4798 = PORT();
 // Tự kiểm tra S VPS: dùng shim ssh chạy bash cục bộ (HOME giả) làm "VPS".
 const { execSync, spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
@@ -27,14 +28,14 @@ const git = (c) => execSync(`cd ${work} && git -c user.email=a@b -c user.name=t 
 fs.writeFileSync(path.join(work, 'package.json'), JSON.stringify({ name: 'x', scripts: { build: 'echo building > built.txt' } }));
 git('add -A'); git('commit -qm v1'); git('push -q origin HEAD:main');
 const ws = path.join(tmp, 'ws'); fs.mkdirSync(ws);
-fs.writeFileSync(path.join(__dirname, 'config.json'), JSON.stringify({ port: 4798, workspace: ws }));
+fs.writeFileSync(path.join(__dirname, 'config.json'), JSON.stringify({ port: PORT_4798, workspace: ws }));
 const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, SHUB_NO_TIMER: '1', PATH: bin + ':' + process.env.PATH, SHUB_SSH_BIN: path.join(bin, 'ssh') }, stdio: 'inherit' });
-const P = (p, b) => fetch('http://127.0.0.1:4798/api/vps/' + p, { method: 'POST', body: JSON.stringify(b) }).then((r) => r.json());
-const runJob = async (route, b) => { const { id, error } = await P(route, b); if (error) throw new Error(error); for (let i = 0; i < 60; i++) { await new Promise((r) => setTimeout(r, 500)); const t = await (await fetch('http://127.0.0.1:4798/api/vps/stream?id=' + id)).text(); if (t.includes('"t":"done"')) return t.split('\n').filter((l) => l.startsWith('data:')).map((l) => JSON.parse(l.slice(5))).map((e) => e.s || '#' + e.code).join(''); } throw new Error('timeout'); };
+const P = (p, b) => fetch('http://127.0.0.1:' + PORT_4798 + '/api/vps/' + p, { method: 'POST', body: JSON.stringify(b) }).then((r) => r.json());
+const runJob = async (route, b) => { const { id, error } = await P(route, b); if (error) throw new Error(error); for (let i = 0; i < 60; i++) { await new Promise((r) => setTimeout(r, 500)); const t = await (await fetch('http://127.0.0.1:' + PORT_4798 + '/api/vps/stream?id=' + id)).text(); if (t.includes('"t":"done"')) return t.split('\n').filter((l) => l.startsWith('data:')).map((l) => JSON.parse(l.slice(5))).map((e) => e.s || '#' + e.code).join(''); } throw new Error('timeout'); };
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 (async () => {
   await new Promise((r) => setTimeout(r, 800));
-  console.log('guard:', (await fetch('http://127.0.0.1:4798/api/vps/servers', { headers: { Host: 'evil.com' } })).status);
+  console.log('guard:', (await fetch('http://127.0.0.1:' + PORT_4798 + '/api/vps/servers', { headers: { Host: 'evil.com' } })).status);
   await P('servers', { name: 'Test', host: 'localhost', user: 'root', keyPath: '' });
   const bad = await P('projects', { server: 'test', name: 'a;rm -rf', repo: origin });
   ok(!!bad.error, 'từ chối tên dự án nguy hiểm');
@@ -110,7 +111,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
   r = await P('servers', { name: 'KeyTest', host: 'example.com', user: 'root', keyPem: pem });
   const kp = path.join(ws, 'keys', 'keytest');
   ok(r.ok && fs.existsSync(kp) && (fs.statSync(kp).mode & 0o777) === 0o600, 'dán private key: lưu file quyền 600');
-  const sv = await (await fetch('http://127.0.0.1:4798/api/vps/servers')).text();
+  const sv = await (await fetch('http://127.0.0.1:' + PORT_4798 + '/api/vps/servers')).text();
   ok(sv.includes('keys/keytest') && !sv.includes('AAAAfake'), 'API không trả nội dung key');
   r = await P('servers', { name: 'BadKey', host: 'example.com', keyPem: 'khong phai key' }); ok(!!r.error, 'từ chối nội dung key sai');
   // ---- Docker ----

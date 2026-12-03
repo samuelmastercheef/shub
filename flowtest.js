@@ -1,10 +1,11 @@
+const PORT = require('./testport.js'); const PORT_4794 = PORT();
 // Test Flow và Agent của Socin Studio: lõi (flowcore), lưu flow/agent, chạy flow (lệnh, AI, điều kiện, chờ duyệt, lệnh lớn chờ cho phép),
 // agent gọi lệnh qua AI Socin giả, AI tạo agent và flow từ mô tả, lệnh cho trợ lý chat, chạy theo giờ. Không cần mạng.
 const { spawn } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const FC = require('./public/flowcore.js');
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubflow-')); const WS = path.join(T, 'ws');
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : (fail++, console.log('FAIL', m)); if (c) console.log('ok  ', m); };
-const SPCR = 'spcr_flow_key_0123456789abcdef'; const P = 4794;
+const SPCR = 'spcr_flow_key_0123456789abcdef'; const P = PORT_4794;
 const req = (p, o) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o !== undefined ? 'POST' : 'GET', headers: o !== undefined ? { Origin: 'http://127.0.0.1:' + P, 'content-type': 'application/json' } : {} }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, t: d, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o !== undefined ? JSON.stringify(o) : undefined); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(id, want, ms = 8000) { for (let i = 0; i < ms / 100; i++) { const r = (await req('/api/flow/run?id=' + id)).j.run; if (r && want.includes(r.status)) return r; await sleep(100); } return (await req('/api/flow/run?id=' + id)).j.run; }

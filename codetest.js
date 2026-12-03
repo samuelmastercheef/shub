@@ -1,10 +1,11 @@
+const PORT = require('./testport.js'); const PORT_4794 = PORT();
 // Test Socin Code: lõi (diff, quyền, lệnh an toàn, ngữ cảnh) và API /api/code/* trên server thật với repo git mẫu.
 // Không cần mạng, không cần model.
 const { spawn, execSync } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const K = require('./public/codecore.js');
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'scode-')); const WS = path.join(T, 'ws'); const REPO = path.join(T, 'demo');
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : (fail++, console.log('FAIL', m)); if (c) console.log('ok  ', m); };
-const P = 4794;
+const P = PORT_4794;
 const req = (p, o, headers = {}) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o !== undefined ? 'POST' : 'GET', headers: { ...(o !== undefined ? { Origin: 'http://127.0.0.1:' + P, 'content-type': 'application/json' } : {}), ...headers } }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o !== undefined ? JSON.stringify(o) : undefined); });
 
 (async () => {

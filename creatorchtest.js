@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4795 = PORT();
 // Test S Creator · kênh đăng qua API: YouTube cài trên máy (Google giả) + đồng bộ hai chiều với Socin (Socin giả).
 const { spawn } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubch-')); const WS = path.join(T, 'ws');
@@ -32,7 +33,7 @@ const req = (method, p, o, port) => new Promise((res) => { const rq = http.reque
 const post = (p, o, port) => req('POST', p, o || {}, port); const get = (p, port) => req('GET', p, null, port);
 
 google.listen(0, () => socin.listen(0, async () => {
-  const P = 4795; fs.writeFileSync(path.join(T, 'c.json'), JSON.stringify({ port: P, workspace: WS }));
+  const P = PORT_4795; fs.writeFileSync(path.join(T, 'c.json'), JSON.stringify({ port: P, workspace: WS }));
   const gb = 'http://127.0.0.1:' + google.address().port;
   const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, SHUB_CONFIG: path.join(T, 'c.json'), SHUB_NO_TIMER: '1', SHUB_GOOGLE_AUTH: gb + '/auth', SHUB_GOOGLE_TOKEN: gb + '/token', SHUB_YT_API: gb }, stdio: 'ignore' });
   await new Promise((r) => setTimeout(r, 900));

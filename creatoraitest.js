@@ -1,9 +1,10 @@
+const PORT = require('./testport.js'); const PORT_4796 = PORT();
 // Test S Creator dùng công cụ chung của Socin Studio: bộ chọn model (ưu tiên trên máy → AI Socin → Claude Code)
 // và lệnh creator_* cho trợ lý, agent, Flow (qua cổng MCP). Socin giả, không cần mạng.
 const { spawn, spawnSync } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubcai-')); const WS = path.join(T, 'ws');
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : (fail++, console.log('FAIL', m)); if (c) console.log('ok  ', m); };
-const KEY = 'spcr_creator_ai_0123456789abcdef'; const P = 4796;
+const KEY = 'spcr_creator_ai_0123456789abcdef'; const P = PORT_4796;
 const asked = [];
 const IDEAS = [{ title: 'Mẹo tiết kiệm', hook: 'Bạn có biết?', angle: 'tiền', format: 'video' }, { title: 'Sai lầm hay gặp', hook: 'Dừng lại!', angle: 'cảnh báo', format: 'video' }];
 const SCRIPT = { title: '3 mẹo tiết kiệm', hook: 'Dừng lại!', scenes: [{ seconds: 3, narration: 'Xin chào', text: 'Mẹo 1', visual: 'v', icon: '💡', imagePrompt: 'p' }, { seconds: 3, narration: 'Tạm biệt', text: 'Mẹo 2', visual: 'v', icon: '💰', imagePrompt: 'p' }], captions: { tiktok: { title: 't', text: 'c', hashtags: ['#tiet-kiem'] }, facebook: { title: 'f', text: 'c', hashtags: [] } } };

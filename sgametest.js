@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4797 = PORT(); const PORT_4798 = PORT();
 // Test S Game: giả lập Mac (brew) và Windows (winget) bằng lệnh giả, thư mục Applications giả. Không cần mạng, không cài thật.
 const { spawn } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : (fail++, console.log('FAIL', m)); if (c) console.log('ok  ', m); };
@@ -25,7 +26,7 @@ if [ "$1" = "--version" ]; then echo "Homebrew 4.4.0"; exit 0; fi
 case "$3" in godot) mkdir -p ${APPS}/Godot.app/Contents; printf '<key>CFBundleShortVersionString</key>\\n<string>4.7.2</string>' > ${APPS}/Godot.app/Contents/Info.plist;; blender) mkdir -p ${APPS}/Blender.app;; draw-things) mkdir -p ${APPS}/"Draw Things.app";; esac
 case "$2" in uv) printf '#!/bin/bash\\necho "$@" >> ${LOG}.uv\\nif [ "$1" = "--version" ]; then echo "uv 0.9.0"; exit 0; fi\\nif [ "$1" = "venv" ]; then mkdir -p "$4/bin"; printf "#!/bin/bash\\\\necho SG_OK\\\\n" > "$4/bin/python"; chmod +x "$4/bin/python"; fi\\n' > ${B}/uv; chmod +x ${B}/uv;; python@3.11) printf '#!/bin/bash\\necho "Python 3.11.11"\\n' > ${B}/python3.11; chmod +x ${B}/python3.11;; esac
 echo "installed"`);
-  const P = 4797; const { srv, out } = await boot(P, T, 'darwin', { SHUB_APPS_DIR: APPS });
+  const P = PORT_4797; const { srv, out } = await boot(P, T, 'darwin', { SHUB_APPS_DIR: APPS });
   try {
     ok((await req(P, '/api/apps')).j.apps.some((a) => a.id === 'sgame' && a.type === 'internal'), 'Mac: S Game có trong danh sách công cụ');
     ok((await req(P, '/sgame.html')).s === 200, 'Mac: trang sgame.html mở được');
@@ -60,7 +61,7 @@ if [ "$1" = "--version" ]; then echo "v1.9.25200"; exit 0; fi
 case "$3" in GodotEngine.GodotEngine) printf '#!/bin/bash\\necho 4.7.2.stable\\n' > ${B}/godot.exe; chmod +x ${B}/godot.exe;; Gyan.FFmpeg) exit 1;; esac
 echo "Successfully installed"`);
   sh(path.join(B, 'python.exe'), 'exit 9009'); // lối tắt Microsoft Store: không chạy được
-  const P = 4798; const { srv } = await boot(P, T, 'win32', {});
+  const P = PORT_4798; const { srv } = await boot(P, T, 'win32', {});
   try {
     let st = (await req(P, '/api/sgame/status')).j;
     ok(st.platform === 'win32' && st.pm === 'winget' && tool(st, 'winget').ok, 'Windows: dùng winget');
