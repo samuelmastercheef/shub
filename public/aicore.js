@@ -257,6 +257,7 @@ Quy tắc:
     { id: 'qwen3.5:4b', label: 'Qwen3.5 4B', sizeGb: 3.4, ramGb: 6, recommended: true, note: 'Đề xuất cho máy 16 GB: gọi lệnh tốt, hiểu tiếng Việt khá, đọc được ảnh.' },
     { id: 'qwen3.5:2b', label: 'Qwen3.5 2B', sizeGb: 2.7, ramGb: 4, note: 'Nhẹ hơn, nhanh hơn, cho máy 8 GB; câu dài nhiều bước kém hơn.' },
     { id: 'gemma4:e4b', label: 'Gemma 4 E4B', sizeGb: 6.6, ramGb: 9, note: 'Phương án thay (Apache 2.0), nặng hơn, đọc được ảnh.' },
+    { id: 'deepseek-r1:8b', label: 'DeepSeek R1 8B', sizeGb: 5.2, ramGb: 8, note: 'DeepSeek R1 (bản chắt từ Qwen3 8B, MIT): suy luận tốt, gọi lệnh được; chậm hơn Qwen3.5 4B, không đọc ảnh.' },
     { id: 'qwen3.5:9b', label: 'Qwen3.5 9B', sizeGb: 6.6, ramGb: 11, note: 'Mạnh nhất vừa máy 16 GB, nhưng chậm và chiếm nhiều RAM.' },
   ];
   const DEFAULT_LOCAL_MODEL = 'qwen3.5:4b';

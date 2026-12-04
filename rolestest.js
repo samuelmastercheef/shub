@@ -10,10 +10,10 @@ const a = (s) => ({ role: 'assistant', content: txt(s) });
 
 (async () => {
   // ---- chọn lõi ----
-  const all = { online: true, socin: true, device: true, gemini: true, jcode: true, codex: true };
-  ok(R.pick('lead', {}, all).engines.join() === 'socin,gemini,device', 'Điều phối: Claude (AI Socin) trước, rồi Gemini, rồi trên máy');
+  const all = { online: true, socin: true, device: true, gemini: true, deepseek: true, jcode: true, codex: true };
+  ok(R.pick('lead', {}, all).engines.join() === 'socin,gemini,deepseek,device', 'Điều phối: Claude (AI Socin) trước, rồi Gemini, DeepSeek, rồi trên máy');
   ok(R.pick('clerk', {}, all).engines[0] === 'device', 'Thư ký: model trên máy');
-  ok(R.pick('worker', {}, all).engines.join() === 'gemini,jcode,codex,device', 'Thợ phụ: Gemini, jcode, Codex, trên máy');
+  ok(R.pick('worker', {}, all).engines.join() === 'gemini,deepseek,jcode,codex,device', 'Thợ phụ: Gemini, DeepSeek, jcode, Codex, trên máy');
   const off = { ...all, online: false };
   const po = R.pick('lead', {}, off);
   ok(po.engines.join() === 'device' && po.offline && /Mất mạng/.test(po.reason), 'mất mạng: Điều phối tự sang model trên máy');
@@ -56,7 +56,7 @@ const a = (s) => ({ role: 'assistant', content: txt(s) });
     socinAgent: async (b) => { calls.push(['socin', b]); return socinFails ? { ok: false, error: 'Không kết nối được Socin (mất mạng?)', fallback: true, offline: true } : { ok: true, content: txt('Claude trả lời') }; },
     llmChat: async (m) => { calls.push(['device', m]); const q = R.msgText(m[0]); return { ok: true, content: txt(/Tóm tắt/.test(q) ? '- mục tiêu: sửa add\n- đã sửa src/math.js' : /nhật ký/.test(q) ? 'XONG: sửa hàm add\nRỦI RO: chưa chạy test' : 'trên máy trả lời') }; },
   };
-  const gemFetch = async (url, o) => { if (/openai\/chat/.test(url)) { calls.push(['gemini', JSON.parse(o.body)]); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'Gemini trả lời' } }], usage: { prompt_tokens: 10, completion_tokens: 5 } }) }; } if (!socinUp) throw new Error('mất mạng'); return { ok: true, status: 200, json: async () => ({}) }; };
+  const gemFetch = async (url, o) => { if (/api\.deepseek\.com\/chat\/completions/.test(url)) { calls.push(['deepseek', JSON.parse(o.body), o.headers]); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a.js"}' } }] } }], usage: { prompt_tokens: 12, completion_tokens: 3 } }) }; } if (/openai\/chat/.test(url)) { calls.push(['gemini', JSON.parse(o.body)]); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'Gemini trả lời' } }], usage: { prompt_tokens: 10, completion_tokens: 5 } }) }; } if (!socinUp) throw new Error('mất mạng'); return { ok: true, status: 200, json: async () => ({}) }; };
   // jcode/codex giả: ghi file và in kết quả
   const BIN = path.join(T, 'bin'); fs.mkdirSync(BIN);
   fs.writeFileSync(path.join(BIN, 'jcode'), '#!/bin/sh\necho "$@" > "$PWD/.jcode-args"\necho fix > fixed.txt\necho \'{"final_text":"jcode đã sửa fixed.txt"}\'\n', { mode: 0o755 });
@@ -78,6 +78,17 @@ const a = (s) => ({ role: 'assistant', content: txt(s) });
   r = await roles.ask({ role: 'lead', messages: hist, tools: [{ name: 'read_file', description: 'đọc', input_schema: { type: 'object', properties: {} } }], context: 'ngữ cảnh' });
   const gb = calls[calls.length - 1][1];
   ok(r.ok && r.engine === 'gemini' && gb.model === 'gemini-2.5-flash' && gb.messages[0].role === 'system' && gb.tools[0].function.name === 'read_file', 'Gemini làm Điều phối qua cổng OpenAI, có lệnh');
+  // DeepSeek (khoá riêng) làm Điều phối
+  fs.writeFileSync(path.join(WS, 'socin-studio', 'roles-keys.json'), JSON.stringify({ gemini: 'k'.repeat(30), deepseek: 'sk-' + 'd'.repeat(32) }));
+  fs.writeFileSync(path.join(WS, 'socin-studio', 'roles.json'), JSON.stringify({ roles: { lead: 'deepseek' } }));
+  await roles.health(true);
+  r = await roles.ask({ role: 'lead', messages: hist, tools: [{ name: 'read_file', description: 'đọc', input_schema: { type: 'object', properties: {} } }], context: 'ngữ cảnh' });
+  const db = calls[calls.length - 1];
+  ok(r.ok && r.engine === 'deepseek' && db[1].model === 'deepseek-flash' && db[1].thinking.type === 'disabled' && db[2].authorization === 'Bearer sk-' + 'd'.repeat(32) && db[1].tools[0].function.name === 'read_file', 'DeepSeek làm Điều phối qua cổng OpenAI, model deepseek-flash, tắt chế độ suy nghĩ');
+  ok(r.content[0].type === 'tool_use' && r.content[0].name === 'read_file' && r.content[0].input.path === 'a.js', 'DeepSeek gọi lệnh: đổi về tool_use');
+  st = await roles.status(true);
+  ok(st.deepseekKey && st.health.deepseek && st.deepseekModels.includes('deepseek-v4-pro'), 'trạng thái thấy khoá DeepSeek và danh sách model');
+  ok(R.cleanConfig({ deepseek: { model: 'deepseek-v4-pro' } }).deepseek.model === 'deepseek-v4-pro' && R.cleanConfig({ deepseek: { model: 'x y' } }).deepseek.model === 'deepseek-flash', 'làm sạch model DeepSeek');
   fs.writeFileSync(path.join(WS, 'socin-studio', 'roles.json'), JSON.stringify({}));
   calls.length = 0;
   const c = await roles.compress(long);

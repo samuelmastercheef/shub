@@ -1,9 +1,9 @@
 // Lõi "nhiều model theo vai trò" của Socin Studio, dùng chung cho trình duyệt (window.RoleCore) và server Node.
 // Ý tưởng: Claude (qua AI Socin) điều phối và làm việc khó; model trên máy (Ollama) làm thư ký: tóm tắt lịch sử cho gọn,
-// ghi nhật ký dự án, soạn commit, trả lời việc nhỏ; các lõi khác (Gemini, jcode, Codex) làm thợ phụ để code nhanh và đỡ token.
+// ghi nhật ký dự án, soạn commit, trả lời việc nhỏ; các lõi khác (Gemini, DeepSeek, jcode, Codex) làm thợ phụ để code nhanh và đỡ token.
 // Mất mạng thì mọi vai chuyển sang model trên máy để dự án vẫn chạy được.
 // File này chỉ có hàm thuần (không gọi mạng): chọn lõi cho từng vai, ước lượng token, nén lịch sử, đổi định dạng tin nhắn
-// giữa kiểu Anthropic (Socin dùng) và kiểu OpenAI (Gemini, Ollama /v1), sổ token đã dùng và đã tiết kiệm.
+// giữa kiểu Anthropic (Socin dùng) và kiểu OpenAI (Gemini, DeepSeek, Ollama /v1), sổ token đã dùng và đã tiết kiệm.
 (function (root, factory) {
   const m = factory();
   if (typeof module === 'object' && module.exports) module.exports = m; else root.RoleCore = m;
@@ -13,33 +13,37 @@
     socin: { label: 'AI Socin (Claude)', cloud: true, chat: true, note: 'Claude/GPT/Gemini do admin Socin cài, tính vào hạn mức doanh nghiệp' },
     device: { label: 'Model trên máy (Ollama)', cloud: false, chat: true, note: 'Miễn phí, mã không rời máy, chạy cả khi mất mạng' },
     gemini: { label: 'Gemini (khoá riêng)', cloud: true, chat: true, note: 'Khoá Google AI Studio của anh, có gói miễn phí theo hạn mức của Google' },
+    deepseek: { label: 'DeepSeek (khoá riêng)', cloud: true, chat: true, note: 'Khoá DeepSeek của anh (platform.deepseek.com), giá rẻ, chuẩn OpenAI, gọi lệnh được' },
     jcode: { label: 'jcode', cloud: false, chat: false, cli: 'jcode', note: 'Lõi agent mã nguồn mở (MIT), nhận cả việc code lớn; dùng Ollama khi mất mạng' },
     codex: { label: 'Codex (OpenAI)', cloud: true, chat: false, cli: 'codex', note: 'Cần đăng nhập ChatGPT hoặc khoá API của chính anh' },
   };
   // Vai trò. order: thứ tự lõi mặc định (lõi đầu tiên dùng được sẽ được chọn).
   const ROLES = {
-    lead: { label: 'Điều phối', icon: '🧭', desc: 'Hiểu yêu cầu, lập kế hoạch, sửa mã nhiều bước, quyết định giao việc cho ai.', order: ['socin', 'gemini', 'device'], engines: ['socin', 'gemini', 'device'] },
-    clerk: { label: 'Thư ký', icon: '📝', desc: 'Tóm tắt lịch sử để đỡ token, ghi nhật ký dự án, soạn commit, trả lời việc nhỏ. Luôn chạy trên máy.', order: ['device'], engines: ['device', 'gemini'] },
-    worker: { label: 'Thợ phụ', icon: '🛠', desc: 'Nhận việc code được giao (viết test, sửa lặt vặt, việc lặp lại) để Claude đỡ tốn token.', order: ['gemini', 'jcode', 'codex', 'device'], engines: ['gemini', 'jcode', 'codex', 'device', 'socin'] },
+    lead: { label: 'Điều phối', icon: '🧭', desc: 'Hiểu yêu cầu, lập kế hoạch, sửa mã nhiều bước, quyết định giao việc cho ai.', order: ['socin', 'gemini', 'deepseek', 'device'], engines: ['socin', 'gemini', 'deepseek', 'device'] },
+    clerk: { label: 'Thư ký', icon: '📝', desc: 'Tóm tắt lịch sử để đỡ token, ghi nhật ký dự án, soạn commit, trả lời việc nhỏ. Luôn chạy trên máy.', order: ['device'], engines: ['device', 'gemini', 'deepseek'] },
+    worker: { label: 'Thợ phụ', icon: '🛠', desc: 'Nhận việc code được giao (viết test, sửa lặt vặt, việc lặp lại) để Claude đỡ tốn token.', order: ['gemini', 'deepseek', 'jcode', 'codex', 'device'], engines: ['gemini', 'deepseek', 'jcode', 'codex', 'device', 'socin'] },
   };
   const ROLE_IDS = Object.keys(ROLES);
 
   const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'];
-  const DEFAULTS = { roles: { lead: 'auto', clerk: 'auto', worker: 'auto' }, gemini: { model: 'gemini-2.5-flash' }, jcode: { provider: 'auto', model: '' }, codex: { oss: false }, compressAt: 12000, keepRecent: 8, offlineAuto: true };
+  // Tên model theo api-docs.deepseek.com (12/2026): deepseek-flash (V4.1 Flash, rẻ, mặc định) và deepseek-v4-pro (việc khó).
+  const DEEPSEEK_MODELS = ['deepseek-flash', 'deepseek-v4-pro'];
+  const DEFAULTS = { roles: { lead: 'auto', clerk: 'auto', worker: 'auto' }, gemini: { model: 'gemini-2.5-flash' }, deepseek: { model: 'deepseek-flash' }, jcode: { provider: 'auto', model: '' }, codex: { oss: false }, compressAt: 12000, keepRecent: 8, offlineAuto: true };
 
-  /** Làm sạch cấu hình vai trò (lưu ở <workspace>/socin-studio/roles.json; khoá Gemini lưu riêng mode 600). */
+  /** Làm sạch cấu hình vai trò (lưu ở <workspace>/socin-studio/roles.json; khoá Gemini/DeepSeek lưu riêng mode 600). */
   function cleanConfig(c) {
     const x = c && typeof c === 'object' ? c : {};
     const roles = {};
     for (const r of ROLE_IDS) { const v = x.roles && x.roles[r]; roles[r] = v === 'auto' || ROLES[r].engines.includes(v) ? v : 'auto'; }
     const num = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.max(lo, Math.min(hi, Math.round(+v))) : d);
     const gm = x.gemini && typeof x.gemini.model === 'string' && /^[\w.-]{3,60}$/.test(x.gemini.model) ? x.gemini.model : DEFAULTS.gemini.model;
+    const dm = x.deepseek && typeof x.deepseek.model === 'string' && /^[\w.-]{3,60}$/.test(x.deepseek.model) ? x.deepseek.model : DEFAULTS.deepseek.model;
     const jp = x.jcode && typeof x.jcode.provider === 'string' && /^[\w-]{2,40}$/.test(x.jcode.provider) ? x.jcode.provider : 'auto';
     const jm = x.jcode && typeof x.jcode.model === 'string' && /^[\w.:\/-]{0,80}$/.test(x.jcode.model) ? x.jcode.model : '';
-    return { roles, gemini: { model: gm }, jcode: { provider: jp, model: jm }, codex: { oss: !!(x.codex && x.codex.oss) }, compressAt: num(x.compressAt, 3000, 200000, DEFAULTS.compressAt), keepRecent: num(x.keepRecent, 2, 40, DEFAULTS.keepRecent), offlineAuto: x.offlineAuto !== false };
+    return { roles, gemini: { model: gm }, deepseek: { model: dm }, jcode: { provider: jp, model: jm }, codex: { oss: !!(x.codex && x.codex.oss) }, compressAt: num(x.compressAt, 3000, 200000, DEFAULTS.compressAt), keepRecent: num(x.keepRecent, 2, 40, DEFAULTS.keepRecent), offlineAuto: x.offlineAuto !== false };
   }
 
-  /** Lõi nào đang dùng được. health: { online, socin, device, gemini, jcode, codex } (true/false). */
+  /** Lõi nào đang dùng được. health: { online, socin, device, gemini, deepseek, jcode, codex } (true/false). */
   function usable(engine, health) {
     const h = health || {}; const e = ENGINES[engine]; if (!e) return false;
     if (e.cloud && !h.online && engine !== 'codex') return false;
@@ -208,5 +212,5 @@
     return `- ${ts} · ${who}: ${tag}${String(text).replace(/\s+/g, ' ').trim().slice(0, 600)}`;
   }
 
-  return { ENGINES, ROLES, ROLE_IDS, GEMINI_MODELS, DEFAULTS, cleanConfig, usable, pick, tokens, msgText, historyTokens, safeCut, compressPlan, compressPrompt, roughSummary, applySummary, classify, workerPrompt, toOpenAI, toOpenAITools, fromOpenAI, addUsage, usageSummary, journalLine };
+  return { ENGINES, ROLES, ROLE_IDS, GEMINI_MODELS, DEEPSEEK_MODELS, DEFAULTS, cleanConfig, usable, pick, tokens, msgText, historyTokens, safeCut, compressPlan, compressPrompt, roughSummary, applySummary, classify, workerPrompt, toOpenAI, toOpenAITools, fromOpenAI, addUsage, usageSummary, journalLine };
 });
