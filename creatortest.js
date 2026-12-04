@@ -126,6 +126,7 @@ else echo ok; fi\n`, { mode: 0o755 });
     ok((await post('/api/cr/library/reveal', { id: '../x' }, P)).s === 400, 'mở thư mục chặn id lạ');
     ok((await post('/api/cr/project/delete', { id, confirm: 'sai' }, P)).s === 400, 'xóa dự án cần gõ tên');
     ok((await get('/creator.html', P)).s === 200, 'trang creator.html');
+    { const h = (await get('/creator.html', P)).t; const js = h.split('<script>\n')[1].split('</script>')[0]; let okjs = true; try { new Function(js); } catch (e) { okjs = false; console.log(e.message); } ok(okjs, 'mã giao diện creator.html không lỗi cú pháp'); }
   } catch (e) { fail++; console.log('LỖI', e); }
   srv.kill(); fake.close(); img.close(); gem.close(); console.log(`\n${pass} đạt, ${fail} lỗi`); process.exit(fail ? 1 : 0);
 });
