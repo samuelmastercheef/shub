@@ -120,6 +120,10 @@ else echo ok; fi\n`, { mode: 0o755 });
     ok((await post('/api/cr/schedule/send', { id, item: items[0].id }, P)).s === 400, 'không gửi lặp mục đã gửi');
     const s2 = await post('/api/cr/schedule/send', { id, item: items[1].id }, P); ok(s2.j.ok && fs.existsSync(s2.j.project.schedule[1].result.exported + '/noi-dung.txt'), 'kênh "xuất gói" copy nội dung + video');
     const st = JSON.parse((await get('/api/cr/stats', P)).t); ok(st.videos >= 1 && st.byStatus.sent === 2, 'thống kê');
+    const lb = JSON.parse((await get('/api/cr/library', P)).t); ok(lb.items.some((x) => x.project === id && x.kind === 'video' && x.file === 'video.mp4') && lb.items.some((x) => x.kind === 'image'), 'thư viện liệt kê video + ảnh của dự án');
+    const lv = JSON.parse((await get('/api/cr/library?kind=video', P)).t); ok(lv.items.length >= 1 && lv.items.every((x) => x.kind === 'video'), 'thư viện lọc theo loại');
+    const pjl = JSON.parse((await get('/api/cr/projects', P)).t); ok(pjl.items.some((x) => x.id === id && x.cover), 'danh sách dự án có ảnh bìa');
+    ok((await post('/api/cr/library/reveal', { id: '../x' }, P)).s === 400, 'mở thư mục chặn id lạ');
     ok((await post('/api/cr/project/delete', { id, confirm: 'sai' }, P)).s === 400, 'xóa dự án cần gõ tên');
     ok((await get('/creator.html', P)).s === 200, 'trang creator.html');
   } catch (e) { fail++; console.log('LỖI', e); }
