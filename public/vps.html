@@ -19,6 +19,8 @@ button.g{background:transparent;border:1px solid var(--line);color:var(--tx)}but
 .f2{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}label.k{font-size:12px;color:var(--mut)}
 #log{background:var(--logbg);border-radius:8px;padding:10px;min-height:160px;max-height:300px;overflow:auto;white-space:pre-wrap;font:12px/1.4 ui-monospace,Menlo,monospace;color:var(--logtx)}
 .tag{font-size:11px;padding:1px 7px;border-radius:99px;background:var(--ok-bg);color:var(--ok)}.tag.off{background:var(--off-bg);color:var(--mut)}
+.dkwarn{margin-top:10px;padding:8px 10px;border-radius:8px;border:1px solid var(--warn);display:flex;gap:10px;align-items:center;justify-content:space-between}
+#right>.card{flex-shrink:0}
 dialog{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:12px;width:520px;max-width:94vw}dialog::backdrop{background:#0008}
 .mut{color:var(--mut);font-size:12px}code{background:var(--logbg);padding:1px 5px;border-radius:4px;word-break:break-all}
 </style><link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/brand.css"><link rel="icon" href="/brand/socin-icon.svg"></head><body><main>
@@ -47,12 +49,12 @@ dialog{background:var(--card);color:var(--tx);border:1px solid var(--line);borde
 
 <script>
 const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let servers=[],cur=null,status=null,editP=null,tab='home',BK=null,DK=null,SY=null;
+let servers=[],cur=null,status=null,editP=null,tab='home',BK=null,DK=null,SY=null,DC=null;
 const api=(p,b)=>fetch('/api/vps/'+p,b?{method:'POST',body:JSON.stringify(b)}:{}).then(r=>r.json());
 async function init(){servers=(await api('servers')).servers;if(!cur||!servers.find(s=>s.id===cur))cur=servers[0]&&servers[0].id;drawList();if(cur)select(cur)}
 function drawList(){$('list').innerHTML=servers.map(s=>`<div class="srv ${s.id===cur?'on':''}" onclick="select('${s.id}')"><span><b>${esc(s.name)}</b><br><small>${esc(s.user)}@${esc(s.host)}</small></span><button class="g" onclick="event.stopPropagation();editSrv('${s.id}')">Sửa</button></div>`).join('')||'<span class="mut">Chưa có server</span>'}
 const S=()=>servers.find(s=>s.id===cur);
-async function select(id){cur=id;status=null;BK=DK=SY=null;drawList();draw();refresh();loadTab()}
+async function select(id){cur=id;status=null;BK=DK=SY=DC=null;drawList();draw();refresh();loadTab()}
 async function refresh(){const s=S();if(!s)return;$('stbtn')&&($('stbtn').disabled=true);const r=await api('status',{server:s.id});status=r;draw()}
 function pct(a,b){return b?Math.round(a/b*100):0}
 function draw(){
@@ -63,7 +65,7 @@ function draw(){
   <div class="stat"><span>RAM</span><b>${k.MEM_USED}/${k.MEM_TOTAL} MB</b><div class="bar"><i style="width:${pct(k.MEM_USED,k.MEM_TOTAL)}%;background:${pct(k.MEM_USED,k.MEM_TOTAL)>85?'var(--bad)':'var(--ok)'}"></i></div></div>
   <div class="stat"><span>Ổ đĩa</span><b>${k.DISK_PCT}%</b><div class="bar"><i style="width:${k.DISK_PCT}%;background:${k.DISK_PCT>85?'var(--bad)':k.DISK_PCT>70?'var(--warn)':'var(--ok)'}"></i></div></div>
   <div class="stat"><span>Hoạt động</span><b style="font-size:14px">${esc(k.UPTIME||'')}</b><span>${esc(k.PM2||k.DOCKER||'')}</span></div></div>
-  <div class="mut" style="margin-top:8px">${esc(k.HOST)} · ${esc(k.OS)} · cron shub: ${k.CRON||0} tác vụ</div>`
+  <div class="mut" style="margin-top:8px">${esc(k.HOST)} · ${esc(k.OS)} · cron shub: ${k.CRON||0} tác vụ</div>${k.NODOCKER||k.COMPOSE==='0'?`<div class="dkwarn">🐳 ${k.NODOCKER?'VPS chưa cài Docker':'VPS thiếu Docker Compose plugin'}${s.projects.some(p=>p.pm==='docker')?', dự án Docker Compose sẽ không chạy được':''}. <button class="cta" data-a="tab" data-v="docker">Cài Docker</button></div>`:''}`
   :`<div class="mut">${status?('Không kết nối được: '+esc(status.error||'')):'Đang kiểm tra…'}</div>`;
  const c=s.cleanup||{};
  const homeHtml=`<div class="card"><h2>${esc(s.name)} <span><button class="g" id="stbtn" onclick="refresh()">Làm mới</button></span></h2>${stats}</div>
@@ -109,7 +111,7 @@ function render(s,homeHtml){
  $('log').textContent=prev;if($('b_db')&&BK&&BK.backup)$('b_db').value=BK.backup.dbMode||'none'}
 async function loadTab(){if(!cur)return;
  if(tab==='backup'){const g=await api('backup/get',{server:cur});const l=await api('backup/list',{server:cur});BK={...g,...l};draw()}
- if(tab==='docker'){DK=await api('docker/list',{server:cur});draw()}
+ if(tab==='docker'){DC=null;const [a,c]=await Promise.all([api('docker/list',{server:cur}),api('docker/check',{server:cur})]);DK=a;DC=c;draw()}
  if(tab==='sys'){SY=await api('sys/list',{server:cur});draw()}}
 const fmt=n=>n>1e9?(n/1e9).toFixed(2)+' GB':n>1e6?(n/1e6).toFixed(1)+' MB':Math.round(n/1e3)+' KB';
 function tdate(n){const m=n.match(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/);return m?`${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}`:n}
@@ -131,14 +133,31 @@ function backupHtml(s){
  ${b.map(x=>`<tr><td>${x.pinned?'<span class="pin">📌</span> ':''}${tdate(x.name)}${mir.has(x.name)?' <span class="tag">đã có trên Mac</span>':''}</td><td>${esc(x.label)}</td><td>${fmt(x.bytes)}</td><td class="mut">${esc((x.commits||'').split(',').join(' · '))}</td>
  <td class="sm"><button class="g" data-a="bk-act" data-v="contents" data-n="${esc(x.name)}">Xem</button><button class="g" data-a="bk-act" data-v="verify" data-n="${esc(x.name)}">Kiểm tra</button><button class="g" data-a="bk-dl" data-n="${esc(x.name)}">Tải về Mac</button><button class="g" data-a="bk-act" data-v="restore-tmp" data-n="${esc(x.name)}">Giải nén thử</button><button class="g" data-a="bk-act" data-v="restore-inplace" data-n="${esc(x.name)}">Khôi phục đè</button><button class="g" data-a="bk-act" data-v="${x.pinned?'unpin':'pin'}" data-n="${esc(x.name)}">${x.pinned?'Bỏ ghim':'Ghim'}</button><button class="r" data-a="bk-act" data-v="delete" data-n="${esc(x.name)}">Xóa</button></td></tr>`).join('')||'<tr><td colspan="5" class="mut">Chưa có bản backup nào. Bấm "Backup ngay".</td></tr>'}</table>
  <p class="mut">"Khôi phục đè" chỉ khôi phục mã nguồn/file về đường dẫn gốc, và tự tạo bản backup an toàn (được ghim) ngay trước đó. Dump DB và volume nằm trong bản backup, dùng "Giải nén thử" để lấy ra và nạp thủ công.</p></div>`}
+// Kiểm tra + cài Docker Engine và Compose plugin
+function setupHtml(){
+ if(!DC)return '<div class="card">Đang kiểm tra Docker trên VPS…</div>';
+ if(!DC.ok)return `<div class="card">Không kiểm tra được Docker: ${esc(DC.error||'')}</div>`;
+ const yes=t=>`<span class="tag">${esc(t)}</span>`,no=t=>`<span class="tag off">${esc(t)}</span>`;
+ const rows=[['Hệ điều hành',esc(DC.os)+' · '+esc(DC.arch)],
+  ['Docker Engine',DC.docker?yes(DC.docker)+(DC.dockerActive?'':' '+no('dịch vụ chưa chạy')):no('chưa cài')],
+  ['Docker Compose',DC.compose?yes(DC.compose):no('chưa có')+(DC.composeLegacy?` <span class="mut">(có docker-compose cũ ${esc(DC.composeLegacy)}, S VPS dùng "docker compose" bản mới)</span>`:'')],
+  ['RAM / swap',`${DC.memMB} MB / ${DC.swapMB} MB${DC.needSwap?' <span class="mut">(RAM dưới 4 GB và chưa có swap: nên thêm swap để build image không bị hết RAM)</span>':''}`],
+  ['Quyền',DC.root?'root':DC.canRoot?esc(DC.user)+' (sudo)':no(esc(DC.user)+': không có quyền root')]];
+ const tbl=`<table>${rows.map(r=>`<tr><td class="mut" style="width:160px">${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>`;
+ if(DC.ready)return `<div class="card"><h2>Docker trên VPS <button class="g" data-a="dc-check">Kiểm tra lại</button></h2><div>✅ Docker ${esc(DC.docker)} · Compose ${esc(DC.compose)} sẵn sàng${DC.needSwap?` · <button class="g" data-a="dc-swap">Thêm 2 GB swap</button>`:''}</div></div>`;
+ return `<div class="card dkset"><h2>Cài Docker lên VPS <button class="g" data-a="dc-check">Kiểm tra lại</button></h2>${tbl}
+ ${DC.canRoot?`<p class="mut">S VPS sẽ cài ${DC.docker?'phần còn thiếu (Compose plugin)':'Docker Engine, containerd, buildx và Compose plugin'} ${DC.method==='apt'?'từ kho apt chính thức của Docker (download.docker.com), nếu kho chưa hỗ trợ bản hệ điều hành này thì dùng gói của Ubuntu/Debian':'bằng script chính thức get.docker.com'}; bật dịch vụ Docker khi khởi động${DC.root?'':', thêm '+esc(DC.user)+' vào nhóm docker'}; chạy thử hello-world. Không gỡ gì đang có. Mất khoảng 1–3 phút.</p>
+ <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="dc_swap" style="width:auto;margin:0" ${DC.needSwap?'checked':''}> Thêm 2 GB swap (/swapfile) nếu VPS chưa có swap</label>
+ <div class="acts"><button class="cta" data-a="dc-install">🐳 Cài Docker + Compose</button></div>`
+ :'<p>Tài khoản SSH này không có quyền root. Sửa server để đăng nhập bằng <code>root</code> (hoặc tài khoản có sudo không hỏi mật khẩu) rồi kiểm tra lại.</p>'}</div>`}
 function dockerHtml(){
- if(!DK)return '<div class="card">Đang tải Docker…</div>';if(DK.nodocker)return '<div class="card">VPS này chưa cài Docker.</div>';
+ if(!DK)return setupHtml()+'<div class="card">Đang tải Docker…</div>';if(DK.nodocker)return setupHtml();
  if(DK.error)return `<div class="card">${esc(DK.error)}</div>`;
  const st={};(DK.stats||[]).forEach(x=>st[x.Name]=x);
  const proj={};(DK.containers||[]).forEach(c=>{const m=(c.Labels||'').match(/com\.docker\.compose\.project=([^,]+)/);(proj[m?m[1]:'']=proj[m?m[1]:'']||[]).push(c)});
  const row=c=>{const x=st[c.Names]||{};const up=c.State==='running';return `<tr><td><b>${esc(c.Names)}</b><br><span class="mut">${esc(c.Image)}</span></td><td>${up?'🟢':'⚪'} ${esc(c.Status)}<br><span class="mut">${esc(c.Ports||'')}</span></td><td class="mut">${x.CPUPerc?esc(x.CPUPerc)+' · '+esc(x.MemUsage):''}</td><td class="sm">${up?`<button class="g" data-a="dk" data-v="restart" data-i="${esc(c.Names)}">Restart</button><button class="g" data-a="dk" data-v="stop" data-i="${esc(c.Names)}">Dừng</button>`:`<button class="g" data-a="dk" data-v="start" data-i="${esc(c.Names)}">Chạy</button>`}<button class="g" data-a="dk" data-v="logs" data-i="${esc(c.Names)}">Log</button><button class="g" data-a="dk" data-v="inspect" data-i="${esc(c.Names)}">Chi tiết</button><button class="r" data-a="dk" data-v="rm" data-i="${esc(c.Names)}">Xóa</button></td></tr>`};
  const groups=Object.keys(proj).sort();
- return `<div class="card"><h2>Container <span class="mut">${(DK.containers||[]).length} container</span> <button class="g" data-a="dk-reload">Làm mới</button></h2>
+return setupHtml()+`<div class="card"><h2>Container <span class="mut">${(DK.containers||[]).length} container</span> <button class="g" data-a="dk-reload">Làm mới</button></h2>
  ${groups.map(g=>`<div class="sec"><b>${g?'Compose: '+esc(g):'Container riêng lẻ'}</b> ${g?`<span class="sm"><button class="g" data-a="dkp" data-v="compose-pull" data-p="${esc(g)}">Cập nhật image + chạy lại</button><button class="g" data-a="dkp" data-v="compose-restart" data-p="${esc(g)}">Restart</button><button class="g" data-a="dkp" data-v="compose-up" data-p="${esc(g)}">Up</button><button class="g" data-a="dkp" data-v="compose-logs" data-p="${esc(g)}">Log</button><button class="r" data-a="dkp" data-v="compose-down" data-p="${esc(g)}">Down</button></span>`:''}<table>${proj[g].map(row).join('')}</table></div>`).join('')||'<span class="mut">Không có container</span>'}</div>
  <div class="card"><h2>Dung lượng Docker</h2>${(DK.df||[]).map(x=>`<span class="stat" style="display:inline-block;margin:0 8px 8px 0"><span>${esc(x.Type)}</span><b style="font-size:14px">${esc(x.Size)}</b><span>có thể thu hồi ${esc(x.Reclaimable)}</span></span>`).join('')}
  <div class="acts"><button class="g" data-a="dk" data-v="prune-preview" data-i="">Xem trước dọn</button><button class="g" data-a="dk" data-v="prune" data-i="" data-c="Dọn container đã dừng, image không dùng và build cache? (không xóa volume)">Dọn Docker (an toàn)</button><button class="r" data-a="dk" data-v="prune-all-images" data-i="" data-c="Xóa TẤT CẢ image không có container nào dùng? Lần chạy sau phải tải lại.">Xóa mọi image không dùng</button></div></div>
@@ -163,7 +182,11 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(a==='bk-dl')return run('backup/download',{name:b.dataset.n});
  if(a==='bk-act'){let act=v,mode;if(v==='restore-tmp'){act='restore';mode='tmp'}if(v==='restore-inplace'){act='restore';mode='inplace'}
   const conf=v==='delete'?'Xóa vĩnh viễn bản backup này?':v==='restore-inplace'?'Khôi phục ĐÈ lên đường dẫn gốc trên VPS? Hệ thống tự backup bản hiện tại trước (được ghim). Dump DB/volume không bị đụng.':null;return run('backup/act',{name:b.dataset.n,act,mode},conf)}
- if(a==='dk-reload')return loadTab();
+ if(a==='dk-reload'||a==='dc-check')return loadTab();
+ if(a==='dc-install'||a==='dc-swap'){const sw=a==='dc-swap'||($('dc_swap')&&$('dc_swap').checked);const s=S();
+  const msg=a==='dc-swap'?`Thêm 2 GB swap (/swapfile) trên ${s.name} (${s.host})?`:`Cài Docker + Docker Compose lên ${s.name} (${s.host})?\n\nSẽ chạy với quyền root trên VPS: thêm kho apt của Docker, cài docker-ce, containerd, buildx, compose plugin${sw?', thêm 2 GB swap':''}, bật dịch vụ Docker.`;
+  if(!confirm(msg))return;$('log').textContent='Đang chạy…';const r=await api('docker/install',{server:cur,swap:sw});if(r.error){$('log').textContent=r.error;return}
+  return stream(r.id,()=>{loadTab();refresh()})}
  if(a==='dk')return run('docker/act',{act:v,id:b.dataset.i||undefined},b.dataset.c||(v==='rm'?'Xóa container này? (volume giữ nguyên)':v==='img-rm'?'Xóa image này?':null));
  if(a==='dkp')return run('docker/act',{act:v,project:b.dataset.p},v==='compose-down'?'Dừng và gỡ toàn bộ container của project này? (volume giữ nguyên)':null);
  if(a==='sy-reload')return loadTab();
