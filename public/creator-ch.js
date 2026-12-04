@@ -1,4 +1,4 @@
-// S Creator · thẻ "Kênh đăng qua API" ở tab Kết nối: YouTube cài trên máy + nút Đồng bộ 2 bên với Socin. Máy chủ: creatorch.js.
+// S Creator · thẻ "Kênh đăng qua API" ở Phát hành › Kênh: YouTube cài trên máy + nút Đồng bộ 2 bên với Socin. Máy chủ: creatorch.js.
 (() => {
   const PN = { tiktok: 'TikTok', threads: 'Threads', youtube: 'YouTube' };
   const ago = (t) => { if (!t) return 'chưa'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'vừa xong' : m < 60 ? m + ' phút trước' : new Date(t).toLocaleString('vi-VN'); };
@@ -13,7 +13,7 @@
     box.innerHTML = `<h2>Kênh đăng qua API</h2>
 <p class="mut" style="font-size:12.5px;margin-top:0">Kênh có API (YouTube, TikTok, Threads) đăng thẳng, không cần xuất gói. Dùng kênh đã nối trên Socin, hoặc tự cài YouTube ngay trên máy này. Facebook và Zalo vẫn xuất gói để người bấm đăng.</p>
 <div class="row"><button class="cta" id="ch_sync" ${S.linked ? '' : 'disabled'}>🔄 Đồng bộ 2 bên với Socin</button><label style="display:flex;gap:6px;align-items:center;margin:0;font-weight:400"><input type="checkbox" id="ch_push" checked> đẩy kênh YouTube trên máy lên Socin</label>
-<span class="mut" style="font-size:12.5px">${S.linked ? 'Lần cuối: ' + ago(S.lastSync && S.lastSync.at) : 'Chưa đăng nhập Socin (đăng nhập ở Socin Studio hoặc dán token bên dưới)'}</span></div>
+<span class="mut" style="font-size:12.5px">${S.linked ? 'Lần cuối: ' + ago(S.lastSync && S.lastSync.at) : 'Chưa đăng nhập Socin (đăng nhập ở Socin Studio hoặc dán token ở Cài đặt › Tài khoản Socin)'}</span></div>
 ${rep.length ? `<div style="font-size:12.5px;margin-bottom:10px">${rep.map((x) => '<div>• ' + E(x) + '</div>').join('')}</div>` : ''}
 <div class="grid2"><div>
 <b>Trên Socin</b> <span class="mut" style="font-size:12px">(khoá, token ở lại Socin)</span>
@@ -40,6 +40,5 @@ ${y.channels.map((c) => `<div style="font-size:13px">• ${E(c.title)} ${c.onSoc
     };
     document.querySelectorAll('.ch_rm').forEach((b) => b.onclick = async () => { if (!confirm('Gỡ kênh này khỏi S Creator trên máy? (không ảnh hưởng kênh trên Socin)')) return; try { await api('/api/cr/ch/yt/remove', { channelId: b.dataset.id }); await reloadAcc(); render(); } catch (e) { say(e.message, 1); } });
   }
-  const orig = LOAD.cn;
-  LOAD.cn = async () => { await orig(); if (!$('ch_card')) $('tp_cn').insertAdjacentHTML('afterbegin', '<div class="card" id="ch_card"><h2>Kênh đăng qua API</h2><div class="mut">Đang tải…</div></div>'); render(); };
+  window.CH_RENDER = render; // creator.html gọi khi mở Phát hành › Kênh
 })();

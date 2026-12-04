@@ -59,16 +59,24 @@ module.exports = function initChannels({ DIR, PROJ, OUT, rj, wj, bad, socin, has
   const videoOf = (p) => { const f = path.join(OUT, p.id, 'video.mp4'); if (!fs.existsSync(f)) bad('Chưa có video: dựng video ở bước 5 trước'); return f; };
 
   /** Đăng bằng YouTube API trên máy (adapter "youtube"): tải thẳng, không qua Socin. */
-  async function publishLocal(p, it) {
+  /** Đặt ảnh bìa cho video vừa tải (thumbnails.set, PNG/JPEG ≤ 2 MB; kênh cần xác minh số điện thoại mới đặt được). */
+  async function setThumb(access, vid, file) {
+    const buf = fs.readFileSync(file); if (buf.length > 2e6) bad('Ảnh bìa quá 2 MB');
+    const r = await fetch(YTAPI() + '/upload/youtube/v3/thumbnails/set?videoId=' + encodeURIComponent(vid) + '&uploadType=media', { method: 'POST', headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'image/png' }, body: buf, signal: AbortSignal.timeout(60000) }).catch(() => bad('Không kết nối được YouTube', 502));
+    if (!r.ok) { const j = await gjson(r); bad('Ảnh bìa: ' + gerr(j, r.status), 502); }
+  }
+  async function publishLocal(p, it, thumb) {
     const file = videoOf(p); const channelId = String(it.accountId || '').replace(/^yt:/, '');
     const access = await accessFor(channelId); const size = fs.statSync(file).size; const y = get().youtube;
-    const title = clip(it.title || p.name, 100).replace(/[<>]/g, '') || 'Video'; const desc = clip(it.caption, 5000).replace(/[<>]/g, '');
+    const title = clip(it.title || p.name, 100).replace(/[<>]/g, '') || 'Video'; const desc = String(it.caption ?? '').slice(0, 5000).replace(/[<>]/g, ''); const o = it.opt || {};
+    let n = 0; const tags = (Array.isArray(it.tags) ? it.tags : []).map((t) => String(t).replace(/[<>,]/g, '').slice(0, 60)).filter((t) => t && (n += t.length + 1) <= 500);
     const r = await fetch(YTAPI() + '/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', { method: 'POST', headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Length': String(size), 'X-Upload-Content-Type': 'video/mp4' },
-      body: JSON.stringify({ snippet: { title, description: desc, tags: tagsOf(desc), categoryId: '22' }, status: { privacyStatus: PRIV.includes(y.privacy) ? y.privacy : 'private', selfDeclaredMadeForKids: false } }), signal: AbortSignal.timeout(30000) }).catch(() => bad('Không kết nối được YouTube', 502));
+      body: JSON.stringify({ snippet: { title, description: desc, tags: tags.length ? tags : tagsOf(desc), categoryId: o.categoryId || '22', defaultLanguage: o.lang || 'vi', defaultAudioLanguage: o.lang || 'vi' }, status: { privacyStatus: PRIV.includes(o.privacy) ? o.privacy : PRIV.includes(y.privacy) ? y.privacy : 'private', selfDeclaredMadeForKids: !!o.kids, containsSyntheticMedia: !!o.synthetic } }), signal: AbortSignal.timeout(30000) }).catch(() => bad('Không kết nối được YouTube', 502));
     if (!r.ok) { const j = await gjson(r); bad('YouTube: ' + gerr(j, r.status), r.status === 401 ? 409 : 502); }
     const loc = r.headers.get('location'); if (!loc) bad('YouTube không mở phiên tải', 502);
-    const vid = await putVideo(loc, file, 'video/mp4');
-    return { videoId: vid, url: 'https://youtu.be/' + vid, via: 'youtube-api' };
+    const vid = await putVideo(loc, file, 'video/mp4'); const out = { videoId: vid, url: 'https://youtu.be/' + vid, via: 'youtube-api' };
+    if (thumb) { try { await setThumb(access, vid, path.join(OUT, p.id, thumb)); out.thumb = thumb; } catch (e) { out.thumbNote = e.message; } }
+    return out;
   }
 
   // ---- Socin ----
