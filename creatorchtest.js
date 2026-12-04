@@ -96,6 +96,15 @@ google.listen(0, () => socin.listen(0, async () => {
     ok(it2.remote && it2.remote.status === 'processing' && it2.remote.url === 'https://youtu.be/vidLocal01', 'trạng thái bài trên Socin kéo về lịch đăng');
     sy = await post('/api/cr/ch/sync', { push: false }, P); ok(S.started === 1, 'không tải lại lần hai');
     ok(fs.readFileSync(path.join(__dirname, 'public', 'creator.html'), 'utf8').includes('/creator-ch.js'), 'giao diện nạp thẻ Kênh đăng qua API');
+    // 6) một nền tảng nhiều kênh: mỗi kênh một lượt đăng riêng, bỏ mục trùng
+    const mc = await post('/api/cr/project/save', { name: 'Nhiều kênh', concept: 'một video đăng lên nhiều kênh youtube', channels: [{ platform: 'youtube', accountId: 'yt:ch9', accountName: 'Kênh Máy', adapter: 'youtube' }, { platform: 'youtube', accountId: 'acc-yt', accountName: 'Kênh Socin', adapter: 'socin' }, { platform: 'youtube', accountId: 'yt:ch9', adapter: 'youtube' }, { platform: 'tiktok', accountId: 'acc-tt', adapter: 'socin' }] }, P);
+    ok(mc.s === 200 && mc.j.project.channels.length === 3 && mc.j.project.channels.filter((c) => c.platform === 'youtube').length === 2, 'nhiều kênh YouTube trong một dự án, mục trùng bị bỏ');
+    const mid = mc.j.project.id; const mf = path.join(WS, 'creator', 'projects', mid + '.json'); const mp = JSON.parse(fs.readFileSync(mf, 'utf8'));
+    mp.script = { title: 'Mẹo', hook: 'h', scenes: [{ seconds: 3, narration: 'x' }], captions: { youtube: { title: 'Mẹo vốn', text: 'mô tả #meo', hashtags: [] }, tiktok: { title: 'Mẹo', text: 't', hashtags: [] } } }; fs.writeFileSync(mf, JSON.stringify(mp));
+    const pl = await post('/api/cr/schedule/plan', { id: mid, startDate: new Date(Date.now() + 864e5).toISOString().slice(0, 10), hours: [9], gapMinutes: 10 }, P);
+    const sch = (pl.j.project || {}).schedule || [];
+    ok(pl.s === 200 && sch.length === 3 && new Set(sch.map((x) => x.accountId)).size === 3 && sch.filter((x) => x.platform === 'youtube').every((x) => x.title === 'Mẹo vốn'), 'lịch đăng: mỗi kênh một lượt, dùng chung gói đăng của nền tảng');
+    ok(new Set(sch.map((x) => x.runAt)).size === 3, 'các kênh giãn giờ đăng theo khoảng cách đã chọn');
   } catch (e) { fail++; console.log('FAIL exception', e); }
   srv.kill(); google.close(); socin.close(); fs.rmSync(T, { recursive: true, force: true });
   console.log(`\n${pass} pass, ${fail} fail`); process.exit(fail ? 1 : 0);
