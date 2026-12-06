@@ -90,7 +90,9 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
     const pol = AI.decide(def, typeof ai.policies === 'function' ? ai.policies() : {});
     if (pol === 'deny') return { text: `Người dùng đã chặn lệnh "${name}".`, isError: true };
     if (pol === 'ask') {
-      const d = await waitFor(run, { kind: 'tool', stepId: step.id, title: `${who} muốn chạy: ${def.title || name}`, detail: `${name} ${JSON.stringify(args)}`, paid: def.access === 'paid' });
+      let cost = '';
+      if (name === 'gpu_run' && args && args.model) { try { const e = await ai.callTool('gpu_estimate', { model: args.model, provider: args.provider, count: 1 }, { confirmed: true, mode: 'read', via: 'chat' }); if (e && !e.isError && e.text) cost = '\n💰 ' + String(e.text).slice(0, 500); } catch { /* không có ước tính thì vẫn hỏi duyệt như cũ */ } }
+      const d = await waitFor(run, { kind: 'tool', stepId: step.id, title: `${who} muốn chạy: ${def.title || name}`, detail: `${name} ${JSON.stringify(args)}${cost}`, paid: def.access === 'paid' });
       if (d !== 'ok') return { text: 'Người dùng đã từ chối lệnh này.', isError: true };
     }
     const call = { name, title: def.title || name, input: args, at: now() }; step.calls = [...(step.calls || []), call]; persistRuns();

@@ -4,10 +4,11 @@
   "icon": "⚡",
   "version": "1.0.0",
   "category": "socin",
-  "description": "Chạy model GPU qua Socin (tạo ảnh, dựng 3D), xem job và chi phí.",
+  "description": "Chạy model GPU qua Socin (tạo ảnh, dựng 3D, chép lời), ước tính chi phí, hàng chờ gom lô, xem job và chi phí.",
   "tools": [
     "gpu_models",
     "gpu_run",
+    "gpu_estimate",
     "gpu_job",
     "gpu_jobs"
   ],
