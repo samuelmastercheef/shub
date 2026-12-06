@@ -36,6 +36,13 @@ const sh = (c, cwd = REPO) => execSync(c, { cwd, encoding: 'utf8', stdio: ['igno
   ok(T.parseVerdict('KẾT LUẬN: CHƯA ĐẠT\n- a') === 'fail' && T.parseVerdict('Kết luận: Đạt') === 'pass' && T.parseVerdict('VERDICT: PASS') === 'pass' && T.parseVerdict('ừm') === '', 'đọc kết luận AI duyệt');
   const rc = T.reviewConfig({ review: { scope: ['src/ui'], ai_block: 'true' } });
   ok(rc.enabled && rc.ai && rc.aiBlock && rc.scope[0] === 'src/ui' && !T.reviewConfig({ review: { enabled: false } }).enabled, 'cấu hình review: trong .socin-ci.yml');
+  // người rà thứ hai: Gemini rà bảo mật
+  ok(/BẢO MẬT: SẠCH/.test(T.securityPrompt({ title: 't', files: ['a.js'], diff: 'd' })) && /DIFF:\nd/.test(T.securityPrompt({ diff: 'd' })), 'lời nhờ rà bảo mật có định dạng kết luận và diff');
+  const s1 = T.parseSecurity('BẢO MẬT: 2 VẤN ĐỀ\n- [CAO] a.js:3: SQL ghép chuỗi\n- [THẤP] b.js:1: log token'); const s2 = T.parseSecurity('Bảo mật: sạch');
+  ok(s1.count === 2 && s1.high === 1 && !s1.clean && s2.clean && T.parseSecurity('không rõ').count === null, 'đọc kết quả rà bảo mật');
+  ok(/Bảo mật: 2 vấn đề/.test(T.statusLine({ block: 0, warn: 0 }, 'pass', s1)) && /Bảo mật: sạch/.test(T.statusLine({ block: 0, warn: 0 }, '', s2)) && !/Bảo mật/.test(T.statusLine({ block: 0, warn: 0 }, 'pass')), 'dòng trạng thái có kết quả bảo mật');
+  ok(T.reviewConfig({}).security === null && T.reviewConfig({ review: { security: 'true' } }).security === true && T.reviewConfig({ review: { security: false } }).security === false, 'review.security trong .socin-ci.yml (bỏ trống = theo cài đặt Socin CI)');
+  ok(/Rà bảo mật \(gemini-4-carbon\)/.test(T.commentMd({ g, ai: 'pass', aiText: '', ok: true, sec: s1, secText: 'BẢO MẬT: 2', secModel: 'gemini-4-carbon' })), 'bình luận PR có phần rà bảo mật');
   ok(T.statusLine({ block: 0, warn: 2 }, 'pass').length <= 139 && /CHƯA ĐẠT/.test(T.commentMd({ g, ai: 'fail', aiText: 'x', ok: false })), 'dòng trạng thái và bình luận PR');
   ok(K.allowed('plan', 'query') && K.needsAsk('edit', 'query'), 'db_query dùng được ở chế độ Kế hoạch nhưng luôn hỏi');
 

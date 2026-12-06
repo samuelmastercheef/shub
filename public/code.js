@@ -131,6 +131,7 @@ function opLabel(b) {
     case 'run_command': return ['Chạy', i.command];
     case 'git_commit': return ['Commit', `"${i.message || ''}"`];
     case 'todo_write': return ['Kế hoạch', ''];
+    case 'wide_read': return ['Đọc rộng', (i.paths && i.paths.length ? i.paths.join(', ') + ' · ' : '') + (i.question || '')];
     case 'delegate_task': return ['Giao thợ phụ', (ENGINE_NAME[i.engine] || 'Tự chọn') + (i.task ? ' · ' + i.task : '')];
     default: return [(toolDef(b.name) || {}).title || b.name, JSON.stringify(i)];
   }
@@ -191,6 +192,7 @@ function askHtml(p) {
   const pv = p.pv; let what = '', body = '', always = '';
   if (pv.kind === 'diff') { what = pv.isNew ? `Tạo file ${pv.file}?` : `Sửa ${pv.file}?`; body = fileCard(pv); always = 'Có, và tự sửa file trong phiên này'; }
   else if (pv.kind === 'term') { what = 'Chạy lệnh này?'; body = `<div class="term"><div class="th"><span>$</span><code>${esc(pv.command)}</code></div></div>`; always = `Có, và không hỏi lại với <code>${esc(K.commandKey(pv.command))}</code>`; }
+  else if (pv.kind === 'wide') { what = 'Gửi mã dự án cho Gemini đọc?'; body = `<div class="term"><div class="th"><span>🔭</span><code>${esc(pv.paths && pv.paths.length ? pv.paths.join(', ') : 'Cả dự án (bỏ .env, khoá, build)')}</code></div><pre>${esc(pv.question)}\n\nMã được gửi sang Google. Chỉ nên dùng khoá Gemini trả phí (gói miễn phí Google dùng dữ liệu để cải thiện sản phẩm).</pre></div>`; }
   else if (pv.kind === 'delegate' && pv.tasks && pv.tasks.length) {
     what = `Giao ${pv.tasks.length} gói cho ${pv.tasks.length} thợ chạy song song (mỗi thợ một worktree riêng)?`;
     body = pv.tasks.map((t, i) => `<div class="term"><div class="th"><span>🛠</span><code>${esc((t.name || 'Gói ' + (i + 1)) + ' · ' + (ENGINE_NAME[t.engine] || 'Tự chọn'))}</code></div><div class="sm mut" style="padding:2px 10px">Phạm vi: ${esc(t.scope.join(', ') || 'cả dự án')}</div><pre>${esc(t.task)}</pre></div>`).join('') + (pv.overlap && pv.overlap.length ? `<p class="err sm">Phạm vi chồng nhau (${esc(pv.overlap.join('; '))}): Socin Code sẽ từ chối, bảo agent chia lại.</p>` : '');
@@ -607,9 +609,12 @@ function renderRoles(st) {
     <div class="sm">Lõi: ${['socin', 'device', 'gemini', 'jcode', 'codex'].map((e) => `${dot(h[e])}${esc(ENGINE_NAME[e])}`).join(' · ')}</div>
     <div class="row sm"><input id="gemKey" type="password" placeholder="${st.geminiKey ? 'Đã có khoá Gemini (nhập để đổi)' : 'Khoá Gemini (aistudio.google.com/apikey)'}" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px">
       <select id="gemModel">${st.geminiModels.map((m) => `<option ${st.config.gemini.model === m ? 'selected' : ''}>${m}</option>`).join('')}</select><button class="ghost sm" id="gemSave">Lưu</button></div>
+    <div class="row sm"><span class="mut">Đọc rộng (&gt;${n(st.config.gemini.wideAt)} token):</span><select id="gemWide">${st.geminiModels.map((m) => `<option ${st.config.gemini.wideModel === m ? 'selected' : ''}>${m}</option>`).join('')}</select>
+      <span class="mut">Rà bảo mật PR:</span><select id="gemReview">${st.geminiModels.map((m) => `<option ${st.config.gemini.reviewModel === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
+    <div class="sm mut">Gemini đọc cả repo cho Claude (lệnh wide_read, luôn hỏi trước) và rà bảo mật PR ở Socin Kiểm định (bật trong Socin CI). Dùng khoá trả phí: gói miễn phí Google dùng dữ liệu để cải thiện sản phẩm.</div>
     <div class="sm mut">7 ngày: đám mây ${n(u.cloud)} token · trên máy ${n(u.local)} token · thư ký tiết kiệm ${n(u.saved)} token. Chưa có jcode/Codex thì cài theo hướng dẫn của từng dự án, Socin tự nhận.</div>`;
   box.querySelectorAll('select[data-role]').forEach((el) => { el.onchange = async () => renderRoles(await api('POST', '/api/roles/config', { roles: { [el.dataset.role]: el.value } }).catch((e) => (alert(e.message), st))); });
-  $('gemSave').onclick = async () => { const k = $('gemKey').value.trim(); renderRoles(await api('POST', '/api/roles/config', { gemini: { model: $('gemModel').value }, ...(k ? { geminiKey: k } : {}) }).catch((e) => (alert(e.message), st))); };
+  $('gemSave').onclick = async () => { const k = $('gemKey').value.trim(); renderRoles(await api('POST', '/api/roles/config', { gemini: { model: $('gemModel').value, wideModel: $('gemWide').value, reviewModel: $('gemReview').value }, ...(k ? { geminiKey: k } : {}) }).catch((e) => (alert(e.message), st))); };
 }
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#modelPop,#modelBtn')) $('modelPop').hidden = true; });
 
