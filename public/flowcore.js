@@ -265,7 +265,7 @@ Nhu cầu: ${String(request).slice(0, 1500)}`;
         { id: 'gpu', type: 'tool', name: 'Ảnh cảnh mở đầu', cfg: { tool: 'gpu_run', args: '{"model":"flux-schnell","input":{"prompt":"vertical 9:16 opening shot for: {{Kịch bản}}"},"source":"flow"}' } },
         { id: 'out', type: 'output', name: 'Kịch bản + ảnh', cfg: { template: '{{Kịch bản}}\n\n{{Ảnh cảnh mở đầu}}' } },
       ], edges: [{ from: 'start', to: 'script' }, { from: 'script', to: 'cost' }, { from: 'cost', to: 'ok' }, { from: 'ok', to: 'gpu', port: 'ok' }, { from: 'gpu', to: 'out' }] },
-    { id: 'tpl-live-post', icon: '🎙', name: 'Chép lời buổi live thành bài', summary: 'Dán link ghi âm buổi live, Whisper chép lời giá rẻ (Workers AI ~$0,001/lượt), AI Socin tóm thành bài đăng; bạn duyệt trước khi dùng. Lưu ý: Workers AI hiện nhận đoạn ghi âm ngắn; đọc thẳng link dài đang trong lộ trình.',
+    { id: 'tpl-live-post', icon: '🎙', name: 'Chép lời buổi live thành bài', summary: 'Dán link ghi âm buổi live, Whisper chép lời giá rẻ (Workers AI ~$0,001/lượt), AI Socin tóm thành bài đăng; bạn duyệt trước khi dùng. Link https tối đa 25 MB (khoảng 1–2 giờ mp3 nén); file dài hơn thì cắt đoạn trước.',
       nodes: [
         { id: 'start', type: 'trigger', name: 'Link ghi âm', cfg: { sample: 'https://.../buoi-live.mp3' } },
         { id: 'stt', type: 'tool', name: 'Chép lời (Whisper)', cfg: { tool: 'gpu_run', args: '{"model":"whisper","input":{"audio_url":"{{input}}","language":"vi"},"source":"flow"}' } },
