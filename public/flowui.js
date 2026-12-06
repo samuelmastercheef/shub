@@ -106,7 +106,7 @@ function openEditor(el, flow) {
       <label class="mut sm" title="Mức quyền khi bước Lệnh chạy">Quyền lệnh <select id="feMode">${Object.entries(FC.MODES).map(([k, v]) => `<option value="${k}" ${flow.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <span class="flex"></span><input id="feIn" class="in" placeholder="Dữ liệu vào khi chạy (bỏ trống = mẫu)"><button class="cta" id="feSave">Lưu</button></div>
     <div class="fe-sum"><input id="feSum" value="${esc(flow.summary)}" placeholder="Mô tả ngắn: flow này làm gì"><span class="fe-warn" id="feWarn"></span></div>
-    <div class="fe-main"><aside class="fe-pal"><h3>Kéo bước vào khung</h3>${Object.entries(T).map(([k, t]) => `<div class="fe-pi" draggable="true" data-t="${k}"><i style="background:${t.color}">${t.icon}</i><div><b>${t.label}</b><small>${t.desc}</small></div></div>`).join('')}<h3 class="sp">Agent của bạn</h3><div id="fePalAg"></div><div class="fe-agai"><input id="feAgAsk" placeholder="✨ Mô tả agent cần tạo"><button class="ghost sm" id="feAgGo">Tạo bằng AI</button></div>
+    <div class="fe-main"><aside class="fe-pal"><h3>Kéo bước vào khung</h3>${Object.entries(T).map(([k, t]) => `<div class="fe-pi" draggable="true" data-t="${k}"><i style="background:${t.color}">${t.icon}</i><div><b>${t.label}</b><small>${t.desc}</small></div></div>`).join('')}<h3 class="sp">Khối dựng sẵn</h3>${FC.PRESETS.map((b) => `<div class="fe-pi" draggable="true" data-d="ps:${b.id}"><i style="background:${T.tool.color}">${b.icon}</i><div><b>${b.label}</b><small>${b.desc}</small></div></div>`).join('')}<h3 class="sp">Agent của bạn</h3><div id="fePalAg"></div><div class="fe-agai"><input id="feAgAsk" placeholder="✨ Mô tả agent cần tạo"><button class="ghost sm" id="feAgGo">Tạo bằng AI</button></div>
       <h3 class="sp">Kết nối</h3><div id="fePalCn"></div><p class="mut sm" style="margin-top:8px">Kéo kết nối thả lên một bước Agent để cho agent dùng; thả ra khung trống để tạo bước Lệnh. Nhấp đúp để thêm vào giữa khung.</p></aside>
       <div class="fe-cv" id="feCv"><div class="fe-world" id="feWorld"><svg class="fe-edges" id="feEdges"></svg><div id="feNodes"></div></div><div class="fe-dock"><button class="fe-runbtn" id="feRun" title="Chạy một lần"><span>▶</span></button><div class="fe-docklb"><b>Chạy một lần</b><small id="feDockSt">Lưu rồi chạy từ bước Bắt đầu</small></div><span class="fe-sep"></span><button class="fe-tb" id="feLay" title="Tự xếp gọn">⇶</button><button class="fe-tb" id="feFit" title="Vừa khung">⤢</button><button class="fe-tb" id="feZo" title="Thu nhỏ">−</button><button class="fe-tb" id="feZi" title="Phóng to">＋</button></div><div class="fe-hint">Bấm ＋ cạnh một bước để nối bước tiếp • kéo chấm sang bước khác để nối • Delete xoá</div><div class="fe-quick" id="feQuick" hidden></div></div>
       <aside class="fe-ins" id="feIns"></aside></div>
@@ -141,6 +141,7 @@ function openEditor(el, flow) {
   async function drop(d, x, y, target) {
     const [kind, v] = [d.slice(0, d.indexOf(':')), d.slice(d.indexOf(':') + 1)];
     if (kind === 't' && T[v]) return add(v, x, y);
+    if (kind === 'ps') { const b = FC.PRESETS.find((z) => z.id === v); if (!b) return; const n = add(b.type, x, y); Object.assign(n.cfg, b.cfg); n.name = b.label; return draw(); }
     if (kind === 'ag') { add('agent', x, y); const n = F.nodes[F.nodes.length - 1]; const a = agentsCache.find((z) => z.id === v); n.cfg.agentId = v; if (a) n.name = a.name; return draw(); }
     if (kind === 'cn') {
       const tn = target && F.nodes.find((n) => n.id === target);
@@ -190,6 +191,7 @@ function openEditor(el, flow) {
   function quick(nodeId, port, px, py) {
     const q = $('feQuick'); const src = F.nodes.find((n) => n.id === nodeId); const r = cv.getBoundingClientRect();
     const items = [...Object.entries(T).filter(([k]) => k !== 'trigger').map(([k, t]) => ({ d: 't:' + k, icon: t.icon, color: t.color, l: t.label, s: t.desc })),
+      ...FC.PRESETS.map((b) => ({ d: 'ps:' + b.id, icon: b.icon, color: T.tool.color, l: b.label, s: b.desc })),
       ...agentsCache.map((a) => ({ d: 'ag:' + a.id, icon: a.icon, color: T.agent.color, l: a.name, s: 'Agent' })),
       ...Object.entries(conns()).map(([k, list]) => ({ d: 'cn:' + k, icon: CONN_ICON(k), color: CONN_COLOR[k] || '#7A5AF8', l: CONN_LABEL(k), s: list.length + ' lệnh' }))];
     q.innerHTML = `<input placeholder="Tìm bước, agent, kết nối…" id="feQs"><div class="qi">${items.map((it, i) => `<button data-i="${i}"><i style="background:${it.color}">${esc(it.icon)}</i><span><b>${esc(it.l)}</b><small>${esc(it.s)}</small></span></button>`).join('')}</div>`;

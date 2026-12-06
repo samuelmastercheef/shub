@@ -20,6 +20,7 @@ async function until(id, want, ms = 8000) { for (let i = 0; i < ms / 100; i++) {
   ok(FC.checkText('contains', 'lỗi|error', 'Có LỖI rồi') && FC.checkText('not_contains', 'ok', 'fail') && FC.checkText('empty', '', '  '), 'điều kiện chữ không dấu, nhiều cụm');
   ok(FC.toolArgs('{"repo":"{{input}}","n":2}', { input: 'a"b' }).repo === 'a"b', 'tham số lệnh thay biến an toàn trong JSON');
   ok(FC.TEMPLATES.every((t) => FC.check(FC.fromTemplate(t)).length === 0), 'các mẫu flow hợp lệ');
+  ok(FC.PRESETS.map((b) => b.cfg.tool).join() === 'ai_run,gpu_run,gpu_estimate' && FC.toolArgs(FC.PRESETS[1].cfg.args, { input: 'ghế' }).priority === 'batch', 'khối dựng sẵn: Viết bằng AI, Hàng chờ GPU (gom lô), Ước tính chi phí');
   const ag = FC.cleanAgent({ name: 'X', tools: ['hub_status', 'bad name!'], mode: 'zzz', maxSteps: 99 });
   ok(ag.tools.length === 1 && ag.mode === 'edit' && ag.maxSteps === 20, 'làm sạch agent');
   const sug = FC.parseAgentSuggestion('```json\n{"name":"VPS","icon":"🖥","role":"r","mode":"read","tools":["vps_status","khong_co"]}\n```', [{ name: 'vps_status' }]);
@@ -64,7 +65,7 @@ socin.listen(0, async () => {
     ok(['list_flows', 'run_flow', 'list_agents', 'ask_agent'].every((n) => tools0.includes(n)), 'sổ lệnh chat có lệnh flow và agent');
 
     // flow lệnh + điều kiện + kết quả (không cần model)
-    const tpl = (await req('/api/flow/flows')).j.templates; ok(tpl.length === 4 && tpl.some((t) => t.name === 'Tạo ảnh bằng GPU'), 'có 4 mẫu flow (gồm Tạo ảnh bằng GPU)');
+    const tpl = (await req('/api/flow/flows')).j.templates; ok(tpl.length === 7 && tpl.some((t) => t.name === 'Tạo ảnh bằng GPU') && tpl.some((t) => t.name === 'Đăng bài kèm ảnh hàng tuần'), 'có 7 mẫu flow (gồm GPU, đăng bài hàng tuần, video ngắn, chép lời live)');
     const f1 = { name: 'Kiểm tra', nodes: [
       { id: 's', type: 'trigger', cfg: { sample: 'mẫu' } }, { id: 't', type: 'tool', name: 'Trạng thái', cfg: { tool: 'hub_status', args: '{}' } },
       { id: 'c', type: 'condition', cfg: { how: 'contains', value: 'apps' } }, { id: 'y', type: 'output', cfg: { template: 'CÓ {{Trạng thái}}' } }, { id: 'n', type: 'output', cfg: { template: 'KHÔNG' } }],

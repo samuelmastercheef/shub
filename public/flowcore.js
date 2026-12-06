@@ -25,6 +25,12 @@
   const MODELS = { auto: 'Tự động', socin: 'AI Socin', local: 'Trên máy' };
   const MODES = { read: 'Chỉ xem', edit: 'Xem và thao tác', full: 'Đầy đủ' };
   const HOW = { contains: 'Có chứa chữ', not_contains: 'Không chứa chữ', empty: 'Rỗng', ai: 'Hỏi AI (Có / Không)' };
+  // Khối dựng sẵn: bước Lệnh đã điền lệnh + tham số cho việc hay dùng (AI viết tiết kiệm, GPU gom lô ban đêm, ước tính chi phí).
+  const PRESETS = [
+    { id: 'ai_write', icon: '✍️', label: 'Viết bằng AI', desc: 'AI Socin viết tiết kiệm (Haiku / Workers AI), ghi chi phí', type: 'tool', cfg: { tool: 'ai_run', args: '{"prompt":"{{input}}","feature":"flow","quality":"fast"}' } },
+    { id: 'gpu_queue', icon: '🌙', label: 'Hàng chờ GPU', desc: 'Gửi job GPU vào hàng chờ, gom lô chạy giờ rẻ ban đêm', type: 'tool', cfg: { tool: 'gpu_run', args: '{"model":"flux-schnell","input":{"prompt":"{{input}}"},"source":"flow","priority":"batch"}' } },
+    { id: 'gpu_cost', icon: '💰', label: 'Ước tính chi phí GPU', desc: 'Xem giá, tổng tiền và trần chi tiêu trước khi chạy', type: 'tool', cfg: { tool: 'gpu_estimate', args: '{"model":"flux-schnell","count":1}' } },
+  ];
   const LIMITS = { nodes: 60, cfg: 8000, flows: 200, agents: 50, agentSteps: 20 };
 
   function defaultCfg(type) {
@@ -241,14 +247,40 @@ Nhu cầu: ${String(request).slice(0, 1500)}`;
         { id: 'gpu', type: 'tool', name: 'Chạy Flux trên GPU', cfg: { tool: 'gpu_run', args: '{"model":"flux-dev","input":{"prompt":"{{input}}"},"source":"flow"}' } },
         { id: 'out', type: 'output', name: 'Ảnh', cfg: { template: '{{input}}' } },
       ], edges: [{ from: 'start', to: 'prompt' }, { from: 'prompt', to: 'gpu' }, { from: 'gpu', to: 'out' }] },
+    { id: 'tpl-weekly-post', icon: '🗓', name: 'Đăng bài kèm ảnh hàng tuần', summary: 'Mỗi sáng thứ Hai (đặt giờ chạy) AI Socin viết bài tiết kiệm, viết prompt ảnh, ảnh vào hàng chờ GPU gom lô ban đêm; bạn duyệt bài rồi tạo bài nháp.',
+      nodes: [
+        { id: 'start', type: 'trigger', name: 'Chủ đề tuần', cfg: { sample: 'Mẹo giữ ấm phòng khách mùa đông', schedule: '08:00' } },
+        { id: 'write', type: 'tool', name: 'Viết bài', cfg: { tool: 'ai_run', args: '{"prompt":"Viết một bài Facebook Page dưới 250 chữ, giọng thân thiện, có lời kêu gọi cuối bài, về: {{input}}","feature":"fbpage_ai","quality":"fast"}' } },
+        { id: 'img', type: 'tool', name: 'Prompt ảnh', cfg: { tool: 'ai_run', args: '{"prompt":"Viết prompt tạo ảnh tiếng Anh, một đoạn, minh hoạ bài sau. Chỉ trả prompt.\\n{{Viết bài}}","feature":"flow","max_tokens":300}' } },
+        { id: 'gpu', type: 'tool', name: 'Hàng chờ GPU', cfg: { tool: 'gpu_run', args: '{"model":"flux-schnell","input":{"prompt":"{{Prompt ảnh}}"},"source":"flow","priority":"batch"}' } },
+        { id: 'ok', type: 'approval', name: 'Duyệt bài', cfg: { message: 'Đọc bài AI viết. Ảnh đang chờ gom lô, xem ở GPU → Job khi xong.' } },
+        { id: 'out', type: 'output', name: 'Bài tuần này', cfg: { template: '{{Viết bài}}\n\nẢnh: {{Hàng chờ GPU}}' } },
+      ], edges: [{ from: 'start', to: 'write' }, { from: 'write', to: 'img' }, { from: 'img', to: 'gpu' }, { from: 'gpu', to: 'ok' }, { from: 'ok', to: 'out', port: 'ok' }] },
+    { id: 'tpl-post-video', icon: '🎬', name: 'Video ngắn từ bài viết', summary: 'Dán bài viết, AI Socin chuyển thành kịch bản video 30–45 giây và danh sách cảnh; xem chi phí GPU trước khi tạo ảnh cảnh mở đầu.',
+      nodes: [
+        { id: 'start', type: 'trigger', name: 'Bài viết', cfg: { sample: 'Dán nội dung bài viết vào đây' } },
+        { id: 'script', type: 'tool', name: 'Kịch bản', cfg: { tool: 'ai_run', args: '{"prompt":"Chuyển bài sau thành kịch bản video dọc 30–45 giây: câu mở đầu giữ chân 3 giây, 4–6 cảnh (lời đọc + hình), câu kết kêu gọi.\\n{{input}}","feature":"flow","quality":"fast"}' } },
+        { id: 'cost', type: 'tool', name: 'Ước tính chi phí', cfg: { tool: 'gpu_estimate', args: '{"model":"flux-schnell","count":6}' } },
+        { id: 'ok', type: 'approval', name: 'Duyệt chi phí', cfg: { message: 'Xem kịch bản và chi phí ước tính, duyệt để tạo ảnh cảnh mở đầu.' } },
+        { id: 'gpu', type: 'tool', name: 'Ảnh cảnh mở đầu', cfg: { tool: 'gpu_run', args: '{"model":"flux-schnell","input":{"prompt":"vertical 9:16 opening shot for: {{Kịch bản}}"},"source":"flow"}' } },
+        { id: 'out', type: 'output', name: 'Kịch bản + ảnh', cfg: { template: '{{Kịch bản}}\n\n{{Ảnh cảnh mở đầu}}' } },
+      ], edges: [{ from: 'start', to: 'script' }, { from: 'script', to: 'cost' }, { from: 'cost', to: 'ok' }, { from: 'ok', to: 'gpu', port: 'ok' }, { from: 'gpu', to: 'out' }] },
+    { id: 'tpl-live-post', icon: '🎙', name: 'Chép lời buổi live thành bài', summary: 'Dán link ghi âm buổi live, Whisper chép lời giá rẻ (Workers AI ~$0,001/lượt), AI Socin tóm thành bài đăng; bạn duyệt trước khi dùng. Lưu ý: Workers AI hiện nhận đoạn ghi âm ngắn; đọc thẳng link dài đang trong lộ trình.',
+      nodes: [
+        { id: 'start', type: 'trigger', name: 'Link ghi âm', cfg: { sample: 'https://.../buoi-live.mp3' } },
+        { id: 'stt', type: 'tool', name: 'Chép lời (Whisper)', cfg: { tool: 'gpu_run', args: '{"model":"whisper","input":{"audio_url":"{{input}}","language":"vi"},"source":"flow"}' } },
+        { id: 'write', type: 'tool', name: 'Viết bài', cfg: { tool: 'ai_run', args: '{"prompt":"Từ lời chép buổi live dưới đây, viết một bài đăng 200–300 chữ: 3 ý chính, sản phẩm/ưu đãi được nhắc, lời mời xem live sau.\\n{{Chép lời (Whisper)}}","feature":"flow","quality":"fast"}' } },
+        { id: 'ok', type: 'approval', name: 'Duyệt bài', cfg: { message: 'Đọc bài AI tóm từ buổi live, duyệt để lưu kết quả.' } },
+        { id: 'out', type: 'output', name: 'Bài từ buổi live', cfg: { template: '{{Viết bài}}' } },
+      ], edges: [{ from: 'start', to: 'stt' }, { from: 'stt', to: 'write' }, { from: 'write', to: 'ok' }, { from: 'ok', to: 'out', port: 'ok' }] },
   ];
   const AGENT_TEMPLATES = [
     { name: 'Vận hành máy', icon: '🛠', role: 'Theo dõi S Hub, Zoom worker và VPS; báo việc bất thường.', instructions: 'Luôn xem hub_status trước. Chỉ bật/tắt dịch vụ khi được giao rõ. Báo kết quả gạch đầu dòng.', mode: 'edit', tools: ['hub_status', 'list_apps', 'zoom_status', 'zoom_start', 'zoom_restart', 'vps_servers', 'vps_status', 'vps_logs'] },
     { name: 'Triển khai', icon: '🚀', role: 'Kiểm thử repo và triển khai lên VPS an toàn.', instructions: 'Chạy run_tests và đọc test_reports trước. Chỉ triển khai khi kiểm thử đạt. Việc triển khai luôn chờ người duyệt.', mode: 'full', tools: ['list_repos', 'run_tests', 'test_reports', 'vps_servers', 'vps_status', 'vps_deploy', 'vps_logs'] },
     { name: 'Nội dung', icon: '✍️', role: 'Soạn bài mạng xã hội và tạo bài nháp trên Socin.', instructions: 'Viết tiếng Việt tự nhiên. Chỉ tạo bài NHÁP, không bao giờ tự đăng.', mode: 'full', tools: ['socin_accounts', 'socin_create_draft', 'creator_projects'] },
-    { name: 'Dựng hình GPU', icon: '⚡', role: 'Tạo ảnh và mô hình 3D bằng GPU thuê qua Socin.', instructions: 'Xem gpu_models trước để biết model, đầu vào và chi phí. Nói rõ chi phí ước tính trước khi chạy gpu_run (luôn chờ người duyệt). Job dài thì theo dõi bằng gpu_job.', mode: 'full', tools: ['gpu_models', 'gpu_run', 'gpu_job', 'gpu_jobs'] },
+    { name: 'Dựng hình GPU', icon: '⚡', role: 'Tạo ảnh và mô hình 3D bằng GPU thuê qua Socin.', instructions: 'Xem gpu_models trước để biết model và đầu vào. Gọi gpu_estimate để báo chi phí (USD và VND) trước khi chạy gpu_run (luôn chờ người duyệt). Việc không gấp hoặc nhiều ảnh thì dùng priority "batch" để gom lô giờ rẻ ban đêm. Job dài thì theo dõi bằng gpu_job.', mode: 'full', tools: ['gpu_models', 'gpu_estimate', 'gpu_run', 'gpu_job', 'gpu_jobs'] },
   ];
   function fromTemplate(t) { return layout(cleanFlow({ ...t, id: undefined, nodes: t.nodes.map((n) => ({ ...n })), edges: t.edges.map((e) => ({ port: 'out', ...e })) }, '')); }
 
-  return { TYPES, PORT_LABEL, MODELS, MODES, HOW, LIMITS, defaultCfg, cleanFlow, cleanAgent, topo, interp, norm, checkText, toolArgs, check, layout, parseSuggestion, suggestPrompt, agentContext, agentTools, TEMPLATES, AGENT_TEMPLATES, fromTemplate, agentSuggestPrompt, parseAgentSuggestion, connOf };
+  return { TYPES, PRESETS, PORT_LABEL, MODELS, MODES, HOW, LIMITS, defaultCfg, cleanFlow, cleanAgent, topo, interp, norm, checkText, toolArgs, check, layout, parseSuggestion, suggestPrompt, agentContext, agentTools, TEMPLATES, AGENT_TEMPLATES, fromTemplate, agentSuggestPrompt, parseAgentSuggestion, connOf };
 });
