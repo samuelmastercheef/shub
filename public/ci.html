@@ -58,6 +58,7 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--in);padding:1px 5px
   <div class="row"><b id="dTitle"></b><span id="dState"></span><span class="mut" id="dSrc"></span></div>
   <div id="dDesc" class="mut"></div><div id="dStErr" class="err"></div>
   <div class="steps" id="dSteps"></div>
+  <div class="steps" id="dReview" hidden></div>
   <div class="row"><button class="s" id="bCancel">■ Dừng</button><button class="s ghost" id="bRerun">↻ Chạy lại</button><label class="chk" style="margin:0"><input type="checkbox" id="follow" checked> Tự cuộn</label></div>
   <pre id="log"></pre>
  </div>
@@ -73,6 +74,11 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--in);padding:1px 5px
  <label class="chk"><input type="checkbox" id="buildPRs"> Chạy cho PR đang mở (cả PR nháp)</label>
  <label class="chk"><input type="checkbox" id="allBranches"> Chạy cho mọi nhánh khi push (mặc định chỉ nhánh mặc định)</label>
  <label class="chk"><input type="checkbox" id="forkPRs"> Chạy cả PR từ fork của người khác <small class="err">&nbsp;nguy hiểm: mã lạ chạy thẳng trên máy bạn</small></label>
+ <h3 style="margin:14px 0 4px;font-size:14px">🛡 Kiểm định PR (tầng 3, trước khi merge)</h3>
+ <p class="mut" style="font-size:12.5px;margin:0 0 6px">Chạy xong mỗi PR, agent Kiểm định soát diff: khoá/token lộ, file bí mật (.env, khoá), dấu xung đột, file ngoài phạm vi (<code>review: scope:</code> trong <code>.socin-ci.yml</code>), tắt test. Kết quả là dấu kiểm riêng <b id="rvName">Socin Kiểm định</b>. Muốn chặn merge thật: GitHub → Settings → Branches → bắt buộc dấu kiểm này. Kiểm định chỉ đọc, không sửa mã, không merge.</p>
+ <label class="chk"><input type="checkbox" id="review"> Tự kiểm định mọi PR</label>
+ <label class="chk"><input type="checkbox" id="reviewAi"> Nhờ AI duyệt (vai Điều phối của Socin Studio đọc diff) <small class="mut" id="rvAiNote"></small></label>
+ <label class="chk"><input type="checkbox" id="reviewComment"> Đăng tóm tắt kiểm định thành bình luận trên PR</label>
  <div class="row"><button class="cta" id="bSave">Lưu cài đặt</button></div>
  <details><summary class="mut">Chuyển hẳn từ GitHub Actions sang Socin CI</summary>
   <ol class="mut" style="font-size:13px">
@@ -106,7 +112,8 @@ function render(){
  $('bOn').hidden=d.enabled;$('bOff').hidden=!d.enabled;$('ctxName').textContent=d.context;
  $('accts').innerHTML=d.accounts.length?d.accounts.map(a=>`<div class="row"><b>${esc(a.login||'…')}</b><span class="mut">${a.extra?'token thêm ở đây':'token chung của Socin Studio (S GitHub / gh)'}</span>${a.extra?`<button class="s ghost" data-rm="${esc(a.id)}">Gỡ</button>`:''}</div>`).join(''):'<div class="err">Chưa có token. Mở <a href="/github.html">S GitHub</a> để dán token (quyền repo), chạy <code>gh auth login</code> trong Terminal, hoặc thêm token ngay dưới đây.</div>';
  for(const k of['intervalSec','concurrency','timeoutMinutes','context'])if(document.activeElement!==$(k))$(k).value=d[k];
- for(const k of['buildPRs','allBranches','forkPRs'])$(k).checked=!!d[k];
+ for(const k of['buildPRs','allBranches','forkPRs','review','reviewAi','reviewComment'])$(k).checked=!!d[k];
+ $('rvName').textContent=d.reviewContext||'Socin Kiểm định';$('rvAiNote').textContent=d.reviewer?'':'(chưa nối AI: chỉ soát quy tắc)';
  renderRepos();renderRuns();
 }
 function renderRepos(){
@@ -137,6 +144,8 @@ async function loadRun(reset){
  $('dTitle').textContent=`${r.full} · ${r.kind==='pr'?'PR #'+r.pr:r.ref} · ${r.sha.slice(0,7)}`;$('dState').innerHTML=chip(r.state);$('dSrc').textContent=r.source?'lệnh từ '+r.source:'';
  $('dDesc').textContent=r.description||'';$('dStErr').textContent=r.statusError||'';
  $('dSteps').innerHTML=(r.jobs||[]).map(jb=>`<div><b>${esc(jb.name)}</b> ${chip(jb.state)} <span class="mut">${esc(jb.note||'')}</span></div>`+(jb.steps||[]).map(s=>`<div style="padding-left:18px">${chip(s.state)} ${esc(s.name)} <span class="mut">${s.seconds?s.seconds+'s':''} ${esc(s.note||'')}</span></div>`).join('')).join('');
+ const rv=r.reviewDetail;$('dReview').hidden=!rv;
+ if(rv)$('dReview').innerHTML=`<div><b>🛡 Kiểm định</b> ${chip(rv.state)} <span class="mut">${esc(rv.line||'')}</span></div>`+(rv.findings||[]).map(f=>`<div style="padding-left:18px">${f.level==='block'?'⛔':'⚠️'} <code>${esc(f.file)}${f.line?':'+f.line:''}</code> ${esc(f.msg)}</div>`).join('')+(rv.aiText?`<details style="padding-left:18px"><summary class="mut">Ý kiến AI duyệt</summary><pre style="white-space:pre-wrap">${esc(rv.aiText)}</pre></details>`:'');
  $('bCancel').hidden=!['running','queued'].includes(r.state);
  if(j.log){const pre=$('log');pre.textContent+=j.log;logSize+=j.log.length;if($('follow').checked)pre.scrollTop=pre.scrollHeight}
 }
@@ -158,7 +167,7 @@ $('bOn').onclick=()=>act($('bOn'),async()=>{await api('/api/ci/settings',{enable
 $('bOff').onclick=()=>act($('bOff'),async()=>{await api('/api/ci/settings',{enabled:false});await load()});
 $('bPoll').onclick=()=>act($('bPoll'),async()=>{const j=await api('/api/ci/poll',{});msg(j.queued&&j.queued.length?`Có ${j.queued.length} lượt mới`:'Không có commit mới');await load()});
 $('bAddTok').onclick=()=>act($('bAddTok'),async()=>{const j=await api('/api/ci/account',{token:$('newTok').value});$('newTok').value='';msg('Đã thêm tài khoản '+j.login);await load()});
-$('bSave').onclick=()=>act($('bSave'),async()=>{await api('/api/ci/settings',{intervalSec:+$('intervalSec').value,concurrency:+$('concurrency').value,timeoutMinutes:+$('timeoutMinutes').value,context:$('context').value,buildPRs:$('buildPRs').checked,allBranches:$('allBranches').checked,forkPRs:$('forkPRs').checked});msg('Đã lưu cài đặt');await load()});
+$('bSave').onclick=()=>act($('bSave'),async()=>{await api('/api/ci/settings',{intervalSec:+$('intervalSec').value,concurrency:+$('concurrency').value,timeoutMinutes:+$('timeoutMinutes').value,context:$('context').value,buildPRs:$('buildPRs').checked,allBranches:$('allBranches').checked,forkPRs:$('forkPRs').checked,review:$('review').checked,reviewAi:$('reviewAi').checked,reviewComment:$('reviewComment').checked});msg('Đã lưu cài đặt');await load()});
 $('bCancel').onclick=()=>act($('bCancel'),async()=>{await api('/api/ci/cancel',{id:sel});loadRun()});
 $('bRerun').onclick=()=>act($('bRerun'),async()=>{const j=await api('/api/ci/rerun',{id:sel});sel=j.id;await load();loadRun(true)});
 load();setInterval(()=>{if(document.hidden)return;if(!document.querySelector('.edit'))load();loadRun()},3000);

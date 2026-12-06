@@ -39,6 +39,15 @@ Mở ở thanh trái Socin Studio → **Socin Code** (`/code.html`). Chọn mộ
 - Model: dùng chung nút Model của Studio (AI Socin hoặc Ollama trên máy, lời nhắc riêng cho lập trình). Dữ liệu ở `<workspace>/socin-studio/code*.json`, bản lưu hoàn tác ở `code-snaps/`.
 - Test: `node codetest.js`.
 
+### Điều phối 3 tầng (Điều phối → Thợ → Kiểm định)
+- **Tầng 1 Điều phối**: agent Socin Code (Claude) lập kế hoạch, chia gói không chồng file, giao bằng `delegate_task`. Ở chế độ Kế hoạch vẫn đọc được mã và CSDL.
+- **Tầng 2 Thợ**: jcode/Codex chạy trong **worktree git riêng** (nhánh `socin/tho-<id>` ở `<workspace>/socin-studio/worktrees/`), thư mục dự án không đổi cho tới khi gộp. `scope` (vd `["src/ui"]`) là phạm vi được sửa: file sửa ngoài phạm vi bị trả lại trước khi commit vào nhánh của thợ. `tasks` (tối đa 4 gói, phạm vi không chồng nhau) cho các thợ chạy **song song**. `node_modules`/`.venv` của dự án được nối sang worktree (không commit).
+- **Phạm vi của thư mục**: bảng **Thợ** → *Phạm vi được sửa* (mỗi dòng một thư mục/file). Agent chính sửa ngoài phạm vi bị chặn ở máy chủ; thợ không ghi `scope` thì dùng phạm vi này.
+- **Kiểm định trước khi gộp**: `list_workers` (id → diff), chạy test, rồi `apply_worker` (`apply` áp diff vào thư mục dự án, chưa commit; chồng với thay đổi đang có thì không đụng gì và báo; `discard` xoá worktree + nhánh). Gộp luôn hỏi người dùng, kể cả chế độ Tự sửa file. Bảng **Thợ** có nút Xem diff / Gộp / Bỏ.
+- **CSDL chỉ đọc**: `db_query` chạy một câu SELECT/WITH/EXPLAIN/SHOW/PRAGMA đọc trên SQLite (`sqlite3 -readonly`, không có thì `node:sqlite` chỉ đọc) hoặc Postgres (`psql`, `BEGIN READ ONLY` + `default_transaction_read_only=on`, mật khẩu qua biến môi trường). Câu ghi, nhiều câu, CTE xoá, `SELECT INTO`, hàm đọc file bị chặn trước khi chạy; tối đa 200 dòng; luôn hỏi người dùng. Gắn CSDL ở bảng **Thợ** → *CSDL chỉ đọc* (lưu `socin-studio/code-db.json` mode 600). Nên dùng tài khoản DB chỉ có quyền đọc.
+- **Kiểm định PR tự động**: Socin CI soát diff mỗi PR và báo dấu kiểm riêng **Socin Kiểm định**, xem [docs/socin-studio/socin-ci.md](docs/socin-studio/socin-ci.md#kiểm-định-pr-tầng-3).
+- Mã: `public/tiercore.js` (phạm vi, SQL chỉ đọc, soát diff, hàm thuần), `socinworktree.js`, `delegate` trong `socinroles.js`, `db_query`/`list_workers`/`apply_worker` trong `socincode.js`, `review` trong `socinci.js`. Test: `node tiertest.js`, `node citest.js`.
+
 ### Vai trò model: Claude điều phối, model trên máy làm thư ký, lõi khác làm thợ phụ
 - **Điều phối** (mặc định AI Socin, tức Claude do admin cài; dự phòng Gemini rồi model trên máy): hiểu yêu cầu, sửa mã nhiều bước, quyết định giao việc.
 - **Thư ký** (Ollama trên máy, miễn phí): tóm tắt phần lịch sử cũ trước khi gửi cho Điều phối (đỡ token, màn hình vẫn giữ đủ lịch sử), ghi **nhật ký dự án** (xong / dở / rủi ro) ở `<workspace>/socin-studio/journal/` để đọc được cả khi mất mạng.

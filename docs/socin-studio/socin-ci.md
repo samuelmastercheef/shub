@@ -69,3 +69,30 @@ Ví dụ repo `social`: workflow `ci.yml` có job `check` (máy GitHub, `if: var
 - `ci_run`: chạy ngay một repo (nhánh hoặc PR).
 
 Máy phải bật và Socin Studio phải mở thì Socin CI mới chạy. Máy tắt thì commit mới sẽ được chạy khi mở lại (chỉ commit mới nhất của mỗi nhánh/PR).
+
+## Kiểm định PR (tầng 3)
+
+Chạy xong mỗi PR, Socin CI cho agent **Kiểm định** soát diff của PR (so với nhánh gốc) rồi báo một dấu kiểm riêng **Socin Kiểm định** lên commit. Kiểm định chỉ đọc: không sửa mã, không merge.
+
+Chặn (đỏ) khi diff có:
+- khoá/token viết thẳng (GitHub, OpenAI/Anthropic, Google, AWS, Slack, Telegram, Facebook, khoá riêng, chuỗi kết nối có mật khẩu, `password = "..."`);
+- file bí mật (`.env`, `*.pem`, `*.key`, `credentials.json`...);
+- dấu xung đột merge (`<<<<<<<`, `>>>>>>>`);
+- file ngoài phạm vi khai trong `.socin-ci.yml`.
+
+Cảnh báo (không chặn): `.skip`/`.only` trong test, `eval`/chạy lệnh ghép chuỗi, file thêm quá nhiều dòng.
+
+**AI duyệt**: nếu bật, vai Điều phối của Socin Studio (Claude qua AI Socin, dự phòng Gemini/model trên máy) đọc diff và kết luận ĐẠT / CHƯA ĐẠT. Mặc định ý kiến AI chỉ để tham khảo; muốn AI chặn thì đặt `ai_block: true`. Lưu ý: bật AI duyệt nghĩa là diff của PR được gửi tới model đó.
+
+Cài đặt ở màn Socin CI → **Kiểm định PR**: bật/tắt, nhờ AI duyệt, đăng tóm tắt thành bình luận trên PR. Từng repo trong `.socin-ci.yml`:
+
+```yaml
+review:
+  enabled: true        # false = không kiểm định repo này
+  scope: [src/ui, test] # file ngoài các thư mục này bị chặn
+  ai: true             # nhờ AI duyệt
+  ai_block: false      # true = AI kết luận CHƯA ĐẠT thì đỏ
+  max_file_lines: 3000
+```
+
+Muốn chặn merge thật: GitHub → repo → Settings → Branches → quy tắc của nhánh chính → *Require status checks* → chọn **Socin Kiểm định** (và **Socin CI**).

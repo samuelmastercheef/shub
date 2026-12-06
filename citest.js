@@ -193,7 +193,7 @@ mkRepo('gamma', { '.socin-ci.yml': 'env:\n  G: gamma\nsteps:\n  - echo "socin-ci
 // ---------- GitHub API giả ----------
 const now = () => new Date().toISOString();
 const R = { alpha: { pushed: now(), branch: 'main' }, beta: { pushed: now(), branch: 'main' }, gamma: { pushed: now(), branch: 'main' }, delta: { pushed: now(), branch: 'main' }, old: { pushed: now(), branch: 'main', archived: true } };
-const pulls = { alpha: [] }; const statuses = []; let hits = 0, notModified = 0, authBad = 0;
+const pulls = { alpha: [] }; const statuses = []; let cmpFiles = [{ filename: 'README.md' }]; const comments = []; let hits = 0, notModified = 0, authBad = 0;
 const head = (name, br) => sh(`git rev-parse refs/heads/${br}`, path.join(GIT, 'lucid', name + '.git'));
 const api = http.createServer(async (q, r) => {
   hits++;
@@ -213,7 +213,8 @@ const api = http.createServer(async (q, r) => {
   if ((m = p.match(/^\/repos\/lucid\/(\w+)\/pulls$/))) return send(200, pulls[m[1]] || []);
   if ((m = p.match(/^\/repos\/lucid\/(\w+)\/pulls\/(\d+)$/))) { const x = (pulls[m[1]] || []).find((y) => y.number === Number(m[2])); return x ? send(200, x) : send(404, { message: 'Not Found' }); }
   if ((m = p.match(/^\/repos\/lucid\/(\w+)\/statuses\/(\w+)$/)) && q.method === 'POST') { statuses.push({ repo: m[1], sha: m[2], ...JSON.parse(b) }); return send(201, { ok: 1 }); }
-  if ((m = p.match(/^\/repos\/lucid\/(\w+)\/compare\//))) return send(200, { files: [{ filename: 'README.md' }] });
+  if ((m = p.match(/^\/repos\/lucid\/(\w+)\/compare\//))) return send(200, { files: cmpFiles });
+  if ((m = p.match(/^\/repos\/lucid\/(\w+)\/issues\/(\d+)\/comments$/)) && q.method === 'POST') { comments.push({ repo: m[1], pr: Number(m[2]), ...JSON.parse(b) }); return send(201, { id: 1 }); }
   send(404, { message: 'Not Found ' + p });
 });
 
@@ -268,7 +269,23 @@ api.listen(0, async () => {
     pl = (await req('/api/ci/poll', {})).j; ok(pl.queued.length === 1, 'PR mới mở (kể cả nháp) → xếp lượt dù repo không có push mới lên main');
     j = await waitRun(pl.queued[0]);
     ok(j.run.state === 'success' && j.run.kind === 'pr' && j.run.pr === 7 && !/PUSH_ONLY_STEP/.test(j.log) && /event=pull_request/.test(j.log), 'lượt PR đạt, sự kiện là pull_request');
-    ok(statuses.filter((x) => x.sha === sha2).map((x) => x.state).join() === 'pending,success', 'báo trạng thái lên commit của PR');
+    ok(statuses.filter((x) => x.sha === sha2 && x.context === 'Socin CI').map((x) => x.state).join() === 'pending,success', 'báo trạng thái lên commit của PR');
+    // Kiểm định PR (tầng 3): dấu kiểm riêng "Socin Kiểm định", diff sạch → đạt
+    for (let i = 0; i < 50 && statuses.filter((x) => x.sha === sha2 && x.context === 'Socin Kiểm định').length < 2; i++) await sleep(100);
+    ok(statuses.filter((x) => x.sha === sha2 && x.context === 'Socin Kiểm định').map((x) => x.state).join() === 'pending,success', 'Kiểm định PR: dấu kiểm riêng "Socin Kiểm định" pending → success khi diff sạch');
+    let rv = (await req('/api/ci/run?id=' + encodeURIComponent(pl.queued[0]))).j.run;
+    ok(rv.reviewDetail && rv.reviewDetail.state === 'success' && rv.review.state === 'success' && /Không lỗi chặn/.test(rv.review.line), 'Kiểm định lưu kết quả trong lượt chạy');
+    // diff có token GitHub + .env + dấu xung đột → chặn, đăng bình luận khi bật
+    await req('/api/ci/settings', { reviewComment: true });
+    cmpFiles = [{ filename: 'src/cfg.js', status: 'modified', patch: '@@ -1,1 +1,3 @@\n x\n+const t = "ghp_' + 'A'.repeat(36) + '";\n+<<<<<<< HEAD' }, { filename: '.env', status: 'added', patch: '@@ -0,0 +1 @@\n+A=1' }, { filename: 'test/a.test.js', status: 'modified', patch: '@@ -1 +1 @@\n+it.skip("x", () => {})' }];
+    const rr = (await req('/api/ci/rerun', { id: pl.queued[0] })).j; await waitRun(rr.id);
+    for (let i = 0; i < 50 && !comments.length; i++) await sleep(100);
+    const last = statuses.filter((x) => x.sha === sha2 && x.context === 'Socin Kiểm định').pop();
+    rv = (await req('/api/ci/run?id=' + encodeURIComponent(rr.id))).j.run.reviewDetail;
+    ok(last.state === 'failure' && /3 lỗi chặn/.test(last.description) && /1 cảnh báo/.test(last.description), 'Kiểm định chặn: token GitHub lộ, file .env, dấu xung đột (cảnh báo .skip): ' + (last && last.description));
+    ok(rv && rv.findings.some((f) => f.file === 'src/cfg.js' && f.line === 2 && /token GitHub/.test(f.msg)) && !JSON.stringify(rv).includes('A'.repeat(36)), 'Kiểm định chỉ ra file:dòng, không lưu lại giá trị token');
+    ok(comments.length === 1 && comments[0].pr === 7 && /CHƯA ĐẠT/.test(comments[0].body), 'bật bình luận → đăng tóm tắt kiểm định lên PR');
+    await req('/api/ci/settings', { reviewComment: false }); cmpFiles = [{ filename: 'README.md' }];
     // PR từ fork bị bỏ qua mặc định
     pulls.alpha.push({ number: 8, title: 'lạ', head: { ref: 'main', sha: sha2.replace(/^./, 'f'), repo: { full_name: 'stranger/alpha' } }, base: { ref: 'main' } });
     pl = (await req('/api/ci/poll', {})).j; ok(pl.queued.length === 0, 'PR từ fork người lạ không chạy (mặc định), không chạy lại commit đã chạy');
