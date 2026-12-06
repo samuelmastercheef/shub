@@ -11,6 +11,7 @@ const { spawn, spawnSync } = require('child_process');
 const R = require('./public/rolecore.js');
 const AI = require('./public/aicore.js');
 const CodeCore = require('./public/codecore.js');
+const T = require('./public/tiercore.js');
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 
@@ -148,11 +149,12 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       let out = '', err = '', killed = '';
       const kill = (why) => { killed = why; try { p.kill('SIGTERM'); setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 3000); } catch {} };
       p.kill2 = kill; if (session) running.set(session, p);
+      p.on('close', () => { if (running.get(session) === p) running.delete(session); });
       const t = setTimeout(() => kill(`quá ${timeoutSec} giây`), timeoutSec * 1000);
       p.stdout.on('data', (d) => { out = (out + d).slice(-400000); });
       p.stderr.on('data', (d) => { err = (err + d).slice(-20000); });
-      p.on('error', (e) => { clearTimeout(t); running.delete(session); resolve({ code: 1, out, err: err + e.message, killed }); });
-      p.on('close', (code) => { clearTimeout(t); running.delete(session); resolve({ code: code ?? 1, out, err, killed }); });
+      p.on('error', (e) => { clearTimeout(t); resolve({ code: 1, out, err: err + e.message, killed }); });
+      p.on('close', (code) => { clearTimeout(t); resolve({ code: code ?? 1, out, err, killed }); });
     });
   }
   const gitShort = (cwd) => { const r = spawnSync('git', ['status', '--short'], { cwd, encoding: 'utf8', env: ENV }); return r.status === 0 ? r.stdout.trim() : null; };
@@ -164,16 +166,37 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     return s.slice(-4000);
   }
 
-  /** Giao việc trọn gói cho thợ phụ. w: thư mục dự án (của Socin Code). Trả { text, isError }. */
-  async function delegate(w, a, session) {
+  /**
+   * Giao việc cho thợ phụ. w: thư mục dự án (của Socin Code), wt: socinworktree (worktree riêng). Trả { text, isError }.
+   * a.tasks (mảng gói có scope) → các thợ chạy song song, mỗi thợ một worktree; không thì một gói a.task.
+   */
+  async function delegate(w, a, session, wt) {
+    if (Array.isArray(a.tasks) && a.tasks.length) {
+      const tasks = T.cleanTasks(a.tasks);
+      if (!tasks.length) return { text: 'tasks trống.', isError: true };
+      const ov = T.overlaps(tasks);
+      if (tasks.length > 1 && ov.length) return { text: `Các gói chạy song song phải có phạm vi riêng, không chồng nhau: ${ov.map(([i, j, why]) => `gói ${i + 1} và ${j + 1} (${why})`).join('; ')}. Chia lại scope rồi giao.`, isError: true };
+      if (tasks.length > 1 && !wt) return { text: 'Chạy song song cần worktree riêng (chỉ có trong Socin Code).', isError: true };
+      const res = await Promise.all(tasks.map((t, i) => delegateOne(w, { ...t, timeout: a.timeout, isolate: true }, `${session}#${i}`, wt).catch((e) => ({ text: String(e.message || e), isError: true }))));
+      const okN = res.filter((r) => !r.isError).length;
+      return { text: `[${tasks.length} thợ chạy song song · ${okN} xong]\n\n` + res.map((r, i) => `── Gói ${i + 1}${tasks[i].name ? ' · ' + tasks[i].name : ''} (phạm vi ${T.scopeText(tasks[i].scope)})\n${r.text}`).join('\n\n') + '\n\nBước tiếp: kiểm định từng gói (list_workers id, chạy test) rồi apply_worker.', isError: okN === 0 };
+    }
+    return delegateOne(w, a, session, wt);
+  }
+  async function delegateOne(w, a, session, wt) {
     const task = String(a.task || '').trim(); if (!task) return { text: 'Thiếu nội dung việc (task).', isError: true };
     const h = await health(); const c = config();
     let engine = String(a.engine || 'auto');
     if (engine === 'auto') engine = R.pick('worker', c, h).engines[0] || '';
     if (!engine) return { text: 'Chưa có thợ phụ nào dùng được. Nhập khoá Gemini, cài jcode hoặc Codex, hoặc cài model trên máy.', isError: true };
     if (!R.usable(engine, h)) return { text: `${(R.ENGINES[engine] || {}).label || engine} chưa dùng được trên máy này${!h.online ? ' (đang mất mạng)' : ''}.`, isError: true };
-    const prompt = R.workerPrompt(task, { files: Array.isArray(a.files) ? a.files.map(String) : [], context: a.context });
-    const before = gitShort(w.path);
+    const scope = T.cleanScope(a.scope && (Array.isArray(a.scope) ? a.scope.length : String(a.scope).trim()) ? a.scope : w.scope);
+    const cli = engine === 'jcode' || engine === 'codex';
+    let box = null; // worktree riêng của thợ
+    if (cli && wt && a.isolate !== false && wt.isRepo(w.path)) { try { box = wt.create(w, { task, engine, scope, name: a.name }); } catch (e) { return { text: String(e.message || e), isError: true }; } }
+    const cwd = box ? box.path : w.path;
+    const prompt = [R.workerPrompt(task, { files: Array.isArray(a.files) ? a.files.map(String) : [], context: a.context }), T.scopeRule(scope)].filter(Boolean).join('\n');
+    const before = gitShort(cwd);
     const timeoutSec = Math.max(60, Math.min(1800, Number(a.timeout) || 900));
     let text = '', ok = true, extra = '';
     if (engine === 'jcode' || engine === 'codex') {
@@ -183,13 +206,13 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
         const off = !h.online; const llm = off || c.jcode.provider === 'ollama' ? (await ai.llmStatus().catch(() => null)) : null;
         const provider = off ? 'ollama' : c.jcode.provider;
         const model = off ? (llm && llm.config.model) : c.jcode.model || (provider === 'ollama' && llm ? llm.config.model : '');
-        args = ['run', '--json', '--quiet', '--no-update', '-C', w.path, ...(provider && provider !== 'auto' ? ['-p', provider] : []), ...(model ? ['-m', model] : []), prompt];
+        args = ['run', '--json', '--quiet', '--no-update', '-C', cwd, ...(provider && provider !== 'auto' ? ['-p', provider] : []), ...(model ? ['-m', model] : []), prompt];
       } else {
         const outFile = path.join(os.tmpdir(), `socin-codex-${process.pid}-${Date.now()}.txt`);
-        args = ['exec', '--skip-git-repo-check', '--sandbox', 'workspace-write', '-C', w.path, '-o', outFile, ...(c.codex.oss || !h.online ? ['--oss'] : []), prompt];
+        args = ['exec', '--skip-git-repo-check', '--sandbox', 'workspace-write', '-C', cwd, '-o', outFile, ...(c.codex.oss || !h.online ? ['--oss'] : []), prompt];
         extra = outFile;
       }
-      const r = await runCli(bin, args, w.path, session, timeoutSec);
+      const r = await runCli(bin, args, cwd, session, timeoutSec);
       if (engine === 'codex') { try { text = fs.readFileSync(extra, 'utf8').trim(); fs.unlinkSync(extra); } catch {} if (!text) text = r.out.trim().slice(-4000); }
       else text = jcodeText(r.out);
       if (r.killed) { ok = false; text = `Đã dừng thợ phụ (${r.killed}).\n` + text; }
@@ -201,11 +224,22 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       ok = !!r.ok; text = r.ok ? (r.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n') : r.error;
       if (r.ok) record({ engine, input: R.tokens(prompt), output: R.tokens(text) });
     }
-    const after = gitShort(w.path);
+    const head = `[Thợ phụ: ${R.ENGINES[engine].label}${a.name ? ' · ' + a.name : ''}]`;
+    if (box) {
+      let x;
+      try { x = ok ? wt.finish(box, {}) : wt.fail(box, text.split('\n')[0]); } catch (e) { x = wt.fail(box, e.message); }
+      const rev = x.reverted && x.reverted.length ? `\nĐã trả lại ${x.reverted.length} file sửa ngoài phạm vi (${T.scopeText(scope)}): ${x.reverted.join(', ')}` : '';
+      const tail = x.state === 'ready' ? `\nWorktree riêng: nhánh ${x.branch}, id ${x.id}, ${x.files.length} file: ${x.files.join(', ')}${rev}\n${x.stat || ''}\nThư mục dự án CHƯA đổi. Kiểm định: list_workers {"id":"${x.id}"} rồi apply_worker để gộp.`
+        : x.state === 'empty' ? `\nThợ không để lại thay đổi nào trong phạm vi${rev}. Đã dọn worktree.` : `\nWorktree lỗi: ${x.error || ''}. Đã dọn.`;
+      return { text: `${head}\n${String(text).slice(0, 16000)}${tail}`, isError: !ok || x.state === 'error', engine, worker: x.id };
+    }
+    const after = gitShort(cwd);
     const changed = after !== null && after !== before ? `\nFile thay đổi (git status):\n${after || '(không còn thay đổi)'}` : '';
-    return { text: `[Thợ phụ: ${R.ENGINES[engine].label}]\n${String(text).slice(0, 20000)}${changed}`, isError: !ok, engine };
+    let warn = '';
+    if (cli && scope.length && after) { const was = new Set(String(before || '').split('\n').filter(Boolean)); const files = after.split('\n').filter((l) => l && !was.has(l)).map((l) => l.slice(3).replace(/^"|"$/g, '').split(' -> ').pop()); const out = T.outOfScope(files, scope); if (out.length) warn = `\nCẢNH BÁO: thợ sửa ngoài phạm vi (${T.scopeText(scope)}): ${out.join(', ')}. Không chạy trong worktree riêng nên chưa trả lại tự động: xem git_diff và hoàn tác nếu cần.`; }
+    return { text: `${head}\n${String(text).slice(0, 20000)}${changed}${warn}`, isError: !ok, engine };
   }
-  const killDelegate = (session) => { const p = running.get(String(session || '')); if (p) p.kill2('người dùng bấm Dừng'); return !!p; };
+  const killDelegate = (session) => { const s = String(session || ''); let n = 0; for (const [k, p] of running) if (k === s || k.startsWith(s + '#')) { p.kill2('người dùng bấm Dừng'); n++; } return n > 0; };
 
   async function status(force) {
     const c = config(); const h = await health(force);

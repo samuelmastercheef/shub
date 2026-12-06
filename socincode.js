@@ -9,6 +9,7 @@ const path = require('path');
 const os = require('os');
 const { spawn, spawnSync } = require('child_process');
 const C = require('./public/codecore.js');
+const T = require('./public/tiercore.js');
 
 const IGNORE = new Set(['.git', 'node_modules', 'dist', 'build', 'out', '.next', '.nuxt', '.cache', '__pycache__', '.venv', 'venv', 'target', '.turbo', 'coverage', '.DS_Store', 'Pods', 'DerivedData', '.gradle']);
 const MAX_READ = 2 * 1024 * 1024, MAX_OUT = 30000;
@@ -19,7 +20,8 @@ module.exports = function socinCode({ WS, json, body }) {
   const DIR = path.join(WS, 'socin-studio');
   const SNAPS = path.join(DIR, 'code-snaps');
   fs.mkdirSync(SNAPS, { recursive: true });
-  const F = { ws: path.join(DIR, 'code.json'), sessions: path.join(DIR, 'code-sessions.json'), clones: path.join(WS, 'code') };
+  const F = { ws: path.join(DIR, 'code.json'), sessions: path.join(DIR, 'code-sessions.json'), clones: path.join(WS, 'code'), db: path.join(DIR, 'code-db.json') };
+  const WT = require('./socinworktree.js')({ WS });
   const rj = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   const wj = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v)); };
   const bad = (m, code = 400) => { const e = new Error(m); e.code = code; throw e; };
@@ -137,10 +139,51 @@ module.exports = function socinCode({ WS, json, body }) {
     });
   }
 
+  // ---------- cơ sở dữ liệu chỉ đọc (cho agent dữ liệu) ----------
+  // code-db.json (mode 600): { "<id thư mục>": { kind: 'sqlite', path } | { kind: 'postgres', url } }. API không trả mật khẩu.
+  const dbAll = () => rj(F.db, {});
+  const dbOf = (wsId) => { try { return T.cleanDb(dbAll()[wsId]); } catch { return null; } };
+  function dbSet(wsId, raw) {
+    const all = dbAll(); const d = raw ? T.cleanDb(raw) : null;
+    if (d && d.kind === 'sqlite') { const w = wsById(wsId); const abs = path.resolve(w.path, expand(d.path)); if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) bad('Không thấy file SQLite: ' + abs); d.path = abs; }
+    if (d) all[wsId] = d; else delete all[wsId];
+    fs.writeFileSync(F.db, JSON.stringify(all), { mode: 0o600 }); try { fs.chmodSync(F.db, 0o600); } catch {}
+    return dbPublic(wsId);
+  }
+  const dbPublic = (wsId) => { const d = dbOf(wsId); return d ? { kind: d.kind, label: d.kind === 'sqlite' ? d.path : T.maskUrl(d.url) } : null; };
+  const tsv = (rows, n) => { const head = rows[0] || []; const body = rows.slice(1); const shown = body.slice(0, n); return { text: [head.join('\t'), ...shown.map((r) => r.join('\t'))].join('\n') + (body.length > n ? `\n… còn ${body.length - n} dòng (thêm LIMIT/WHERE để lọc)` : `\n(${body.length} dòng)`), rows: body.length }; };
+  function dbQuery(w, a) {
+    const d = dbOf(w.id); if (!d) bad('Chưa gắn cơ sở dữ liệu cho thư mục này. Người dùng cài ở bảng Thợ → CSDL chỉ đọc.');
+    const chk = T.readOnlySql(a.sql); if (!chk.ok) bad(chk.reason);
+    const n = Math.min(T.LIMITS.rows, Math.max(1, Number(a.limit) || 50));
+    let r;
+    if (d.kind === 'postgres') {
+      const env = { ...ENV, ...T.pgEnv(d.url) };
+      r = spawnSync('psql', ['-X', '-q', '-A', '-F', '\t', '-P', 'footer=off', '-v', 'ON_ERROR_STOP=1', '-c', 'BEGIN READ ONLY', '-c', chk.sql, '-c', 'ROLLBACK'], { env, encoding: 'utf8', timeout: 30000, maxBuffer: 20 * 1024 * 1024 });
+      if (r.error && r.error.code === 'ENOENT') bad('Máy chưa có psql (cài: brew install libpq, rồi brew link --force libpq).');
+      if (r.status !== 0) bad('Postgres báo lỗi: ' + String(r.stderr || r.stdout).trim().split('\n').slice(0, 3).join(' '));
+      const rows = String(r.stdout || '').split('\n').filter((l) => l !== '').map((l) => l.split('\t'));
+      const t = tsv(rows, n); return { text: clip(t.text, 20000), meta: { kind: 'query', rows: t.rows } };
+    }
+    // SQLite: sqlite3 (có sẵn trên macOS) mở -readonly; không có thì dùng node:sqlite ở tiến trình con, cũng chỉ đọc
+    if (has('sqlite3')) {
+      r = spawnSync('sqlite3', ['-readonly', '-bail', '-header', '-separator', '\t', '-cmd', '.timeout 5000', d.path, chk.sql], { env: ENV, encoding: 'utf8', timeout: 30000, maxBuffer: 20 * 1024 * 1024 });
+      if (r.status !== 0) bad('SQLite báo lỗi: ' + String(r.stderr || r.stdout).trim().split('\n')[0]);
+      const rows = String(r.stdout || '').split('\n').filter((l) => l !== '').map((l) => l.split('\t'));
+      const t = tsv(rows, n); return { text: clip(t.text, 20000), meta: { kind: 'query', rows: t.rows } };
+    }
+    const script = "const {DatabaseSync}=require('node:sqlite');const [f,q,n]=JSON.parse(require('fs').readFileSync(0,'utf8'));const db=new DatabaseSync(f,{readOnly:true});const st=db.prepare(q);const out=[];let cols=null;for(const row of st.iterate()){if(!cols)cols=Object.keys(row);out.push(cols.map(c=>row[c]===null?'NULL':String(row[c]).replace(/[\\t\\n]/g,' ')));if(out.length>n)break;}process.stdout.write(JSON.stringify([cols||[],...out]));";
+    r = spawnSync('node', ['--no-warnings', '-e', script], { env: ENV, input: JSON.stringify([d.path, chk.sql, n]), encoding: 'utf8', timeout: 30000, maxBuffer: 20 * 1024 * 1024 });
+    if (r.status !== 0) bad('SQLite báo lỗi: ' + String(r.stderr || '').trim().split('\n').filter((l) => /Error/.test(l)).slice(0, 1).join('') || 'không chạy được (cần sqlite3 hoặc Node 22.5+)');
+    const rows = JSON.parse(r.stdout || '[[]]'); const t = tsv(rows, n);
+    return { text: clip(t.text, 20000), meta: { kind: 'query', rows: t.rows } };
+  }
+
   // ---------- sổ lệnh của agent ----------
   const editPreview = (w, a, name) => {
     const { abs, rel } = resolveIn(w, a.path, { write: true });
     if (C.isSecretPath(rel)) bad(`Không sửa file bí mật ${rel} qua agent.`);
+    if (!T.inScope(rel, w.scope)) bad(`${rel} nằm ngoài phạm vi được sửa của thư mục này (${T.scopeText(w.scope)}). Báo người dùng nếu thật sự cần sửa, hoặc giao cho thợ có phạm vi đó.`);
     const exists = fs.existsSync(abs);
     if (exists && fs.statSync(abs).isDirectory()) bad(`${rel} là thư mục.`);
     const before = exists ? readText(abs) : null;
@@ -231,8 +274,23 @@ module.exports = function socinCode({ WS, json, body }) {
         const c = git(w, ['commit', '-m', msg]);
         return { text: c.out.trim(), isError: c.code !== 0 };
       } },
-    { name: 'delegate_task', title: 'Giao việc cho thợ phụ', access: 'run', description: 'Giao một việc code trọn gói, rõ phạm vi (viết test, sửa lặt vặt, việc lặp lại, đổi tên hàng loạt) cho thợ phụ để đỡ token: jcode hoặc Codex sẽ tự sửa file trong thư mục dự án; Gemini hoặc model trên máy chỉ trả mã đề xuất. engine: auto (theo cài đặt Vai trò), jcode, codex, gemini, device. Xong nhớ xem git_diff và chạy test để kiểm tra.', inputSchema: obj({ task: str('việc cần làm, ghi rõ file và tiêu chí xong'), engine: str('auto | jcode | codex | gemini | device', { enum: ['auto', 'jcode', 'codex', 'gemini', 'device'] }), files: { type: 'array', items: { type: 'string' }, description: 'file liên quan' }, timeout: { type: 'number', description: 'giây, mặc định 900, tối đa 1800' } }, ['task']),
-      run: async (w, a, session) => (delegateFn ? delegateFn(w, a, session) : { text: 'Chưa bật thợ phụ (Vai trò model).', isError: true }) },
+    { name: 'delegate_task', title: 'Giao việc cho thợ phụ', access: 'run', description: 'Giao việc code trọn gói cho thợ phụ (tầng 2 của điều phối 3 tầng). jcode/Codex tự sửa file trong WORKTREE GIT RIÊNG (nhánh socin/tho-<id>), không đụng thư mục dự án cho tới khi gộp bằng apply_worker; Gemini/model trên máy chỉ trả mã đề xuất. scope: thư mục/file thợ được sửa (vd ["src/ui"]), file sửa ngoài phạm vi bị trả lại. Nhiều gói độc lập thì truyền tasks (tối đa 4, mỗi gói một scope không chồng nhau) để các thợ chạy SONG SONG. engine: auto, jcode, codex, gemini, device. Xong: xem list_workers, kiểm định (đọc diff, chạy test) rồi apply_worker.', inputSchema: obj({ task: str('việc cần làm, ghi rõ file và tiêu chí xong (bỏ trống nếu dùng tasks)'), engine: str('auto | jcode | codex | gemini | device', { enum: ['auto', 'jcode', 'codex', 'gemini', 'device'] }), scope: { type: 'array', items: { type: 'string' }, description: 'thư mục/file được sửa, vd ["src/ui"]; bỏ trống = phạm vi của thư mục dự án' }, files: { type: 'array', items: { type: 'string' }, description: 'file liên quan' }, tasks: { type: 'array', description: 'nhiều gói chạy song song', items: obj({ name: str('tên ngắn, vd Giao diện'), task: str('việc'), scope: { type: 'array', items: { type: 'string' } }, engine: str('auto | jcode | codex | gemini | device'), files: { type: 'array', items: { type: 'string' } } }, ['task', 'scope']) }, isolate: { type: 'boolean', description: 'mặc định true: jcode/Codex chạy trong worktree riêng' }, timeout: { type: 'number', description: 'giây, mặc định 900, tối đa 1800' } }),
+      run: async (w, a, session) => (delegateFn ? delegateFn(w, a, session, WT) : { text: 'Chưa bật thợ phụ (Vai trò model).', isError: true }) },
+    { name: 'list_workers', title: 'Xem việc của thợ', access: 'read', description: 'Danh sách việc thợ phụ đã làm trong worktree riêng: id, nhánh, file đổi, file bị trả lại vì ngoài phạm vi, trạng thái (ready = chờ gộp). id có thì trả kèm diff để kiểm định trước khi gộp.', inputSchema: obj({ id: str('id thợ để xem diff') }),
+      run(w, a) {
+        if (a.id) { const x = WT.get(w.id, String(a.id)); return { text: `Thợ ${x.name || x.id} · ${x.engine} · nhánh ${x.branch} · ${x.state}\nPhạm vi: ${T.scopeText(x.scope)}${x.reverted && x.reverted.length ? `\nĐã trả lại (ngoài phạm vi): ${x.reverted.join(', ')}` : ''}\n\n${clip(WT.diff(w.id, x.id) || '(không có diff)')}` }; }
+        const list = WT.list(w.id).filter((x) => ['ready', 'running', 'error'].includes(x.state));
+        return { text: list.length ? list.map((x) => `- ${x.id}${x.name ? ' (' + x.name + ')' : ''} · ${x.engine} · ${x.state} · ${x.branch} · ${(x.files || []).length} file${x.reverted && x.reverted.length ? ` · trả lại ${x.reverted.length} file ngoài phạm vi` : ''} · ${String(x.task).slice(0, 80)}`).join('\n') : 'Chưa có việc nào của thợ đang chờ gộp.' };
+      } },
+    { name: 'apply_worker', title: 'Gộp / bỏ việc của thợ', access: 'run', description: 'Sau khi kiểm định (đọc diff bằng list_workers id, chạy test): action "apply" áp thay đổi của thợ vào thư mục dự án (chưa commit; chồng với thay đổi hiện có thì không đụng gì và báo), "discard" bỏ worktree và nhánh của thợ.', inputSchema: obj({ id: str('id thợ'), action: str('apply | discard', { enum: ['apply', 'discard'] }) }, ['id', 'action']),
+      run(w, a) {
+        if (a.action === 'discard') return { text: WT.discard(w, String(a.id)).text };
+        const r = WT.apply(w, String(a.id));
+        const bad2 = r.files.filter((f) => !T.inScope(f, w.scope));
+        return { text: r.text + (bad2.length ? `\nLưu ý: ${bad2.join(', ')} ngoài phạm vi của thư mục dự án.` : ''), isError: !r.ok };
+      } },
+    { name: 'db_query', title: 'Truy vấn CSDL (chỉ đọc)', access: 'query', description: 'Chạy MỘT câu SQL chỉ đọc (SELECT / WITH / EXPLAIN / SHOW / PRAGMA đọc) trên cơ sở dữ liệu người dùng đã gắn cho thư mục này (SQLite hoặc Postgres, cài ở bảng Thợ). Câu ghi/xoá/sửa bảng bị chặn; kết nối mở ở chế độ chỉ đọc. Trả tối đa 200 dòng. Luôn hỏi người dùng trước vì dữ liệu có thể nhạy cảm.', inputSchema: obj({ sql: str('câu SQL chỉ đọc'), limit: { type: 'number', description: 'số dòng tối đa, mặc định 50, tối đa 200' } }, ['sql']),
+      run: (w, a) => dbQuery(w, a) },
     { name: 'todo_write', title: 'Kế hoạch', access: 'read', description: 'Ghi/cập nhật danh sách việc của nhiệm vụ hiện tại (thay cả danh sách). status: todo, doing, done. Chỉ một việc "doing" một lúc.', inputSchema: obj({ todos: { type: 'array', items: obj({ content: str('việc cần làm'), status: str('todo | doing | done', { enum: ['todo', 'doing', 'done'] }) }, ['content', 'status']) } }, ['todos']),
       run(w, a) { const t = C.cleanTodos(a.todos); return { text: `Đã cập nhật kế hoạch: ${t.filter((x) => x.status === 'done').length}/${t.length} việc xong.`, meta: { kind: 'todos', todos: t } }; } },
   ];
@@ -253,7 +311,13 @@ module.exports = function socinCode({ WS, json, body }) {
     const w = wsById(ws);
     if (name === 'edit_file' || name === 'write_file') { const p = editPreview(w, input || {}, name); return { kind: 'diff', file: p.rel, diff: p.diff, added: p.added, removed: p.removed, isNew: p.isNew }; }
     if (name === 'run_command') return { kind: 'term', command: String((input || {}).command || '') };
-    if (name === 'delegate_task') return { kind: 'delegate', engine: String((input || {}).engine || 'auto'), task: String((input || {}).task || '').slice(0, 4000) };
+    if (name === 'delegate_task') {
+      const i = input || {}; const tasks = T.cleanTasks(i.tasks);
+      const ov = tasks.length > 1 ? T.overlaps(tasks) : [];
+      return { kind: 'delegate', engine: String(i.engine || 'auto'), task: String(i.task || '').slice(0, 4000), scope: T.cleanScope(i.scope && i.scope.length ? i.scope : w.scope), isolate: i.isolate !== false && isRepo(w), tasks, overlap: ov.map(([a, b, why]) => `gói ${a + 1} và ${b + 1}: ${why}`) };
+    }
+    if (name === 'db_query') { const chk = T.readOnlySql((input || {}).sql); if (!chk.ok) bad(chk.reason); const d = dbOf(w.id); if (!d) bad('Chưa gắn cơ sở dữ liệu cho thư mục này (bảng Thợ → CSDL chỉ đọc).'); return { kind: 'query', sql: chk.sql, db: d.kind === 'sqlite' ? 'SQLite ' + path.basename(d.path) : 'Postgres ' + T.maskUrl(d.url) }; }
+    if (name === 'apply_worker') { const x = WT.get(w.id, String((input || {}).id || '')); return { kind: 'worker', action: (input || {}).action === 'discard' ? 'discard' : 'apply', id: x.id, name: x.name, branch: x.branch, files: x.files || [], diff: (input || {}).action === 'discard' ? '' : clip(WT.diff(w.id, x.id), 60000) }; }
     if (name === 'git_commit') return { kind: 'commit', message: String((input || {}).message || ''), status: isRepo(w) ? git(w, ['status', '--short']).out.trim() : '' };
     return {};
   }
@@ -266,7 +330,9 @@ module.exports = function socinCode({ WS, json, body }) {
     const gitInfo = repo ? { branch: git(w, ['rev-parse', '--abbrev-ref', 'HEAD']).out.trim(), status: git(w, ['status', '--short']).out.trim().split('\n').filter(Boolean).slice(0, 25).join('\n') } : null;
     let memory = null;
     for (const f of ['SOCIN.md', 'AGENTS.md', 'CLAUDE.md']) { const p = path.join(w.path, f); if (fs.existsSync(p)) { try { memory = { file: f, text: fs.readFileSync(p, 'utf8').slice(0, 16000) }; break; } catch {} } }
-    return { workspace: { id: w.id, name: w.name, path: w.path }, platform: `${os.platform()} ${os.arch()}`, git: gitInfo, tree, memory };
+    const d = dbOf(w.id);
+    const workers = WT.list(w.id).filter((x) => x.state === 'ready').map((x) => ({ id: x.id, name: x.name, files: (x.files || []).length }));
+    return { workspace: { id: w.id, name: w.name, path: w.path }, platform: `${os.platform()} ${os.arch()}`, git: gitInfo, tree, memory, scope: T.cleanScope(w.scope), db: d ? d.kind : '', workers };
   }
 
   // ---------- duyệt thư mục để chọn, clone repo ----------
@@ -311,7 +377,7 @@ module.exports = function socinCode({ WS, json, body }) {
       if (r === 'tools') return json(res, 200, { tools: toolDefs(), modes: C.MODES, rg: RG }), true;
       if (r === 'workspaces' && !post) return json(res, 200, { workspaces: workspaces().map((w) => ({ ...w, exists: fs.existsSync(w.path) })), suggestions: suggestions() }), true;
       if (r === 'workspaces' && post) { const b = await body(req); return json(res, 200, { workspace: addWorkspace(b.path, b.name) }), true; }
-      if (r === 'workspaces/update' && post) { const b = await body(req); const list = workspaces(); const w = list.find((x) => x.id === b.id) || bad('Không có thư mục này.', 404); if (b.projectId !== undefined) w.projectId = String(b.projectId || '').slice(0, 40); if (typeof b.name === 'string' && b.name.trim()) w.name = b.name.trim().slice(0, 60); saveWs(list); return json(res, 200, { workspace: w }), true; }
+      if (r === 'workspaces/update' && post) { const b = await body(req); const list = workspaces(); const w = list.find((x) => x.id === b.id) || bad('Không có thư mục này.', 404); if (b.projectId !== undefined) w.projectId = String(b.projectId || '').slice(0, 40); if (typeof b.name === 'string' && b.name.trim()) w.name = b.name.trim().slice(0, 60); if (b.scope !== undefined) w.scope = T.cleanScope(b.scope); saveWs(list); return json(res, 200, { workspace: w }), true; }
       if (r === 'workspaces/remove' && post) { const b = await body(req); saveWs(workspaces().filter((w) => w.id !== b.id)); return json(res, 200, { ok: true }), true; }
       if (r === 'browse') return json(res, 200, browse(q('path'))), true;
       if (r === 'clone' && post) { const b = await body(req); return json(res, 200, { workspace: await clone(b.url) }), true; }
@@ -328,12 +394,17 @@ module.exports = function socinCode({ WS, json, body }) {
       if (r === 'preview' && post) { const b = await bigBody(req); try { return json(res, 200, { ok: true, ...preview(String(b.name || ''), b.input || {}, String(b.ws || '')) }), true; } catch (e) { return json(res, 200, { ok: false, error: e.message }), true; } }
       if (r === 'undo' && post) { const b = await body(req); return json(res, 200, undo(String(b.session || ''), String(b.snap || ''))), true; }
       if (r === 'kill' && post) { const b = await body(req); const p = running.get(String(b.session || '')); if (p) p.kill2('người dùng bấm Dừng'); const k2 = killDelegate ? killDelegate(String(b.session || '')) : false; return json(res, 200, { ok: true, killed: !!p || k2 }), true; }
+      if (r === 'db' && !post) return json(res, 200, { db: dbPublic(wsById(q('ws')).id), psql: has('psql'), sqlite3: has('sqlite3') }), true;
+      if (r === 'db' && post) { const b = await body(req); return json(res, 200, { db: dbSet(wsById(String(b.ws || '')).id, b.kind ? b : null) }), true; }
+      if (r === 'workers' && !post) { const w = wsById(q('ws')); return json(res, 200, { workers: WT.list(w.id).filter((x) => x.state !== 'discarded').slice(0, 20), scope: T.cleanScope(w.scope) }), true; }
+      if (r === 'workers/diff' && !post) { const w = wsById(q('ws')); return json(res, 200, { diff: clip(WT.diff(w.id, q('id')), 200000) }), true; }
+      if (r === 'workers/apply' && post) { const b = await body(req); const w = wsById(String(b.ws || '')); return json(res, 200, b.action === 'discard' ? WT.discard(w, String(b.id || '')) : WT.apply(w, String(b.id || ''))), true; }
       if (r === 'sessions' && !post) return json(res, 200, { sessions: C.cleanSessions(rj(F.sessions, [])) }), true;
       if (r === 'sessions' && post) { const b = await bigBody(req); wj(F.sessions, C.cleanSessions(b.sessions)); return json(res, 200, { ok: true }), true; }
       return json(res, 404, { error: 'not found' }), true;
     } catch (e) { return json(res, e.code === 413 ? 413 : e.code === 404 ? 404 : 400, { error: String(e.message || e) }), true; }
   };
-  handler.callTool = callTool; handler.workspaces = workspaces; handler.addWorkspace = addWorkspace; handler.preview = preview; handler.undo = undo; handler.context = context; handler.TOOLS = TOOLS;
+  handler.WT = WT; handler.dbQuery = dbQuery; handler.callTool = callTool; handler.workspaces = workspaces; handler.addWorkspace = addWorkspace; handler.preview = preview; handler.undo = undo; handler.context = context; handler.TOOLS = TOOLS;
   handler.setDelegate = (fn, kill) => { delegateFn = fn; killDelegate = kill; };
   return handler;
 };

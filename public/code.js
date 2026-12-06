@@ -191,7 +191,13 @@ function askHtml(p) {
   const pv = p.pv; let what = '', body = '', always = '';
   if (pv.kind === 'diff') { what = pv.isNew ? `Tạo file ${pv.file}?` : `Sửa ${pv.file}?`; body = fileCard(pv); always = 'Có, và tự sửa file trong phiên này'; }
   else if (pv.kind === 'term') { what = 'Chạy lệnh này?'; body = `<div class="term"><div class="th"><span>$</span><code>${esc(pv.command)}</code></div></div>`; always = `Có, và không hỏi lại với <code>${esc(K.commandKey(pv.command))}</code>`; }
-  else if (pv.kind === 'delegate') { what = 'Giao việc này cho thợ phụ?'; body = `<div class="term"><div class="th"><span>🛠</span><code>${esc(ENGINE_NAME[pv.engine] || 'Tự chọn theo Vai trò')}</code></div><pre>${esc(pv.task)}</pre></div>`; }
+  else if (pv.kind === 'delegate' && pv.tasks && pv.tasks.length) {
+    what = `Giao ${pv.tasks.length} gói cho ${pv.tasks.length} thợ chạy song song (mỗi thợ một worktree riêng)?`;
+    body = pv.tasks.map((t, i) => `<div class="term"><div class="th"><span>🛠</span><code>${esc((t.name || 'Gói ' + (i + 1)) + ' · ' + (ENGINE_NAME[t.engine] || 'Tự chọn'))}</code></div><div class="sm mut" style="padding:2px 10px">Phạm vi: ${esc(t.scope.join(', ') || 'cả dự án')}</div><pre>${esc(t.task)}</pre></div>`).join('') + (pv.overlap && pv.overlap.length ? `<p class="err sm">Phạm vi chồng nhau (${esc(pv.overlap.join('; '))}): Socin Code sẽ từ chối, bảo agent chia lại.</p>` : '');
+  }
+  else if (pv.kind === 'delegate') { what = 'Giao việc này cho thợ phụ?'; body = `<div class="term"><div class="th"><span>🛠</span><code>${esc(ENGINE_NAME[pv.engine] || 'Tự chọn theo Vai trò')}</code></div><div class="sm mut" style="padding:2px 10px">Phạm vi: ${esc((pv.scope || []).join(', ') || 'cả dự án')}${pv.isolate ? ' · jcode/Codex chạy trong worktree riêng, chưa đụng thư mục dự án' : ''}</div><pre>${esc(pv.task)}</pre></div>`; }
+  else if (pv.kind === 'query') { what = 'Chạy truy vấn chỉ đọc này?'; body = `<div class="term"><div class="th"><span>🗄</span><code>${esc(pv.db)}</code></div><pre>${esc(pv.sql)}</pre></div><p class="sm mut">Kết quả (tối đa 200 dòng) sẽ gửi cho AI. Câu lệnh ghi bị chặn, kết nối mở chỉ đọc.</p>`; always = 'Có, và không hỏi lại truy vấn trong phiên này'; }
+  else if (pv.kind === 'worker') { what = pv.action === 'discard' ? `Bỏ việc của thợ ${pv.name || pv.id}?` : `Gộp việc của thợ ${pv.name || pv.id} vào thư mục dự án?`; body = `<div class="sm mut">Nhánh <code>${esc(pv.branch)}</code> · ${pv.files.length} file: ${esc(pv.files.join(', '))}</div>${pv.diff ? String(pv.diff).split(/^diff --git /m).filter(Boolean).map((d) => `<div class="fcard"><div class="fh"><span class="fn">${esc((/ b\/(.+)\n/.exec(d) || [])[1] || '')}</span></div>${diffHtml(d.slice(d.indexOf('\n@@') + 1))}</div>`).join('') : ''}`; }
   else if (pv.kind === 'commit') { what = 'Tạo commit này?'; body = `<div class="term"><div class="th"><span>$</span><code>git commit -m "${esc(pv.message)}"</code></div>${pv.status ? `<pre>${esc(pv.status)}</pre>` : ''}</div>`; }
   else what = `${p.def.title || p.def.name}?`;
   const opts = [['once', 'Có'], ...(always ? [['always', always]] : []), ['deny', 'Không, bảo Socin Code làm khác']];
@@ -624,7 +630,7 @@ async function openPanel(p) {
 let fileQ = '';
 async function renderPanel() {
   const body = $('sideBody'); const p = S.panel; if (!p) return;
-  $('sideTitle').textContent = { changes: 'Thay đổi chưa commit', plan: 'Kế hoạch', files: 'File trong dự án', context: 'Ngữ cảnh gửi cho agent' }[p];
+  $('sideTitle').textContent = { changes: 'Thay đổi chưa commit', plan: 'Kế hoạch', files: 'File trong dự án', context: 'Ngữ cảnh gửi cho agent', workers: 'Thợ, phạm vi và CSDL' }[p];
   if (p === 'changes') {
     const ch = S.changes;
     if (!ch) { body.innerHTML = '<p class="mut">Không đọc được.</p>'; return; }
@@ -645,6 +651,29 @@ async function renderPanel() {
     body.innerHTML = `<input id="fq" placeholder="Tìm file" value="${esc(fileQ)}"><ul class="flist">${(r.files || []).map((f) => `<li data-f="${esc(f)}">${esc(f)}</li>`).join('') || '<li class="mut">Không có.</li>'}</ul>`;
     const fq = $('fq'); fq.oninput = () => { fileQ = fq.value; clearTimeout(fq.t); fq.t = setTimeout(async () => { await renderPanel(); const n = $('fq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 200); };
     body.querySelectorAll('[data-f]').forEach((li) => { li.onclick = () => showFile(li.dataset.f); });
+  } else if (p === 'workers') {
+    const w = ws();
+    const [wk, db] = await Promise.all([api('GET', `/api/code/workers?ws=${encodeURIComponent(S.wsId)}`).catch(() => ({ workers: [], scope: [] })), api('GET', `/api/code/db?ws=${encodeURIComponent(S.wsId)}`).catch(() => ({}))]);
+    const ST = { ready: 'chờ kiểm định/gộp', running: 'đang làm', applied: 'đã gộp', empty: 'không đổi gì', error: 'lỗi' };
+    const live = (wk.workers || []).filter((x) => ['ready', 'running', 'error'].includes(x.state));
+    const old = (wk.workers || []).filter((x) => !['ready', 'running', 'error'].includes(x.state)).slice(0, 5);
+    body.innerHTML = `<div class="sm mut">Điều phối 3 tầng: agent chính lập kế hoạch và giao gói (<code>delegate_task</code>), thợ jcode/Codex làm song song trong worktree riêng, bạn hoặc agent kiểm định diff + test rồi mới gộp.</div>
+      <label class="mut sm" style="margin-top:8px;display:block"><b>Phạm vi được sửa</b> của thư mục này (mỗi dòng một thư mục/file, vd <code>src/ui</code>; bỏ trống = cả dự án). Agent và thợ sửa ngoài phạm vi bị chặn/trả lại.</label>
+      <textarea id="wkScope" rows="3" style="width:100%" placeholder="src/ui&#10;src/api">${esc((wk.scope || []).join('\n'))}</textarea>
+      <div class="row"><button class="ghost sm" id="wkScopeSave">Lưu phạm vi</button></div>
+      <label class="mut sm" style="margin-top:8px;display:block"><b>CSDL chỉ đọc</b> cho lệnh <code>db_query</code> (lưu trên máy này, mode 600, không vào git)</label>
+      ${db.db ? `<div class="sm">Đang gắn: <b>${esc(db.db.kind === 'sqlite' ? 'SQLite' : 'Postgres')}</b> <code>${esc(db.db.label)}</code> <button class="ghost sm" id="dbClear">Gỡ</button></div>` : `<div class="row"><select id="dbKind"><option value="sqlite">SQLite (file)</option><option value="postgres">Postgres</option></select><input id="dbVal" placeholder="data/app.db hoặc postgres://user:pass@host:5432/db" style="flex:1"><button class="ghost sm" id="dbSave">Gắn</button></div><div class="sm mut">${db.psql ? '' : 'Postgres cần psql (brew install libpq). '}Nên dùng tài khoản DB chỉ có quyền đọc.</div>`}
+      <div class="sm mut" style="margin-top:10px"><b>Việc của thợ</b></div>
+      ${live.map((x) => `<div class="fcard"><div class="fh"><span class="fn">${esc(x.name || x.id)} · ${esc(x.engine)}</span><span class="tag">${esc(ST[x.state] || x.state)}</span></div>
+        <div class="sm mut" style="padding:4px 10px">Nhánh <code>${esc(x.branch)}</code> · phạm vi ${esc((x.scope || []).join(', ') || 'cả dự án')} · ${(x.files || []).length} file${x.reverted && x.reverted.length ? ` · <span class="err">trả lại ${x.reverted.length} file ngoài phạm vi</span>` : ''}${x.error ? ` · <span class="err">${esc(x.error)}</span>` : ''}</div>
+        <div class="sm" style="padding:0 10px">${esc(String(x.task).slice(0, 200))}</div>
+        <div class="row" style="padding:4px 10px">${x.state === 'ready' ? `<button class="ghost sm" data-wdiff="${esc(x.id)}">Xem diff</button><button class="ghost sm" data-wapply="${esc(x.id)}">Gộp vào dự án</button>` : ''}<button class="ghost sm" data-wdrop="${esc(x.id)}">Bỏ</button></div><div id="wd-${esc(x.id)}"></div></div>`).join('') || '<p class="mut sm">Chưa có việc nào đang chờ. Nhờ agent: "chia việc này cho thợ, mỗi thợ một phạm vi".</p>'}
+      ${old.length ? `<div class="sm mut">Gần đây: ${old.map((x) => `${esc(x.name || x.id)} (${esc(ST[x.state] || x.state)})`).join(' · ')}</div>` : ''}`;
+    $('wkScopeSave').onclick = async () => { const r = await api('POST', '/api/code/workspaces/update', { id: w.id, scope: $('wkScope').value }).catch((e) => ({ error: e.message })); if (r.error) return alert(r.error); w.scope = r.workspace.scope; await loadContext(); renderPanel(); };
+    const ds = $('dbSave'); if (ds) ds.onclick = async () => { const kind = $('dbKind').value; const v = $('dbVal').value.trim(); const r = await api('POST', '/api/code/db', { ws: S.wsId, kind, ...(kind === 'sqlite' ? { path: v } : { url: v }) }).catch((e) => ({ error: e.message })); if (r.error) return alert(r.error); await loadContext(); renderPanel(); };
+    const dc = $('dbClear'); if (dc) dc.onclick = async () => { await api('POST', '/api/code/db', { ws: S.wsId }).catch(() => {}); await loadContext(); renderPanel(); };
+    body.querySelectorAll('[data-wdiff]').forEach((b) => { b.onclick = async () => { const r = await api('GET', `/api/code/workers/diff?ws=${encodeURIComponent(S.wsId)}&id=${encodeURIComponent(b.dataset.wdiff)}`).catch(() => ({ diff: '' })); $('wd-' + b.dataset.wdiff).innerHTML = String(r.diff || '').split(/^diff --git /m).filter(Boolean).map((d) => `<div class="fcard"><div class="fh"><span class="fn">${esc((/ b\/(.+)\n/.exec(d) || [])[1] || '')}</span></div>${diffHtml(d.slice(d.indexOf('\n@@') + 1))}</div>`).join(''); }; });
+    body.querySelectorAll('[data-wapply],[data-wdrop]').forEach((b) => { b.onclick = async () => { const id = b.dataset.wapply || b.dataset.wdrop; const action = b.dataset.wapply ? 'apply' : 'discard'; if (action === 'discard' && !confirm('Bỏ việc của thợ này (xoá worktree và nhánh)?')) return; const r = await api('POST', '/api/code/workers/apply', { ws: S.wsId, id, action }).catch((e) => ({ ok: false, text: e.message })); if (!r.ok) alert(r.text || r.error); await loadChanges(); renderPanel(); }; });
   } else if (p === 'context') {
     const c = S.ctx; const w = ws();
     const pj = project(w.projectId);
