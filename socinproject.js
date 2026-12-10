@@ -111,7 +111,8 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
   const embedState = new Map(); // pid → { running, done, total, error }
   function embedLater(pid) { const c = ragCfg(); if (!c.enabled) return; setTimeout(() => embedProject(pid).catch(() => {}), 50); }
   async function embedProject(pid) {
-    const st = embedState.get(pid) || {}; if (st.running) return st;
+    // Job đang chạy (vd nạp nhiều tệp liên tiếp): đánh dấu chạy lại khi xong, không bỏ qua tệp mới.
+    const st = embedState.get(pid) || {}; if (st.running) { st.again = true; return st; }
     const c = ragCfg(); const ix = index(pid); if (!ix) return {};
     const todo = ix.perFile.filter((pf) => { const v = rj(vecPath(pid, pf.fileId), null); return !(v && v.model === c.embedModel && v.sig === pf.sig); });
     const s2 = { running: true, done: 0, total: todo.reduce((a, pf) => a + pf.end - pf.start, 0), error: '' }; embedState.set(pid, s2);
@@ -122,9 +123,12 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
         fs.mkdirSync(path.dirname(vecPath(pid, pf.fileId)), { recursive: true });
         wj(vecPath(pid, pf.fileId), { model: c.embedModel, sig: pf.sig, dims: vecs[0] ? vecs[0].length : 0, at: Date.now(), vecs: vecs.map((v) => Buffer.from(new Float32Array(v).buffer).toString('base64')) });
       }
-      ix.vecLoaded = false;
     } catch (e) { s2.error = /fetch failed|ECONNREFUSED|abort/i.test(String(e.message)) ? 'Chưa chạy Ollama: đang tìm theo từ khoá' : /not found|pull/i.test(String(e.message)) ? `Chưa có model ${c.embedModel}: bấm "Tải model nhúng"` : e.message; }
-    s2.running = false; return s2;
+    // Nạp lại vector cho chỉ mục đang dùng: trong lúc nhúng, thêm tệp đã tạo chỉ mục mới (cache), gán cho bản cũ thì tìm kiếm vẫn ở chế độ từ khoá.
+    ix.vecLoaded = false; const cur = idxCache.get(pid); if (cur) cur.vecLoaded = false;
+    s2.running = false;
+    if (s2.again && !s2.error) return embedProject(pid);
+    return s2;
   }
   /** Tìm kiếm lai: từ khoá (BM25) + ngữ nghĩa (cosine embedding) nếu đã nhúng; trả đoạn cha kèm nguồn trích dẫn. */
   async function search(pid, q, k) {

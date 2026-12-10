@@ -63,10 +63,10 @@ const until = async (fn, ms = 5000) => { for (let i = 0; i < ms / 50; i++) { con
   const flow = require('./socinflow')({ WS, json, body, ai, tickMs: 0 });
   // Ollama giả cho embedding: các từ đồng nghĩa (gia hạn / renew / hết hạn) chung một chiều → tìm theo nghĩa khác ngôn ngữ vẫn trúng
   const DIMS = [['gia', 'han', 'renew', 'renewal', 'expire', 'expiry'], ['vps', 'server', 'may', 'chu'], ['singapore', 'sg'], ['khach', 'customer', 'client'], ['trien', 'khai', 'deploy'], ['sao', 'luu', 'backup']];
-  let embedCalls = 0;
+  let embedCalls = 0; let embedDelay = 0;
   const fakeOllama = async (url, o) => {
     if (!/\/api\/embed$/.test(url)) throw new Error('fetch failed');
-    embedCalls++;
+    embedCalls++; if (embedDelay) await new Promise((r) => setTimeout(r, embedDelay));
     const input = JSON.parse(o.body).input;
     const vec = (t) => { const w = P.tokens(t); return DIMS.map((d) => w.filter((x) => d.includes(x)).length + 0.01); };
     return { ok: true, status: 200, json: async () => ({ embeddings: input.map(vec) }) };
@@ -157,6 +157,20 @@ const until = async (fn, ms = 5000) => { for (let i = 0; i < ms / 50; i++) { con
   const cxBig = await proj.contextFor('p1', 'khách renew được giảm bao nhiêu?', { budget: 'big' });
   const cxSmall = await proj.contextFor('p1', 'khách renew được giảm bao nhiêu?', { budget: 'small' });
   ok(cxBig.hits.length >= cxSmall.hits.length && cxSmall.hits.length <= 3, `máy lớn lấy nhiều đoạn RAG hơn (${cxBig.hits.length} so với ${cxSmall.hits.length})`);
+  // nạp 3 tệp liên tiếp khi job nhúng đầu còn chạy: tệp sau không bị bỏ qua, chế độ vẫn là tìm kiếm lai
+  {
+    const p3 = proj.createProject({ name: 'Nạp nhiều tệp' }); embedDelay = 120;
+    const waitIdle = async () => { for (let i = 0; i < 100; i++) { await new Promise((r) => setTimeout(r, 50)); const st = proj.ragStatus(p3.id); if (!(st.job && st.job.running)) return st; } return proj.ragStatus(p3.id); };
+    proj.addFile(p3.id, 'a.md', '# Gia hạn\nKhách gia hạn VPS ngày 5 hằng tháng.');
+    await new Promise((r) => setTimeout(r, 90)); // job đầu đang gọi Ollama
+    proj.addFile(p3.id, 'b.md', '# Sao lưu\nServer sao lưu mỗi đêm ở Singapore.');
+    proj.ragStatus(p3.id); // khung Dự án hỏi trạng thái giữa chừng (dựng chỉ mục mới khi chưa có vector)
+    proj.addFile(p3.id, 'c.md', '# Triển khai\nTriển khai bản mới vào thứ Bảy.');
+    proj.ragStatus(p3.id);
+    await new Promise((r) => setTimeout(r, 100));
+    const st = await waitIdle(); embedDelay = 0;
+    ok(st.chunks >= 3 && st.embedded === st.chunks && st.mode === 'lai', `nạp 3 tệp liên tiếp: nhúng đủ ${st.embedded}/${st.chunks} đoạn, chế độ ${st.mode}`);
+  }
   ai.localBudget = () => 'big';
   const viaHttp = await call('/api/proj/context?project=p1&budget=local&q=' + encodeURIComponent('gia hạn'));
   ok(viaHttp && typeof viaHttp.text === 'string' && viaHttp.text.length > 0 && viaHttp.hits.length >= cxSmall.hits.length, 'budget=local: máy chủ tự chọn theo ngữ cảnh model trên máy');
