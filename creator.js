@@ -18,6 +18,7 @@ module.exports = function init({ WS, json, body }) {
   { const s = rj(SETF, null); if (s && s.socin && s.socin.baseUrl && socinBase(s.socin.baseUrl) !== s.socin.baseUrl) { s.socin.baseUrl = socinBase(s.socin.baseUrl); try { wj(SETF, s, 0o600); } catch {} } } // tên miền cũ
   const slug = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'du-an';
   const pf = (id) => path.join(PROJ, id + '.json'); const outDir = (id) => path.join(OUT, id);
+  const coverOf = (p) => (fs.existsSync(path.join(outDir(p.id), 'cover.png')) ? 'cover.png' : (p.images || {})['1'] || '');
   const load = (id) => { if (!ID.test(id || '') || !fs.existsSync(pf(id))) bad('Không thấy dự án', 404); return rj(pf(id), null); };
   const save = (p) => { p.updated = Date.now(); wj(pf(p.id), p); return p; };
   const has = (bin) => spawnSync('which', [bin]).status === 0;
@@ -70,7 +71,7 @@ module.exports = function init({ WS, json, body }) {
     }
     bad('Chưa có AI để viết. ' + errs.join(' · ').slice(0, 500) + '. Cài model trên máy bằng nút Model ở Socin Studio, hoặc đăng nhập Socin.', 503);
   }
-  const ctxOf = (p) => `Dự án: ${p.name}\nConcept: ${p.concept}\nĐối tượng: ${p.audience || 'chung'}\nGiọng điệu: ${p.tone || 'gần gũi, dễ hiểu'}\nKênh: ${p.channels.map((c) => c.platform).join(', ') || 'tiktok'}`;
+  const ctxOf = (p) => `Dự án: ${p.name}\nConcept: ${p.concept}\nĐối tượng: ${p.audience || 'chung'}\nGiọng điệu: ${p.tone || 'gần gũi, dễ hiểu'}\nKênh: ${[...new Set(p.channels.map((c) => c.platform))].join(', ') || 'tiktok'}`;
 
   // ---- ảnh ----
   const projSeed = (p) => { if (!p.seed) { p.seed = 1 + Math.floor(Math.random() * 2147483000); save(p); } return p.seed; };
@@ -178,10 +179,11 @@ module.exports = function init({ WS, json, body }) {
   // ffmpeg của Homebrew thường thiếu bộ lọc drawtext → vẽ chữ thành PNG trong suốt bằng Playwright rồi ghép đè lên
   async function captionPng(o, file) {
     const pw = require('playwright'); const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    const hook = o.hook ? `<div style="position:absolute;left:0;right:0;top:0;padding:230px 70px 130px;background:linear-gradient(180deg,rgba(0,0,0,.72),rgba(0,0,0,0));display:flex;justify-content:center"><div style="color:#FFD34D;font-size:78px;line-height:1.18;font-weight:900;text-align:center;text-shadow:0 6px 24px rgba(0,0,0,.6);max-width:940px">${esc(o.hook).replace(/\n/g, '<br>')}</div></div>` : '';
+    const W = o.w || 1080, H = o.h || 1920, wide = W > H; // ảnh bìa ngang 16:9 / vuông 1:1: chữ to ở nửa dưới
+    const hook = o.hook ? (wide || W === H ? `<div style="position:absolute;left:0;right:0;bottom:0;padding:${Math.round(H * 0.18)}px ${Math.round(W * 0.06)}px ${Math.round(H * 0.08)}px;background:linear-gradient(0deg,rgba(0,0,0,.78),rgba(0,0,0,0));display:flex;justify-content:${wide ? 'flex-start' : 'center'}"><div style="color:#FFD34D;font-size:${Math.round(H * (wide ? 0.105 : 0.075))}px;line-height:1.12;font-weight:900;text-align:${wide ? 'left' : 'center'};text-shadow:0 4px 18px rgba(0,0,0,.6);max-width:${Math.round(W * 0.86)}px">${esc(o.hook).replace(/\n/g, '<br>')}</div></div>` : `<div style="position:absolute;left:0;right:0;top:0;padding:230px 70px 130px;background:linear-gradient(180deg,rgba(0,0,0,.72),rgba(0,0,0,0));display:flex;justify-content:center"><div style="color:#FFD34D;font-size:78px;line-height:1.18;font-weight:900;text-align:center;text-shadow:0 6px 24px rgba(0,0,0,.6);max-width:940px">${esc(o.hook).replace(/\n/g, '<br>')}</div></div>`) : '';
     const cap = o.cap ? `<div style="position:absolute;left:0;right:0;top:72%;display:flex;justify-content:center"><div style="max-width:880px;background:rgba(0,0,0,.55);color:#fff;font-size:54px;line-height:1.3;font-weight:700;text-align:center;padding:22px 30px;border-radius:14px">${esc(o.cap).replace(/\n/g, '<br>')}</div></div>` : '';
-    const html = `<body style="margin:0;width:1080px;height:1920px;background:transparent;position:relative;font-family:'Be Vietnam Pro',-apple-system,Helvetica,Arial,sans-serif">${hook}${cap}</body>`;
-    const br = await pw.chromium.launch(); try { const pg = await br.newPage({ viewport: { width: 1080, height: 1920 } }); await pg.setContent(html); await pg.waitForTimeout(200); await pg.screenshot({ path: file, omitBackground: true }); } finally { await br.close(); }
+    const html = `<body style="margin:0;width:${W}px;height:${H}px;background:transparent;position:relative;font-family:'Be Vietnam Pro',-apple-system,Helvetica,Arial,sans-serif">${hook}${cap}</body>`;
+    const br = await pw.chromium.launch(); try { const pg = await br.newPage({ viewport: { width: W, height: H } }); await pg.setContent(html); await pg.waitForTimeout(200); await pg.screenshot({ path: file, omitBackground: true }); } finally { await br.close(); }
   }
   async function render(id, opt) {
     const ctx = { cancelled: false, children: new Set(), ac: new AbortController() }; jobCtx.set(id, ctx); const run = (c, a, ms) => runBase(c, a, ms, ctx); const chk = () => { if (ctx.cancelled) throw Object.assign(new Error('Đã dừng'), { cancelled: true }); };
@@ -221,6 +223,49 @@ module.exports = function init({ WS, json, body }) {
     return { file: 'video.mp4', seconds: Math.round(t), bytes: fs.statSync(out).size, captions: !!font || overlay, warn: [warn, gFail ? `Gemini lỗi ở ${gFail} cảnh (đã dùng ảnh động thay thế): ${gMsg}` : ''].filter(Boolean).join(' · ') || undefined, videoSource: eng === 'gemini' ? `Gemini ${gOk}/${scenes.length} cảnh` : 'ảnh động ffmpeg', voice: !!opt.voice && !!usedVoice, voiceEngine: usedVoice || null };
   }
 
+  // ---- Gói đăng theo nền tảng: giới hạn chữ, tuỳ chọn riêng, ảnh bìa từng tỉ lệ ----
+  // Nguồn: TikTok Content Posting API, YouTube Data API v3 (videos.insert, thumbnails.set), Threads API; Zalo OA theo tài liệu bên thứ ba.
+  const LIM = { tiktok: { title: 120, text: 2200, tags: 10 }, youtube: { title: 100, text: 5000, tags: 15, tagChars: 500 }, threads: { title: 0, text: 500, tags: 3 }, facebook: { title: 120, text: 5000, tags: 10 }, zalo: { title: 150, text: 300, tags: 5 } };
+  const YT_CATS = ['1', '2', '10', '15', '17', '19', '20', '22', '23', '24', '25', '26', '27', '28', '29'];
+  const REPLY = ['everyone', 'accounts_you_follow', 'mentioned_only', 'parent_post_author_only', 'followers_only'];
+  const COVERS = { '9x16': { file: 'cover.png', w: 1080, h: 1920 }, '16x9': { file: 'cover-16x9.png', w: 1280, h: 720 }, '1x1': { file: 'cover-1x1.png', w: 1080, h: 1080 } };
+  const optClean = (k, o) => { o = o && typeof o === 'object' ? o : {};
+    if (k === 'youtube') return { categoryId: YT_CATS.includes(String(o.categoryId)) ? String(o.categoryId) : '22', lang: /^[a-z]{2}(-[A-Z]{2})?$/.test(String(o.lang || '')) ? String(o.lang) : 'vi', kids: !!o.kids, synthetic: !!o.synthetic, privacy: ['', 'private', 'unlisted', 'public'].includes(o.privacy) ? o.privacy || '' : '', thumb: o.thumb === '9x16' || o.thumb === 'none' ? o.thumb : '16x9' };
+    if (k === 'threads') return { topic: String(o.topic || '').replace(/[.&#]/g, '').trim().slice(0, 50), reply: REPLY.includes(o.reply) ? o.reply : 'everyone' };
+    return {}; };
+  const tagClean = (k, a) => { const L = LIM[k] || LIM.tiktok; let out = [...new Set((Array.isArray(a) ? a : String(a || '').split(/[\s,]+/)).map((h) => String(h).trim().replace(/^#*/, '').replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 40)).filter(Boolean))].slice(0, L.tags).map((h) => '#' + h);
+    if (L.tagChars) { let n = 0; out = out.filter((h) => (n += h.length) <= L.tagChars); } return out; };
+  const capClean = (k, c) => { c = c || {}; const L = LIM[k] || LIM.tiktok; return { title: L.title ? clean(c.title, L.title) : '', text: clean(c.text, L.text), hashtags: tagClean(k, c.hashtags), opt: optClean(k, c.opt) }; };
+  /** Chữ đăng cuối cùng cho một kênh (Threads: cả bài ≤ 500 ký tự, nên cắt phần thân). */
+  const captionOf = (k, cap) => { const tags = (cap.hashtags || []).join(' '); const L = LIM[k] || LIM.tiktok; let body = cap.text || ''; const room = L.text - (tags ? tags.length + 2 : 0); if (body.length > room) body = body.slice(0, Math.max(0, room - 1)).trimEnd() + '…'; return (body + (tags ? '\n\n' + tags : '')).trim(); };
+  const RULES = { tiktok: 'TikTok: tiêu đề ≤ 90 ký tự gây tò mò; mô tả 1-3 câu ngắn, có lời kêu gọi bình luận; 3-5 hashtag (1-2 hashtag rộng + 2-3 hashtag ngách).',
+    youtube: 'YouTube: tiêu đề ≤ 70 ký tự, có từ khoá chính ở đầu; mô tả 2-4 đoạn: 2 dòng đầu tóm ý + từ khoá (hiện trên kết quả tìm), sau đó chi tiết, lời kêu gọi đăng ký; 3-8 hashtag/thẻ liên quan.',
+    threads: 'Threads: không có tiêu đề (để trống); một bài chữ tự nhiên như đang trò chuyện, tối đa 420 ký tự, kết bằng một câu hỏi mở; tối đa 1 hashtag; "topic" là một chủ đề 1-3 từ.',
+    facebook: 'Facebook Page: mô tả 2-4 câu, câu đầu thu hút, có lời kêu gọi; 2-4 hashtag.', zalo: 'Zalo OA: tiêu đề ≤ 100 ký tự, mô tả ≤ 250 ký tự rõ ràng, lịch sự; 0-2 hashtag.' };
+  async function makeCovers(p, scene, hook, only) {
+    const dir = outDir(p.id); const n = String(scene || 1); const img = (p.images || {})[n]; if (!img || !fs.existsSync(path.join(dir, img))) bad('Cảnh ' + n + ' chưa có ảnh: tạo ảnh ở Ảnh Studio trước');
+    if (!has('ffmpeg')) bad('Chưa có ffmpeg. Cài bằng: brew install ffmpeg');
+    const src = path.join(dir, img); const tmp = path.join(dir, '.cover'); fs.mkdirSync(tmp, { recursive: true }); const made = [];
+    try {
+      for (const [r, c] of Object.entries(COVERS)) { if (only && !only.includes(r)) continue;
+        const bg = r === '9x16' ? `[0:v]scale=${c.w}:${c.h}:force_original_aspect_ratio=increase,crop=${c.w}:${c.h}[b]` : `[0:v]scale=${c.w}:${c.h}:force_original_aspect_ratio=increase,crop=${c.w}:${c.h},boxblur=24:2,eq=brightness=-0.08[bg];[0:v]scale=${c.w}:${c.h}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[b]`;
+        const out = path.join(dir, c.file); let ov = null;
+        if (hook && hasPlaywright()) { ov = path.join(tmp, r + '.png'); try { await captionPng({ hook: wrap(hook, r === '16x9' ? 26 : 20), cap: '', w: c.w, h: c.h }, ov); } catch { ov = null; } }
+        await run('ffmpeg', ov ? ['-y', '-i', src, '-i', ov, '-filter_complex', `${bg};[b][1:v]overlay=0:0`, '-frames:v', '1', out] : ['-y', '-i', src, '-filter_complex', bg, '-map', '[b]', '-frames:v', '1', out]);
+        made.push({ ratio: r, file: c.file, w: c.w, h: c.h, bytes: fs.statSync(out).size }); }
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+    p.cover = { scene: Number(n), hook: hook || '', at: Date.now() }; save(p); return made;
+  }
+  const coversOf = (p) => Object.entries(COVERS).filter(([, c]) => fs.existsSync(path.join(outDir(p.id), c.file))).map(([r, c]) => ({ ratio: r, file: c.file, w: c.w, h: c.h }));
+  /** Ảnh bìa gửi kèm khi đăng: YouTube theo lựa chọn (mặc định 16:9), kênh khác không gửi (TikTok/Threads chưa nhận ảnh bìa qua API ở chế độ hiện tại). */
+  const thumbFor = (p, it) => { if (it.platform !== 'youtube') return ''; const t = (it.opt && it.opt.thumb) || '16x9'; if (t === 'none') return ''; const c = COVERS[t] || COVERS['16x9']; const f = path.join(outDir(p.id), c.file); return fs.existsSync(f) ? c.file : ''; };
+  /** Lập mục lịch cho một dự án (dùng chung cho "Lên lịch" một dự án và "Đăng hàng loạt"). */
+  function planItems(p, at0, gap, auto, tag) {
+    return p.channels.map((c, ci) => { const cap = capClean(c.platform, p.script.captions[c.platform] || { title: p.script.title, text: '', hashtags: [] }); const at = new Date(at0.getTime() + ci * gap * 60000);
+      return { id: 'i' + Date.now().toString(36) + (tag || '') + ci, platform: c.platform, accountId: c.accountId, accountName: c.accountName, adapter: c.adapter, runAt: at.toISOString(), status: 'queued', auto, title: cap.title || (c.platform === 'threads' ? '' : p.script.title), caption: captionOf(c.platform, cap), tags: cap.hashtags.map((h) => h.slice(1)), opt: cap.opt, result: null, error: '' }; });
+  }
+  // Trần đăng mỗi ngày cho một tài khoản (theo tài liệu nền tảng); vượt thì cảnh báo, không chặn
+  const DAY_CAP = { threads: 250, tiktok: 15, youtube: 100 };
   // ---- đăng: adapter ----
   const sizeMeta = (p) => { const f = path.join(outDir(p.id), 'video.mp4'); try { return { video_name: p.name.slice(0, 80) + '.mp4', video_mime: 'video/mp4', video_size: fs.statSync(f).size }; } catch { return {}; } };
   async function socin(path_, method, data) {
@@ -233,12 +278,18 @@ module.exports = function init({ WS, json, body }) {
     if (it.adapter === 'export') {
       const d = path.join(outDir(p.id), 'goi-dang', `${it.platform}-${it.id}`); fs.mkdirSync(d, { recursive: true });
       fs.writeFileSync(path.join(d, 'noi-dung.txt'), `${it.title}\n\n${it.caption}\n`); const v = path.join(outDir(p.id), 'video.mp4'); if (fs.existsSync(v)) fs.copyFileSync(v, path.join(d, 'video.mp4'));
+      for (const c of coversOf(p)) fs.copyFileSync(path.join(outDir(p.id), c.file), path.join(d, c.file));
       return { exported: d };
     }
-    if (it.adapter === 'youtube') return ch.publishLocal(p, it); // YouTube API trên máy: tải thẳng, không qua Socin
-    const yt = it.platform === 'youtube' ? { submit: true, privacy: ch.youtubePrivacy() } : {}; // YouTube qua Socin: gửi duyệt luôn, duyệt xong S Creator tự tải video lên
-    const r = await socin('/api/integration/creator/posts', 'POST', { platform: it.platform, account_id: it.accountId, title: it.title, caption: it.caption, run_at: it.runAt, external_ref: p.id + ':' + it.id, ...sizeMeta(p), ...yt });
-    return { remoteId: r && r.id, note: r && r.note };
+    if (it.adapter === 'youtube') return ch.publishLocal(p, it, thumbFor(p, it)); // YouTube API trên máy: tải thẳng, không qua Socin
+    const o = it.opt || {};
+    const yt = it.platform === 'youtube' ? { submit: true, privacy: o.privacy || ch.youtubePrivacy(), tags: it.tags || undefined, category_id: o.categoryId || '22', default_language: o.lang || 'vi', made_for_kids: !!o.kids, contains_synthetic: !!o.synthetic } : {}; // YouTube qua Socin: gửi duyệt luôn, duyệt xong S Creator tự tải video lên
+    const th = it.platform === 'threads' ? { topic_tag: o.topic || undefined, reply_control: o.reply || undefined } : {};
+    const r = await socin('/api/integration/creator/posts', 'POST', { platform: it.platform, account_id: it.accountId, title: it.title, caption: it.caption, run_at: it.runAt, external_ref: p.id + ':' + it.id, ...sizeMeta(p), ...yt, ...th });
+    const out = { remoteId: r && r.id, note: r && r.note };
+    const tf = thumbFor(p, it); // ảnh bìa YouTube: Socin giữ, tải video xong thì đặt (thumbnails.set)
+    if (tf && r && r.id) { try { const buf = fs.readFileSync(path.join(outDir(p.id), tf)); await socin(`/api/integration/creator/youtube/${r.id}/thumbnail`, 'POST', { data_url: 'data:image/png;base64,' + buf.toString('base64') }); out.thumb = tf; } catch (e) { out.thumbNote = /404|not found/i.test(e.message) ? 'Socin chưa nhận ảnh bìa (cần cập nhật Socin)' : 'Ảnh bìa: ' + e.message; } }
+    return out;
   }
   // Kết nối kênh qua API (YouTube trên máy + đồng bộ hai chiều với Socin): xem creatorch.js
   const ch = require('./creatorch.js')({ DIR, PROJ, OUT, rj, wj, bad, socin, save, hasSocin: () => { const s = getSet().socin; return !!(s.baseUrl && s.token); } });
@@ -253,9 +304,10 @@ module.exports = function init({ WS, json, body }) {
   }
   if (!process.env.SHUB_NO_TIMER) setInterval(tick, 60000).unref();
 
-  const view = (p) => ({ ...p, video: p.video && p.video.status === 'rendering' && !jobs.has(p.id) ? { status: 'error', error: 'Lần dựng trước bị gián đoạn (server khởi động lại). Bấm dựng lại.' } : p.video, images: p.images || {}, hasVideo: fs.existsSync(path.join(outDir(p.id), 'video.mp4')) });
+  const view = (p) => ({ ...p, video: p.video && p.video.status === 'rendering' && !jobs.has(p.id) ? { status: 'error', error: 'Lần dựng trước bị gián đoạn (server khởi động lại). Bấm dựng lại.' } : p.video, images: p.images || {}, hasVideo: fs.existsSync(path.join(outDir(p.id), 'video.mp4')), covers: coversOf(p) });
   const clean = (s, n) => String(s ?? '').trim().slice(0, n);
-  const chans = (a) => (Array.isArray(a) ? a : []).slice(0, 8).map((c) => { if (!PLATFORMS.includes(c.platform)) bad('Kênh không hỗ trợ: ' + c.platform); return { platform: c.platform, accountId: clean(c.accountId, 64), accountName: clean(c.accountName, 80), adapter: c.adapter === 'export' ? 'export' : c.adapter === 'youtube' && c.platform === 'youtube' ? 'youtube' : 'socin' }; });
+  // Một nền tảng có thể chọn nhiều kênh/tài khoản (mỗi kênh một lượt đăng riêng); bỏ mục trùng cùng nền tảng + tài khoản.
+  const chans = (a) => { const seen = new Set(); return (Array.isArray(a) ? a : []).slice(0, 20).map((c) => { if (!PLATFORMS.includes(c.platform)) bad('Kênh không hỗ trợ: ' + c.platform); return { platform: c.platform, accountId: clean(c.accountId, 64), accountName: clean(c.accountName, 80), adapter: c.adapter === 'export' ? 'export' : c.adapter === 'youtube' && c.platform === 'youtube' ? 'youtube' : 'socin' }; }).filter((c) => { const k = c.platform + '|' + c.accountId; if (seen.has(k)) return false; seen.add(k); return true; }); };
 
   const handle = async function handle(req, res, u) {
     if (u.pathname.startsWith('/cr/file/')) { const m = u.pathname.slice(9).split('/'); if (m.length !== 2 || !ID.test(m[0]) || !/^[\w.-]{1,60}$/.test(m[1]) || m[1].startsWith('.')) return json(res, 404, {}), true; const f = path.join(outDir(m[0]), m[1]); if (!fs.existsSync(f)) return json(res, 404, {}), true; const ext = path.extname(f); res.writeHead(200, { 'Content-Type': { '.png': 'image/png', '.mp4': 'video/mp4', '.srt': 'text/plain; charset=utf-8' }[ext] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res); return true; }
@@ -263,12 +315,17 @@ module.exports = function init({ WS, json, body }) {
     try {
       const route = u.pathname.slice(8), q = u.searchParams;
       if (route === 'settings') return json(res, 200, { ok: true, settings: pubSet() }), true;
-      if (route === 'projects') { const all = fs.readdirSync(PROJ).filter((f) => f.endsWith('.json')).map((f) => rj(path.join(PROJ, f), null)).filter(Boolean).sort((a, b) => b.updated - a.updated); const k = (q.get('q') || '').toLowerCase(); const l = all.filter((p) => !k || (p.name + p.concept).toLowerCase().includes(k)); const size = 8, page = Math.max(1, Number(q.get('page') || 1));
-        return json(res, 200, { ok: true, total: l.length, page, size, items: l.slice((page - 1) * size, page * size).map((p) => ({ id: p.id, name: p.name, concept: p.concept.slice(0, 120), step: p.step, channels: p.channels.map((c) => c.platform), scenes: ((p.script || {}).scenes || []).length, images: Object.keys(p.images || {}).length, video: (p.video || {}).status || '', queued: (p.schedule || []).filter((x) => x.status === 'queued').length, sent: (p.schedule || []).filter((x) => x.status === 'sent').length, updated: p.updated })) }), true; }
+      if (route === 'projects') { const all = fs.readdirSync(PROJ).filter((f) => f.endsWith('.json')).map((f) => rj(path.join(PROJ, f), null)).filter(Boolean).sort((a, b) => b.updated - a.updated); const k = (q.get('q') || '').toLowerCase(); const l = all.filter((p) => !k || (p.name + p.concept).toLowerCase().includes(k)); const size = q.get('all') ? 200 : 8, page = Math.max(1, Number(q.get('page') || 1));
+        return json(res, 200, { ok: true, total: l.length, page, size, items: l.slice((page - 1) * size, page * size).map((p) => ({ id: p.id, name: p.name, concept: p.concept.slice(0, 120), step: p.step, channels: [...new Set(p.channels.map((c) => c.platform))], scenes: ((p.script || {}).scenes || []).length, images: Object.keys(p.images || {}).length, video: (p.video || {}).status || '', queued: (p.schedule || []).filter((x) => x.status === 'queued').length, hasVideo: fs.existsSync(path.join(outDir(p.id), 'video.mp4')), hasScript: !!p.script, sent: (p.schedule || []).filter((x) => x.status === 'sent').length, cover: coverOf(p), updated: p.updated })) }), true; }
       if (route === 'project') return json(res, 200, { ok: true, project: view(load(q.get('id'))) }), true;
+      if (route === 'post/limits') return json(res, 200, { ok: true, limits: LIM, dayCap: DAY_CAP, ytCategories: YT_CATS, reply: REPLY, covers: COVERS }), true;
+      if (route === 'schedule/all') { const items = []; for (const f of fs.readdirSync(PROJ).filter((x) => x.endsWith('.json'))) { const p = rj(path.join(PROJ, f), null); if (!p) continue; (p.schedule || []).forEach((it) => items.push({ ...it, project: p.id, projectName: p.name })); } items.sort((a, b2) => String(a.runAt).localeCompare(String(b2.runAt))); return json(res, 200, { ok: true, items: items.slice(0, 500) }), true; }
+      // Thư viện: mọi thành phẩm (video, ảnh, phụ đề) của các dự án, đọc thẳng từ thư mục dự án, không chép ra.
+      if (route === 'library') { const kind = String(q.get('kind') || ''); const items = []; for (const f of fs.readdirSync(PROJ).filter((x) => x.endsWith('.json'))) { const p = rj(path.join(PROJ, f), null); if (!p) continue; const d = outDir(p.id); const add = (file, k, label) => { const fp = path.join(d, file); if (!fs.existsSync(fp)) return; const st = fs.statSync(fp); items.push({ project: p.id, name: p.name, kind: k, file, label, bytes: st.size, at: st.mtimeMs }); }; add('video.mp4', 'video', 'Video'); add('cover.png', 'image', 'Ảnh bìa'); add('video.srt', 'subtitle', 'Phụ đề .srt'); Object.entries(p.images || {}).sort((x, y) => Number(x[0]) - Number(y[0])).forEach(([n, file]) => add(file, 'image', 'Cảnh ' + n)); } const l = items.filter((x) => !kind || x.kind === kind).sort((x, y) => y.at - x.at).slice(0, 300); return json(res, 200, { ok: true, total: l.length, items: l }), true; }
       if (route === 'stats') { const all = fs.readdirSync(PROJ).filter((f) => f.endsWith('.json')).map((f) => rj(path.join(PROJ, f), null)).filter(Boolean); const sc = all.flatMap((p) => p.schedule || []); const by = (k) => sc.reduce((a, x) => ((a[x[k]] = (a[x[k]] || 0) + 1), a), {});
         return json(res, 200, { ok: true, projects: all.length, steps: all.reduce((a, p) => ((a[p.step] = (a[p.step] || 0) + 1), a), {}), items: sc.length, byStatus: by('status'), byPlatform: by('platform'), videos: all.filter((p) => (p.video || {}).status === 'done').length }), true; }
       let b = req.method === 'POST' ? await body(req) : {};
+      if (route === 'library/reveal') { const id = String(b.id || ''); if (id && !ID.test(id)) bad('Dự án không hợp lệ'); const d = id ? outDir(id) : OUT; if (!fs.existsSync(d)) bad('Chưa có thư mục', 404); if (process.platform !== 'darwin' && !process.env.SHUB_OPEN_BIN) return json(res, 200, { ok: false, path: d, error: 'Chỉ mở Finder được trên macOS' }), true; spawn(process.env.SHUB_OPEN_BIN || 'open', [d], { detached: true, stdio: 'ignore' }).unref(); return json(res, 200, { ok: true, path: d }), true; }
       if (route === 'settings/save') {
         const s = getSet(); if (b.imageApi !== undefined) { const v = clean(b.imageApi, 200); if (v && !/^https?:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(v)) bad('Địa chỉ server ảnh không hợp lệ'); s.imageApi = v; }
         if (b.imageSteps !== undefined) { const n = Number(b.imageSteps); if (!Number.isInteger(n) || n < 1 || n > 60) bad('Số bước phải từ 1 đến 60'); s.imageSteps = n; }
@@ -290,6 +347,26 @@ module.exports = function init({ WS, json, body }) {
       if (route === 'ai/style') { const p = load(b.id); if (!p.script) bad('Chưa có kịch bản'); const sc = p.script.scenes.map((x, i) => `${i + 1}. ${x.narration} | ${x.visual || ''}`).join('\n');
         const out = await ask(`Bạn là art director. ${ctxOf(p)}\nCác cảnh:\n${sc}\nTạo thiết kế NHẤT QUÁN để vẽ mọi cảnh. Trả về DUY NHẤT JSON: {"character":"English, ONE detailed sentence: the same main character in every scene (age, gender, face, hair, skin tone, exact clothing and colours)","style":"English, 1 sentence: shared art style, colour palette, lighting","scenes":[{"imagePrompt":"English: ONLY action, setting, mood, camera of that scene, do NOT describe the character, no text"}]} với đúng ${p.script.scenes.length} phần tử scenes, theo thứ tự.`, p);
         const r = parseJson(out); p.script.character = clean(r.character, 400); p.script.style = clean(r.style, 300); if (Array.isArray(r.scenes)) r.scenes.slice(0, p.script.scenes.length).forEach((x, i) => { if (x && x.imagePrompt) p.script.scenes[i].imagePrompt = clean(x.imagePrompt, 500); }); p.seed = 0; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
+      if (route === 'ai/caption') { const p = load(b.id); const k = String(b.platform || ''); if (!PLATFORMS.includes(k)) bad('Kênh không hỗ trợ'); if (!p.script) bad('Chưa có kịch bản: viết kịch bản ở Content Studio trước'); const L = LIM[k];
+        const sc = p.script.scenes.map((x) => x.narration).filter(Boolean).join(' ').slice(0, 1500); const old = p.script.captions[k] || {};
+        const out = await ask(`Bạn là chuyên gia viết bài đăng mạng xã hội. ${ctxOf(p)}\nVideo: ${p.script.title}. Câu mở: ${p.script.hook}\nLời đọc: ${sc}\n${RULES[k]}\nGiới hạn: tiêu đề ≤ ${L.title} ký tự, mô tả ≤ ${L.text} ký tự, tối đa ${L.tags} hashtag.${old.text ? '\nBản cũ (viết lại hay hơn, đừng chép): ' + old.text.slice(0, 400) : ''}\nTrả về DUY NHẤT JSON: {"title":"","text":"","hashtags":["#..."]${k === 'threads' ? ',"topic":""' : ''}}. Tiếng Việt.`, p);
+        const j = parseJson(out); if (!j || typeof j !== 'object' || !j.text) bad('AI chưa soạn được, thử lại'); const opt = { ...(old.opt || {}), ...(k === 'threads' && j.topic ? { topic: j.topic } : {}) };
+        p.script.captions[k] = capClean(k, { title: j.title || old.title, text: j.text, hashtags: j.hashtags, opt }); save(p); return json(res, 200, { ok: true, caption: p.script.captions[k], project: view(p) }), true; }
+      if (route === 'cover/make') { const p = load(b.id); const hook = b.hook === undefined ? (p.script && p.script.hook) || '' : clean(b.hook, 120); const only = Array.isArray(b.ratios) ? b.ratios.filter((r) => COVERS[r]) : null; const made = await makeCovers(p, Number(b.scene) || 1, hook, only && only.length ? only : null); return json(res, 200, { ok: true, covers: made, project: view(p) }), true; }
+      if (route === 'schedule/bulk') {
+        const ids = (Array.isArray(b.ids) ? b.ids : []).map(String).filter((x) => ID.test(x)).slice(0, 60); if (!ids.length) bad('Chọn ít nhất một dự án');
+        const start = new Date(String(b.startDate || '')); if (Number.isNaN(start.getTime())) bad('Ngày bắt đầu không hợp lệ'); const hours = [...new Set((Array.isArray(b.hours) ? b.hours : []).map(Number).filter((h) => Number.isInteger(h) && h >= 0 && h <= 23))].sort((x, y) => x - y); if (!hours.length) bad('Chọn ít nhất một khung giờ');
+        const perDay = Math.min(hours.length, Math.max(1, Number(b.perDay) || hours.length)); const gap = Math.min(30, Math.max(0, Number(b.gapMinutes) || 0)); const auto = b.auto !== false; const dry = !!b.dryRun;
+        const base = new Date(start); base.setHours(0, 0, 0, 0); const now = Date.now(); let k = 0; const skipped = [], plan = [], perAcc = {};
+        for (const id of ids) { let p; try { p = load(id); } catch { skipped.push({ id, reason: 'Không thấy dự án' }); continue; }
+          if (!p.script) { skipped.push({ id, name: p.name, reason: 'Chưa có kịch bản' }); continue; } if (!p.channels.length) { skipped.push({ id, name: p.name, reason: 'Chưa chọn kênh' }); continue; }
+          if (!fs.existsSync(path.join(outDir(p.id), 'video.mp4')) && p.channels.some((c) => c.platform !== 'threads')) { skipped.push({ id, name: p.name, reason: 'Chưa dựng video' }); continue; }
+          let at; do { at = new Date(base); at.setDate(at.getDate() + Math.floor(k / perDay)); at.setHours(hours[k % perDay], 0, 0, 0); k++; } while (at.getTime() < now + 60000);
+          const its = planItems(p, at, gap, auto, String(k)); its.forEach((it) => { const day = it.runAt.slice(0, 10), key = it.platform + '|' + it.accountId + '|' + day; perAcc[key] = (perAcc[key] || 0) + 1; });
+          plan.push({ id: p.id, name: p.name, items: its });
+          if (!dry) { p.schedule = (p.schedule || []).filter((x) => x.status !== 'queued').concat(its); p.step = 'schedule'; save(p); } }
+        const warn = Object.entries(perAcc).filter(([key, n]) => n > (DAY_CAP[key.split('|')[0]] || 1e9)).map(([key, n]) => { const [pl, , day] = key.split('|'); return `${pl} ngày ${day}: ${n} bài, quá mức ${DAY_CAP[pl]} bài/ngày của nền tảng`; });
+        return json(res, 200, { ok: true, dryRun: dry, plan, skipped, warn, total: plan.reduce((a, x) => a + x.items.length, 0) }), true; }
       if (route === 'image/reseed') { const p = load(b.id); p.seed = 0; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
       if (route === 'gemini/test') { const k = getSet().gemini.key; if (!k) bad('Chưa nhập khóa Gemini'); const r = await fetch(`${GB()}/v1beta/models?pageSize=1`, { headers: { 'x-goog-api-key': k }, signal: AbortSignal.timeout(15000) }).catch(() => bad('Không kết nối được Gemini')); if (!r.ok) await gErr(r, 'Gemini'); return json(res, 200, { ok: true }), true; }
       if (route === 'image/detect') { const bases = ['http://127.0.0.1:7860', 'http://127.0.0.1:7861']; for (const base of bases) { try { const r = await fetch(base + '/sdapi/v1/options', { signal: AbortSignal.timeout(2500) }); if (r.status < 500) return json(res, 200, { ok: true, found: true, url: base }), true; } catch {} } return json(res, 200, { ok: true, found: false }), true; }
@@ -307,21 +384,21 @@ module.exports = function init({ WS, json, body }) {
         const p = load(b.id); const out = await ask(`Bạn là chuyên gia content social. ${ctxOf(p)}\nĐề xuất 6 ý tưởng nội dung ngắn khác nhau. Trả về DUY NHẤT JSON mảng: [{"title":"","hook":"câu mở đầu thu hút","angle":"góc tiếp cận","format":"video dọc 30-45s | carousel | bài chữ"}]. Tiếng Việt.`, p);
         const arr = parseJson(out); if (!Array.isArray(arr) || !arr.length) bad('AI không đề xuất được ý tưởng'); p.ideas = arr.slice(0, 8).map((x) => ({ title: clean(x.title, 120), hook: clean(x.hook, 300), angle: clean(x.angle, 300), format: clean(x.format, 60) })); p.step = 'ideas'; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
       if (route === 'ai/script') {
-        const p = load(b.id); const i = Number(b.idea); if (!Number.isInteger(i) || !p.ideas[i]) bad('Chọn một ý tưởng'); p.idea = i; const idea = p.ideas[i]; const pl = p.channels.map((c) => c.platform); const plats = pl.length ? pl : ['tiktok'];
+        const p = load(b.id); const i = Number(b.idea); if (!Number.isInteger(i) || !p.ideas[i]) bad('Chọn một ý tưởng'); p.idea = i; const idea = p.ideas[i]; const pl = [...new Set(p.channels.map((c) => c.platform))]; const plats = pl.length ? pl : ['tiktok'];
         const out = await ask(`Bạn là biên kịch video ngắn. ${ctxOf(p)}\nÝ tưởng đã chọn: ${idea.title} — ${idea.hook} (${idea.angle})\nViết kịch bản 5-7 cảnh, tổng 30-45 giây, dọc 9:16. Trả về DUY NHẤT JSON: {"title":"","hook":"","scenes":[{"seconds":5,"narration":"lời đọc","text":"chữ ngắn trên màn hình (≤ 60 ký tự)","visual":"mô tả hình","icon":"1 emoji minh hoạ chính của cảnh","imagePrompt":"English: ONLY the action, setting, mood and camera of this scene (do NOT describe the main character; it is prepended automatically), no text, no letters"}],"character":"English, ONE detailed sentence describing the SAME main character in every scene: age, gender, face, hair, skin tone, exact clothing and colours","style":"English, 1 sentence: the shared art style, colour palette and lighting used in EVERY scene","captions":{${plats.map((x) => `"${x}":{"title":"","text":"","hashtags":["",""]}`).join(',')}}}. Tiếng Việt cho lời đọc/caption.`, p);
         const s = parseJson(out); if (!s || !Array.isArray(s.scenes) || !s.scenes.length) bad('Kịch bản không hợp lệ, thử lại');
         p.script = { title: clean(s.title, 120), hook: clean(s.hook, 300), scenes: s.scenes.slice(0, 12).map((x) => ({ seconds: Math.min(30, Math.max(2, Number(x.seconds) || 4)), narration: clean(x.narration, 500), text: clean(x.text, 80), visual: clean(x.visual, 300), icon: clean(x.icon, 8), imagePrompt: clean(x.imagePrompt, 500) })), style: clean(s.style, 300), character: clean(s.character, 400), captions: {} };
-        plats.forEach((x) => { const c = (s.captions || {})[x] || {}; p.script.captions[x] = { title: clean(c.title || s.title, 120), text: clean(c.text, 2200), hashtags: (Array.isArray(c.hashtags) ? c.hashtags : []).map((h) => clean(h, 40).replace(/^#?/, '#')).slice(0, 10) }; });
+        plats.forEach((x) => { const c = (s.captions || {})[x] || {}; p.script.captions[x] = capClean(x, { title: x === 'threads' ? '' : c.title || s.title, text: c.text, hashtags: c.hashtags }); });
         p.images = {}; p.video = null; p.step = 'script'; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
       if (route === 'script/save') { const p = load(b.id); if (!b.script || !Array.isArray(b.script.scenes)) bad('Kịch bản không hợp lệ'); const sc = p.script || { captions: {} };
         sc.title = clean(b.script.title, 120); sc.hook = clean(b.script.hook, 300); sc.scenes = b.script.scenes.slice(0, 12).map((x) => ({ seconds: Math.min(30, Math.max(2, Number(x.seconds) || 4)), narration: clean(x.narration, 500), text: clean(x.text, 80), visual: clean(x.visual, 300), icon: clean(x.icon, 8), imagePrompt: clean(x.imagePrompt, 500) })); if (b.script.style !== undefined) sc.style = clean(b.script.style, 300); if (b.script.character !== undefined) sc.character = clean(b.script.character, 400);
-        Object.entries(b.script.captions || {}).forEach(([k, c]) => { if (PLATFORMS.includes(k)) sc.captions[k] = { title: clean(c.title, 120), text: clean(c.text, 2200), hashtags: (c.hashtags || []).map((h) => clean(h, 40)).slice(0, 10) }; }); p.script = sc; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
+        Object.entries(b.script.captions || {}).forEach(([k, c]) => { if (PLATFORMS.includes(k)) sc.captions[k] = capClean(k, c); }); p.script = sc; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
       if (route === 'image/generate') { const p = load(b.id), n = Number(b.scene); if (!p.script || !p.script.scenes[n - 1]) bad('Không có cảnh này'); const src = ['api', 'gemini', 'claude', 'card'].includes(b.source) ? b.source : 'card'; await genImage(p, n, src); return json(res, 200, { ok: true, project: view(p) }), true; }
       if (route === 'image/upload') { const p = load(b.id), n = Number(b.scene); if (!p.script || !p.script.scenes[n - 1]) bad('Không có cảnh này'); const m = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.dataUrl || '')); if (!m) bad('Chỉ nhận ảnh PNG/JPEG'); const buf = Buffer.from(m[2], 'base64'); if (buf.length > 8e6) bad('Ảnh tối đa 8 MB'); const dir = outDir(p.id); fs.mkdirSync(dir, { recursive: true }); const file = `scene-${n}.png`; fs.writeFileSync(path.join(dir, file), buf); p.images[String(n)] = file; p.step = 'images'; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
       if (route === 'video/cancel') { const c = jobCtx.get(clean(b.id, 80)); if (!c) bad('Không có video đang dựng'); c.cancelled = true; try { c.ac.abort(); } catch {} c.children.forEach((x) => { try { x.kill('SIGKILL'); } catch {} }); return json(res, 200, { ok: true }), true; }
       if (route === 'video/render') {
         const p = load(b.id); if (jobs.has(p.id)) bad('Video đang được dựng'); if (!has('ffmpeg')) bad('Chưa có ffmpeg. Cài bằng: brew install ffmpeg'); if (!p.script) bad('Chưa có kịch bản');
-        if (b.engine === 'drawthings') { if (!getSet().imageApi) bad('Chưa cấu hình Draw Things / server ảnh (tab Kết nối)'); b = { ...b, autoImages: true, imageSource: 'api' }; if (b.redraw) p.images = {}; }
+        if (b.engine === 'drawthings') { if (!getSet().imageApi) bad('Chưa cấu hình Draw Things / server ảnh (Cài đặt › Ảnh)'); b = { ...b, autoImages: true, imageSource: 'api' }; if (b.redraw) p.images = {}; }
         let miss = p.script.scenes.map((_, i) => i + 1).filter((i) => !p.images[String(i)]); if (miss.length && b.autoImages) { const src = ['api', 'gemini', 'claude', 'card'].includes(b.imageSource) ? b.imageSource : srcOf(getSet()); for (const n of miss) await genImage(p, n, src); miss = []; } if (miss.length) bad('Còn thiếu ảnh cho cảnh: ' + miss.join(', '));
         p.video = { status: 'rendering', started: Date.now() }; p.step = 'video'; save(p); jobs.add(p.id);
         render(p.id, { voice: b.voice !== false, captions: b.captions !== false, engine: b.engine === 'gemini' ? 'gemini' : 'ffmpeg', delay: Number(b.testDelay) || 0 }).then((r) => { const q2 = load(p.id); q2.video = { status: 'done', ...r, at: Date.now() }; save(q2); }).catch((e) => { const q2 = load(p.id); q2.video = e.cancelled ? { status: 'cancelled', at: Date.now() } : { status: 'error', error: String(e.message).slice(0, 500) }; save(q2); }).finally(() => jobs.delete(p.id));
@@ -331,12 +408,11 @@ module.exports = function init({ WS, json, body }) {
         const start = new Date(String(b.startDate || '')); if (Number.isNaN(start.getTime())) bad('Ngày bắt đầu không hợp lệ'); const hours = (Array.isArray(b.hours) ? b.hours : []).map(Number).filter((h) => h >= 0 && h <= 23); if (!hours.length) bad('Chọn ít nhất một khung giờ');
         const gap = Math.min(30, Math.max(0, Number(b.gapMinutes) || 0)); const auto = b.auto !== false;
         p.schedule = (p.schedule || []).filter((x) => x.status !== 'queued'); const base = new Date(start); base.setHours(0, 0, 0, 0);
-        p.channels.forEach((c, ci) => { const cap = p.script.captions[c.platform] || { title: p.script.title, text: '', hashtags: [] }; const at = new Date(base); at.setHours(hours[0], ci * gap, 0, 0); if (at < new Date()) at.setDate(at.getDate() + 1);
-          p.schedule.push({ id: 'i' + Date.now().toString(36) + ci, platform: c.platform, accountId: c.accountId, accountName: c.accountName, adapter: c.adapter, runAt: at.toISOString(), status: 'queued', auto, title: cap.title, caption: (cap.text + '\n\n' + (cap.hashtags || []).join(' ')).trim(), result: null, error: '' }); });
+        const at = new Date(base); at.setHours(hours[0], 0, 0, 0); if (at < new Date()) at.setDate(at.getDate() + 1); p.schedule.push(...planItems(p, at, gap, auto));
         p.step = 'schedule'; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
       if (route === 'schedule/item') { const p = load(b.id); const it = (p.schedule || []).find((x) => x.id === b.item); if (!it) bad('Không thấy mục lịch', 404); if (b.delete) { p.schedule = p.schedule.filter((x) => x !== it); save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
         if (it.status === 'sent' || it.status === 'sending') bad('Mục này đã gửi, không sửa được');
-        if (b.runAt !== undefined) { const d = new Date(b.runAt); if (Number.isNaN(d.getTime())) bad('Giờ không hợp lệ'); it.runAt = d.toISOString(); } if (b.title !== undefined) it.title = clean(b.title, 120); if (b.caption !== undefined) it.caption = clean(b.caption, 2200); if (b.auto !== undefined) it.auto = !!b.auto; if (it.status === 'failed') it.status = 'queued'; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
+        if (b.runAt !== undefined) { const d = new Date(b.runAt); if (Number.isNaN(d.getTime())) bad('Giờ không hợp lệ'); it.runAt = d.toISOString(); } if (b.title !== undefined) it.title = clean(b.title, (LIM[it.platform] || LIM.tiktok).title || 120); if (b.caption !== undefined) it.caption = clean(b.caption, (LIM[it.platform] || LIM.tiktok).text); if (b.auto !== undefined) it.auto = !!b.auto; if (it.status === 'failed') it.status = 'queued'; save(p); return json(res, 200, { ok: true, project: view(p) }), true; }
       if (route === 'schedule/send') { const p = load(b.id); const it = (p.schedule || []).find((x) => x.id === b.item); if (!it) bad('Không thấy mục lịch', 404); if (it.status === 'sent') bad('Đã gửi rồi'); try { it.result = await publish(p, it); it.status = 'sent'; it.error = ''; it.sentAt = Date.now(); } catch (e) { it.status = 'failed'; it.error = String(e.message).slice(0, 300); } save(p); return json(res, 200, { ok: it.status === 'sent', error: it.error || undefined, project: view(p) }), true; }
       return json(res, 404, { error: 'not found' }), true;
     } catch (e) { json(res, e.status || 500, { ok: false, error: String(e.message || e) }); return true; }

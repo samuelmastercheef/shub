@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4793 = PORT();
 // Test S Xpub: lõi mật mã khớp vector chuẩn BIP39/BIP32 (EVM + Tron), ký giao dịch khớp ethers, QR, trang offline bị chặn mạng (CSP),
 // trang gom tiền chỉ nói chuyện với RPC trong danh sách (giả lập bằng Playwright), và đăng ký trong S Hub.
 const fs = require('fs'), path = require('path'), os = require('os'), http = require('http'), { spawn } = require('child_process');
@@ -45,21 +46,21 @@ const core = require('./public/xpub-core.js'), W = require('./public/xpub-words.
   ok(!/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|localStorage|sessionStorage|indexedDB/.test(js), 'mã offline (S Xpub, QR, ký giao dịch) không có lệnh gọi mạng hay lưu trữ');
   const sw = fs.readFileSync(path.join(__dirname, 'public/sweep.html'), 'utf8'), cs = (sw.match(/connect-src ([^;"]+)/) || [])[1] || '';
   ok(cs.split(/\s+/).filter(Boolean).every((h) => /^https:\/\/(bsc-dataseed\.bnbchain\.org|bsc-dataseed1\.binance\.org|bsc-rpc\.publicnode\.com)$/.test(h)) && /default-src 'none'/.test(sw) && !/localStorage|sessionStorage|indexedDB|sendBeacon|WebSocket/.test(fs.readFileSync(path.join(__dirname, 'public/sweep.js'), 'utf8')), 'trang gom tiền chỉ được kết nối tới RPC BSC trong danh sách, không lưu trữ');
-  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubx-')); fs.writeFileSync(path.join(T, 'c.json'), JSON.stringify({ workspace: path.join(T, 'ws'), port: 4793 }));
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubx-')); fs.writeFileSync(path.join(T, 'c.json'), JSON.stringify({ workspace: path.join(T, 'ws'), port: PORT_4793 }));
   const s = spawn('node', ['server.js'], { env: { ...process.env, SHUB_CONFIG: path.join(T, 'c.json'), SHUB_NO_TIMER: '1' }, stdio: 'ignore' });
   await new Promise((r) => setTimeout(r, 1500));
-  const get = (p) => new Promise((res) => http.get('http://127.0.0.1:4793' + p, (q) => { let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => res({ s: q.statusCode, b })); }).on('error', () => res({ s: 0, b: '' })));
+  const get = (p) => new Promise((res) => http.get('http://127.0.0.1:' + PORT_4793 + p, (q) => { let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => res({ s: q.statusCode, b })); }).on('error', () => res({ s: 0, b: '' })));
   const apps = JSON.parse((await get('/api/apps')).b); const list = apps.apps || apps;
   ok(list.some((a) => a.id === 'xpub' && a.type === 'internal'), 'S Xpub có trong danh sách công cụ của S Hub');
   ok((await get('/xpub.html')).s === 200 && (await get('/xpub-core.js')).s === 200 && (await get('/xpub-words.js')).s === 200 && (await get('/xpub.js')).s === 200, 'S Hub phục vụ đủ các file của S Xpub');
   let ui = '', ui2 = '', sweep = '';
   try {
     const pw = require('playwright'), b = await pw.chromium.launch(), pg = await b.newPage(), reqs = []; pg.on('request', (q) => reqs.push(q.url()));
-    await pg.goto('http://127.0.0.1:4793/xpub.html'); await pg.fill('#m', A); await pg.click('#go'); await pg.waitForSelector('#out:not([hidden])', { timeout: 15000 });
+    await pg.goto('http://127.0.0.1:' + PORT_4793 + '/xpub.html'); await pg.fill('#m', A); await pg.click('#go'); await pg.waitForSelector('#out:not([hidden])', { timeout: 15000 });
     const xp = await pg.textContent('#xp'); await pg.fill('#cmp', '0x9858effd232b4033e47d90003d41ec34ecaeda94'); const cm = await pg.textContent('#cmpr');
     await pg.fill('#m', 'xprv9s21ZrQH143K'); await pg.click('#go'); const er = await pg.textContent('#st');
     await pg.click('#gen'); await pg.waitForSelector('#newseed:not([hidden])'); const words = (await pg.$$('#seed span')).length;
-    ui = JSON.stringify({ xp: xp === r.xpub, cm: /khớp #0/.test(cm), er: /Không nhập xprv/.test(er), words, ext: reqs.filter((u) => !u.startsWith('http://127.0.0.1:4793/')).length });
+    ui = JSON.stringify({ xp: xp === r.xpub, cm: /khớp #0/.test(cm), er: /Không nhập xprv/.test(er), words, ext: reqs.filter((u) => !u.startsWith('http://127.0.0.1:' + PORT_4793 + '/')).length });
     // TRC20 + vị trí + QR + CSV + in
     await pg.fill('#m', A); await pg.selectOption('#net', 'tron'); await pg.fill('#start', '7'); await pg.fill('#count', '2'); await pg.click('#go'); await pg.waitForFunction(() => /Xong/.test(document.getElementById('st').textContent));
     const tr = await pg.$$eval('#ad tr td:nth-child(2)', (x) => x.map((e) => e.textContent));
@@ -69,12 +70,12 @@ const core = require('./public/xpub-core.js'), W = require('./public/xpub-words.
     await pg.selectOption('#net', 'evm'); await pg.fill('#start', '0'); await pg.fill('#count', '1'); await pg.fill('#pp', 'Tr3zor'); await pg.click('#go'); await pg.waitForFunction(() => /Xong/.test(document.getElementById('st').textContent));
     const ppx = await pg.textContent('#xp'), ppw = await pg.isVisible('#ppw');
     await pg.fill('#xin', r.xpub); await pg.fill('#xstart', '42'); await pg.fill('#xcount', '1'); await pg.click('#xgo'); await pg.waitForSelector('#xtb:not([hidden])'); const lk = await pg.textContent('#xad td:nth-child(2)');
-    const u2 = { tr: tr[0] === t.addresses[7].address && tr.length === 2, qrOk, csv: csv.includes(`7,${t.addresses[7].address},m/44'/195'/0'/0/7`), print: printed.includes(t.xpub) && printed.includes('CỤM TỪ') && printed.includes('<svg'), pp: ppx === p.xpub && ppw, lk: lk === i42.addresses[0].address, ext: reqs.filter((u) => !u.startsWith('http://127.0.0.1:4793/')).length };
+    const u2 = { tr: tr[0] === t.addresses[7].address && tr.length === 2, qrOk, csv: csv.includes(`7,${t.addresses[7].address},m/44'/195'/0'/0/7`), print: printed.includes(t.xpub) && printed.includes('CỤM TỪ') && printed.includes('<svg'), pp: ppx === p.xpub && ppw, lk: lk === i42.addresses[0].address, ext: reqs.filter((u) => !u.startsWith('http://127.0.0.1:' + PORT_4793 + '/')).length };
     ui2 = JSON.stringify(u2);
     // Trang gom tiền với RPC giả lập
     const dep = (await core.deriveAccount(A, { count: 5 })).addresses.map((a) => a.address.toLowerCase()), E = 10n ** 18n;
     const usdt = { [dep[1]]: 5n * E, [dep[3]]: E / 2n, [dep[4]]: 2n * E }, bnb = { [dep[4]]: E }, sent = [], other = [];
-    const sp = await b.newPage(); sp.on('request', (q) => { const u = q.url(); if (!u.startsWith('http://127.0.0.1:4793/') && !u.startsWith('https://bsc-dataseed.bnbchain.org')) other.push(u); });
+    const sp = await b.newPage(); sp.on('request', (q) => { const u = q.url(); if (!u.startsWith('http://127.0.0.1:' + PORT_4793 + '/') && !u.startsWith('https://bsc-dataseed.bnbchain.org')) other.push(u); });
     await sp.route(/bsc-dataseed\.bnbchain\.org/, async (route) => {
       const H = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST', 'content-type': 'application/json' };
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: H });
@@ -91,7 +92,7 @@ const core = require('./public/xpub-core.js'), W = require('./public/xpub-words.
       });
       route.fulfill({ status: 200, headers: H, body: JSON.stringify(res) });
     });
-    await sp.goto('http://127.0.0.1:4793/sweep.html');
+    await sp.goto('http://127.0.0.1:' + PORT_4793 + '/sweep.html');
     await sp.fill('#main', dep[0]); await sp.fill('#xpub', r.xpub); await sp.fill('#count', '5'); await sp.click('#scan'); await sp.waitForFunction(() => /Lỗi|Đã quét/.test(document.getElementById('sst').textContent));
     const same = await sp.textContent('#sst');
     await sp.fill('#main', '0x000000000000000000000000000000000000dEaD'); await sp.dispatchEvent('#main', 'change'); await sp.click('#scan'); await sp.waitForFunction(() => /Lỗi|Đã quét/.test(document.getElementById('sst').textContent));

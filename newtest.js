@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4797 = PORT();
 // Test cho S GitHub (API giả), Kho file và S Claude (HOME giả).
 const { spawn } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubn-')); const HOME = path.join(T, 'home'); const WS = path.join(T, 'ws'); fs.mkdirSync(HOME, { recursive: true });
@@ -25,11 +26,11 @@ fake.listen(0, async () => {
   mk(path.join(HOME, '.claude.json'), JSON.stringify({ mcpServers: { gh: { command: 'npx', args: ['gh'], env: { GITHUB_TOKEN: 'secret123' } } } }));
   const env = { ...process.env, SHUB_HOME: HOME, SHUB_GH_API: 'http://127.0.0.1:' + fp, GITHUB_TOKEN: 'tkn', SHUB_NO_TIMER: '1', SHUB_CLAUDE_BIN: path.join(T, 'fakeclaude') };
   fs.writeFileSync(path.join(T, 'fakeclaude'), '#!/bin/bash\nif echo "$2" | grep -q "YES hoặc NO"; then echo YES; else echo "KQ: $2" | head -c 80; fi\n', { mode: 0o755 });
-  fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ port: 4797, workspace: WS }));
+  fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ port: PORT_4797, workspace: WS }));
   const srv = spawn('node', [path.join(__dirname, 'server.js')], { env: { ...env, SHUB_CONFIG: path.join(T, 'config.json') }, cwd: __dirname, stdio: 'ignore' });
   // server đọc config.json trong thư mục repo: ghi tạm
   await new Promise((r) => setTimeout(r, 900));
-  const P = 4797;
+  const P = PORT_4797;
   try {
     const me = JSON.parse((await get('/api/gh/me', P)).t); ok(me.ok && me.login === 'me' && me.orgs[0] === 'org1', 'gh me + orgs');
     const rl = JSON.parse((await get('/api/gh/repos', P)).t); ok(rl.repos.length === 1 && rl.repos[0].private, 'gh list repos');

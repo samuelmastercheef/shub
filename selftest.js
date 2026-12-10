@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4799 = PORT();
 // Tự kiểm tra: tạo repo mẫu cục bộ rồi chạy Test Hub qua API.
 const { execSync, spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
@@ -10,11 +11,11 @@ fs.writeFileSync(path.join(repo, 'app.js'), `const s=require('http').createServe
 fs.writeFileSync(path.join(repo, 'leak.js'), 'const k = "AKIAABCDEFGHIJKLMNOP";\n');
 execSync('git init -q && git add -A && git -c user.email=a@b -c user.name=t commit -qm init', { cwd: repo });
 const ws = path.join(tmp, 'ws');
-fs.writeFileSync(path.join(__dirname, 'config.json'), JSON.stringify({ port: 4799, workspace: ws }));
+fs.writeFileSync(path.join(__dirname, 'config.json'), JSON.stringify({ port: PORT_4799, workspace: ws }));
 const srv = spawn('node', ['server.js'], { cwd: __dirname, stdio: 'inherit' });
 (async () => {
   await new Promise((r) => setTimeout(r, 800));
-  const { id } = await (await fetch('http://127.0.0.1:4799/api/run', { method: 'POST', body: JSON.stringify({ name: 'demo', url: repo }) })).json();
+  const { id } = await (await fetch('http://127.0.0.1:' + PORT_4799 + '/api/run', { method: 'POST', body: JSON.stringify({ name: 'demo', url: repo }) })).json();
   for (let i = 0; i < 90; i++) {
     await new Promise((r) => setTimeout(r, 1000));
     const rp = path.join(ws, 'reports', id, 'report.json');

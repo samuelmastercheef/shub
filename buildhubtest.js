@@ -1,13 +1,14 @@
+const PORT = require('./testport.js'); const PORT_4793 = PORT(); const PORT_4794 = PORT();
 // Test S Build Hub: S Hub tự tìm chỗ cài, tự khởi động khi bấm, và nhớ thư mục chọn từ giao diện.
 const { spawn } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : (fail++, console.log('FAIL', m)); if (c) console.log('ok  ', m); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const T = fs.mkdtempSync(path.join(os.tmpdir(), 'bht-')); const P = 4793, BP = 4794;
+const T = fs.mkdtempSync(path.join(os.tmpdir(), 'bht-')); const P = PORT_4793, BP = PORT_4794;
 const req = (p, o) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o ? 'POST' : 'GET', headers: o ? { Origin: 'http://127.0.0.1:' + P } : {} }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o ? JSON.stringify(o) : undefined); });
 const build = async () => (await req('/api/apps')).j.apps.find((a) => a.id === 'build');
 (async () => {
   fs.writeFileSync(path.join(T, 'c.json'), JSON.stringify({ port: P, workspace: path.join(T, 'ws') }));
-  const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, HOME: T, SHUB_CONFIG: path.join(T, 'c.json'), SHUB_NO_TIMER: '1', SHUB_NO_SGAME_BOOT: '1', SHUB_OPEN_BIN: 'true', GITHUB_TOKEN: '' }, stdio: 'ignore' });
+  const srv = spawn('node', ['server.js'], { cwd: __dirname, env: { ...process.env, HOME: T, SHUB_CONFIG: path.join(T, 'c.json'), SHUB_NO_TIMER: '1', SHUB_NO_SGAME_BOOT: '1', SHUB_OPEN_BIN: 'true', GITHUB_TOKEN: '', SHUB_SCAN_PORTS: String(BP) }, stdio: 'ignore' });
   await sleep(1000);
   try {
     let b = await build();

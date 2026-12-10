@@ -1,3 +1,4 @@
+const PORT = require('./testport.js'); const PORT_4793 = PORT();
 // Test Socin Studio: lõi trợ lý (aicore), sổ lệnh, Socin giả (AI có gọi lệnh, kho plugin), máy chủ MCP giả (HTTP + stdio),
 // cổng MCP của S Hub và cầu nối stdio. Không cần mạng, không cần Ollama.
 const { spawn } = require('child_process'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
@@ -7,7 +8,7 @@ const bridge = require('./mcp-stdio.js');
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubai-')); const WS = path.join(T, 'ws');
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : (fail++, console.log('FAIL', m)); if (c) console.log('ok  ', m); };
 const SPCR = 'spcr_chat_key_0123456789abcdef';
-const P = 4793;
+const P = PORT_4793;
 const req = (p, o, headers = {}) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o !== undefined ? 'POST' : 'GET', headers: { ...(o !== undefined ? { Origin: 'http://127.0.0.1:' + P, 'content-type': 'application/json' } : {}), ...headers } }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, t: d, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o !== undefined ? JSON.stringify(o) : undefined); });
 
 // ---- lõi (thuần) ----
@@ -33,13 +34,23 @@ const req = (p, o, headers = {}) => new Promise((res) => { const rq = http.reque
   const ob = A.ollamaBody('qwen3.5:4b', [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], [{ name: 'hub_status', description: 'x', input_schema: { type: 'object' } }], 'ctx');
   ok(ob.model === 'qwen3.5:4b' && ob.messages[0].role === 'system' && /Socin AI/.test(ob.messages[0].content) && ob.tools[0].function.name === 'hub_status', 'gói Ollama đúng dạng, mặc định Qwen3.5 4B');
   ok(A.cleanLlmConfig({ mode: 'x', model: 'bad model!' }).model === 'qwen3.5:4b' && A.cleanLlmConfig({}).mode === 'auto', 'cấu hình model mặc định');
+  // máy trạm lớn: hồ sơ theo RAM, ngữ cảnh chỉnh được, Ollama ở máy khác
+  ok(A.machineProfile(16).id === 'small' && A.machineProfile(32).id === 'mid' && A.machineProfile(96).id === 'big' && A.machineProfile(96).worker === 'qwen3.6:35b-a3b-coding' && A.machineProfile(96).clerk === 'qwen3-coder:30b', 'hồ sơ máy theo RAM (96 GB = máy trạm lớn, thợ Qwen3.6 coding, thư ký Qwen3 Coder 30B)');
+  ok(A.llmLimits({}, 96).numCtx === 65536 && A.llmLimits({ numCtx: 32768 }, 96).numCtx === 32768 && A.llmLimits({}, 16).numCtx === 16384, 'ngữ cảnh: theo máy (64K) hoặc chọn tay');
+  ok(A.cleanLlmConfig({ numCtx: 999 }).numCtx === 4096 && A.cleanLlmConfig({ numCtx: 1e9 }).numCtx === 262144, 'ngữ cảnh giới hạn 4K–256K');
+  ok(A.cleanLlmConfig({ url: 'http://mac-studio:11434/' }).url === 'http://mac-studio:11434' && A.cleanLlmConfig({ url: 'http://u:p@x/evil' }).url === A.OLLAMA_URL && A.cleanLlmConfig({ url: 'file:///etc' }).url === A.OLLAMA_URL, 'địa chỉ Ollama: nhận máy khác, chặn tài khoản/đường dẫn lạ');
+  ok(A.isLocalUrl('http://127.0.0.1:11434') && !A.isLocalUrl('http://mac-studio:11434'), 'phân biệt Ollama trên máy và máy khác');
+  ok(A.cleanLlmConfig({ model: 'qwen3.6:35b-a3b-coding' }).model === 'qwen3.6:35b-a3b-coding' && A.LOCAL_MODELS.some((m) => m.id === 'qwen3-coder:30b' && m.big) && !A.LOCAL_MODELS.some((m) => m.id === 'qwen3-coder-next'), 'có model lớn cho máy 64 GB+');
+  const many = Array.from({ length: 100 }, (_, i) => ({ name: 't' + i, description: 'x', input_schema: { type: 'object' } }));
+  const big = A.ollamaBody('qwen3-coder:30b', [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], many, '', 'SYS', { numCtx: 65536, toolsMax: 80 });
+  ok(big.options.num_ctx === 65536 && big.tools.length === 80 && A.ollamaBody('m', [], many, '').tools.length === 40, 'máy lớn: ngữ cảnh 64K, 80 lệnh; mặc định vẫn 16K, 40 lệnh');
   const ctx = A.contextText({ project: { name: 'VPS khách', instructions: 'Luôn kiểm tra trước', notes: [{ title: 'Quy trình', text: 'B1...' }] } });
   ok(/VPS khách/.test(ctx) && /Luôn kiểm tra/.test(ctx) && /Quy trình/.test(ctx), 'ngữ cảnh dự án gồm hướng dẫn và tài liệu');
   ok(parseRpcBody('event: message\ndata: {"jsonrpc":"2.0","id":3,"result":{"x":1}}\n\n', 'text/event-stream', 3).result.x === 1, 'đọc trả lời MCP dạng SSE');
 })();
 
 // ---- Socin giả ----
-let gpuSeen = null; let proposalSeen = null; let agentSeen = null; let loginSeen = null; let libCalls = 0;
+let gpuSeen = null; let estSeen = null; let aiRunSeen = null; let gpuBatchSeen = null; let proposalSeen = null; let agentSeen = null; let loginSeen = null; let libCalls = 0;
 const socin = http.createServer((q, r) => {
   const j = (c, o) => { r.writeHead(c, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(o)); };
   let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => {
@@ -53,6 +64,9 @@ const socin = http.createServer((q, r) => {
     if (q.url === '/api/integration/creator/knowledge/proposals' && q.method === 'POST') { proposalSeen = JSON.parse(b); return j(201, { id: 'p1', doc_id: 'playbook.thu', status: 'pending' }); }
     if (q.url === '/api/integration/creator/knowledge') return j(200, { hash: 'h1', brief: '# Luật cốt lõi\n1. Tiếng Việt.' });
     if (q.url === '/api/integration/creator/gpu/models') return j(200, { allowed: true, mode: 'auto', limits: { daily_usd: 10 }, spent: { today_usd: 0 }, models: [{ id: 'flux-dev', name: 'Flux dev', kind: 'image', description: 'prompt', ready: true, provider: 'fal', est_usd: 0.025, est_sec: 6 }] });
+    if (q.url === '/api/integration/creator/gpu/estimate') { estSeen = JSON.parse(b); return j(200, { model: 'flux-dev', model_name: 'Flux dev', provider: 'fal', provider_name: 'fal.ai', mock: false, count: estSeen.count, est_usd_each: 0.025, est_usd_total: 0.25, est_vnd_total: 6500, est_sec_each: 6, allowed: true, within_limits: true, limit_message: null, batch: { now_in_window: false, start_hour: 23, end_hour: 6, min_jobs: 5 } }); }
+    if (q.url === '/api/integration/creator/ai/run') { aiRunSeen = JSON.parse(b); return j(200, { text: 'Bài viết thử', feature: aiRunSeen.feature }); }
+    if (q.url === '/api/integration/creator/gpu/jobs' && q.method === 'POST' && JSON.parse(b).priority === 'batch') { gpuBatchSeen = JSON.parse(b); return j(201, { id: '11111111-2222-3333-4444-666666666666', model_name: 'Flux dev', provider_name: 'fal.ai', status: 'queued', est_usd: 0.025, batch: true }); }
     if (q.url === '/api/integration/creator/gpu/jobs' && q.method === 'POST') { gpuSeen = JSON.parse(b); return j(201, { id: '11111111-2222-3333-4444-555555555555', model_name: 'Flux dev', provider_name: 'fal.ai', status: 'succeeded', gpu_seconds: 4.1, cost_usd: 0.025, cost_vnd: 650, est_usd: 0.025, output: { images: [{ url: 'https://fal.media/x.png' }] } }); }
     if (q.url.startsWith('/api/integration/creator/gpu/jobs/11111111-2222-3333-4444-555555555555')) return j(200, { id: '11111111-2222-3333-4444-555555555555', model_name: 'Flux dev', provider_name: 'fal.ai', status: 'running', est_usd: 0.025 });
     if (q.url === '/api/integration/creator/accounts') return j(200, { accounts: [{ id: 'a1', platform: 'tiktok', display_name: 'TikTok A' }] });
@@ -123,6 +137,12 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
     const gr = (await req('/api/ai/call', { name: 'gpu_run', input: { model: 'flux-dev', input: { prompt: 'ghế' }, source: 'agent' }, confirmed: true })).j;
     ok(/fal\.ai: xong/.test(gr.text) && /fal\.media\/x\.png/.test(gr.text) && /650đ/.test(gr.text) && gpuSeen.source === 'agent' && gpuSeen.wait === 50 && gpuSeen.input.prompt === 'ghế', 'GPU: chạy model, trả chi phí và link kết quả');
     ok(/gpu_job/.test((await req('/api/ai/call', { name: 'gpu_job', input: { id: '11111111-2222-3333-4444-555555555555' } })).j.text), 'GPU: job còn chạy thì hướng dẫn xem lại');
+    const est = (await req('/api/ai/call', { name: 'gpu_estimate', input: { model: 'flux-dev', count: 10 } })).j;
+    ok(!est.isError && /\$0\.25/.test(est.text) && /6\.500đ/.test(est.text) && /23h/.test(est.text) && estSeen.count === 10, 'GPU: ước tính chi phí trước khi chạy (không cần hỏi)');
+    const gb = (await req('/api/ai/call', { name: 'gpu_run', input: { model: 'flux-dev', input: { prompt: 'ghế' }, source: 'flow', priority: 'batch' }, confirmed: true })).j;
+    ok(/hàng chờ gom lô/.test(gb.text) && gpuBatchSeen.priority === 'batch' && gpuBatchSeen.wait === undefined, 'GPU: job gom lô vào hàng chờ, không chờ 50 giây');
+    const ar = (await req('/api/ai/call', { name: 'ai_run', input: { prompt: 'Viết bài', feature: 'fbpage_ai' } })).j;
+    ok(!ar.isError && /Bài viết thử/.test(ar.text) && aiRunSeen.feature === 'fbpage_ai' && aiRunSeen.quality === 'fast', 'ai_run: viết bằng AI Socin, mặc định tiết kiệm');
     ok(/AI soạn, người bấm\. q=đăng nhóm/.test((await req('/api/ai/call', { name: 'knowledge_search', input: { q: 'đăng nhóm' } })).j.text), 'tra kho tri thức Socin');
     ok((await req('/api/ai/call', { name: 'knowledge_propose', input: { type: 'playbook', title: 'Thử', summary: 'Một quy trình thử.', body: '## Bước\nLàm thử.' } })).j.isError && !proposalSeen, 'đề xuất tri thức phải hỏi trước');
     const kp = await req('/api/ai/call', { name: 'knowledge_propose', input: { type: 'playbook', title: 'Thử', summary: 'Một quy trình thử.', body: '## Bước\nLàm thử.' }, confirmed: true });

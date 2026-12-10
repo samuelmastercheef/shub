@@ -17,9 +17,11 @@ Cách làm:
 - Không chạy lệnh phá huỷ (rm -rf, git push --force, reset --hard...) khi người dùng chưa yêu cầu. Không commit nếu người dùng chưa bảo.
 - Sửa file và chạy lệnh được app hỏi người dùng trước; nếu bị từ chối thì dừng và hỏi lại.
 - Không in ra hay ghi khoá bí mật (.env, token) vào câu trả lời.
+- Việc lớn tách được (giao diện + máy chủ + dữ liệu): làm Điều phối, chia gói không chồng file, giao bằng delegate_task (tasks + scope từng gói, thợ chạy song song trong worktree riêng), rồi tự kiểm định (list_workers id → đọc diff, chạy test) trước khi apply_worker. Không tự sửa phần đã giao cho thợ.
+- Cần xem dữ liệu thật: db_query (chỉ đọc, một câu SELECT, luôn có LIMIT).
 - Xong việc: nói gọn đã đổi gì (file nào), kết quả test, việc còn lại.`;
 
-  /** read: chỉ đọc · edit: sửa file · run: chạy lệnh (luôn hỏi trừ lệnh an toàn) */
+  /** read: chỉ đọc · edit: sửa file · run: chạy lệnh (luôn hỏi trừ lệnh an toàn) · query: truy vấn CSDL chỉ đọc (dùng được cả ở chế độ Kế hoạch, luôn hỏi vì dữ liệu nhạy cảm) */
   const MODES = {
     plan: { label: 'Kế hoạch', hint: 'Chỉ đọc mã và lập kế hoạch, không sửa, không chạy lệnh' },
     ask: { label: 'Hỏi trước', hint: 'Sửa file và chạy lệnh đều hỏi bạn (mặc định)' },
@@ -27,7 +29,7 @@ Cách làm:
   };
   const cleanMode = (m) => (MODES[m] ? m : 'ask');
   /** Lệnh có được dùng ở chế độ này không. */
-  const allowed = (mode, access) => access === 'read' || mode !== 'plan';
+  const allowed = (mode, access) => access === 'read' || access === 'query' || mode !== 'plan';
   /** Có phải hỏi người dùng không (chưa tính "luôn cho phép"). */
   function needsAsk(mode, access, input) {
     if (access === 'read') return false;
@@ -148,6 +150,9 @@ Cách làm:
     if (o.platform) parts.push(`Máy: ${o.platform}`);
     if (o.git) parts.push(o.git.branch ? `Git: nhánh ${o.git.branch}${o.git.status ? `, thay đổi chưa commit:\n${o.git.status}` : ', sạch'}` : 'Không phải repo git.');
     if (o.tree && o.tree.length) parts.push(`Cấp đầu thư mục: ${o.tree.join(', ')}`);
+    if (o.scope && o.scope.length) parts.push(`Phạm vi được sửa: ${o.scope.join(', ')} (ngoài phạm vi chỉ đọc).`);
+    if (o.db) parts.push(`Có cơ sở dữ liệu ${o.db === 'sqlite' ? 'SQLite' : 'Postgres'} gắn sẵn: dùng db_query (chỉ đọc).`);
+    if (o.workers && o.workers.length) parts.push(`Việc của thợ chờ kiểm định/gộp: ${o.workers.map((x) => `${x.id}${x.name ? ' (' + x.name + ')' : ''} ${x.files} file`).join(', ')}.`);
     if (o.todos && o.todos.length) parts.push(`Kế hoạch hiện tại:\n${o.todos.map((t) => `[${t.status === 'done' ? 'x' : t.status === 'doing' ? '~' : ' '}] ${t.content}`).join('\n')}`);
     if (o.projectText) parts.push(o.projectText.slice(0, 2200)); // ngữ cảnh dự án Studio (hướng dẫn, trí nhớ, đoạn tệp khớp việc) từ /api/proj/context
     else if (o.project) {
@@ -166,7 +171,7 @@ Cách làm:
 
   // ---------- dòng thời gian kiểu Claude Code ----------
   /** Lệnh chỉ đọc liền nhau được gom thành một dòng "Đã xem …". */
-  const EXPLORE = new Set(['read_file', 'list_files', 'search', 'git_status', 'git_diff', 'git_log']);
+  const EXPLORE = new Set(['read_file', 'list_files', 'search', 'git_status', 'git_diff', 'git_log', 'list_workers']);
   const textOfResult = (r) => (r && Array.isArray(r.content) ? r.content.filter((x) => x && x.type === 'text').map((x) => x.text).join('\n') : '');
   /** Tóm tắt kết quả một lệnh trong vài chữ (hiện bên phải dòng lệnh). */
   function toolSummary(name, input, result) {

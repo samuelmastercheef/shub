@@ -6,7 +6,7 @@ const path = require('path');
 const os = require('os');
 const { spawn, spawnSync } = require('child_process');
 
-const ROOT = __dirname;
+const ROOT = __dirname; const STARTED = Date.now();
 // Chạy trong app desktop (Electron, desktop/main.js): ELECTRON_RUN_AS_NODE chỉ dành cho tiến trình này.
 // Bỏ khỏi môi trường để lệnh con (Socin Code, kiểm thử repo) không chạy nhầm app Electron khác ở chế độ Node;
 // chỗ nào tự gọi lại process.execPath thì thêm lại biến này (NODE_RUN, zoom.js, socinai.js).
@@ -301,7 +301,9 @@ let scanCache = { at: 0, map: [] };
 async function scanLocalApps() {
   if (Date.now() - scanCache.at < 8000) return scanCache.map;
   const r = sh('lsof -iTCP -sTCP:LISTEN -P -n 2>/dev/null | awk \'NR>1{print $9}\' | sed \'s/.*://\' | sort -un');
-  const ports = (r.stdout || '').split('\n').map(Number).filter((p) => p >= 1024 && p !== cfg.port).slice(0, 60);
+  let ports = (r.stdout || '').split('\n').map(Number).filter((p) => p >= 1024 && p !== cfg.port).slice(0, 60);
+  // SHUB_SCAN_PORTS (test): chỉ xét các cổng này, để app thật đang chạy trên máy (vd S Build Hub) không lẫn vào kết quả
+  if (process.env.SHUB_SCAN_PORTS !== undefined) { const only = new Set(String(process.env.SHUB_SCAN_PORTS).split(',').map(Number).filter(Boolean)); ports = ports.filter((p) => only.has(p)); }
   const map = [];
   await Promise.all(ports.map(async (p) => {
     try {
@@ -378,10 +380,12 @@ const flowHandle = require('./socinflow')({ WS, json, body, ai: aiHandle });
 const codeHandle = require('./socincode')({ WS, json, body });
 const rolesHandle = require('./socinroles')({ WS, json, body, ai: aiHandle });
 codeHandle.setDelegate(rolesHandle.delegate, rolesHandle.killDelegate);
+// Socin CI: agent Kiểm định PR dùng vai Điều phối (Claude…) để đọc diff, chỉ đọc
+ciHandle.setReviewer(rolesHandle.ask);
 // Trí nhớ về người dùng (chung cho mọi cuộc trò chuyện): thư ký tự rút, người dùng xem/sửa/xoá
 const memoryHandle = require('./socinmemory')({ WS, json, body, ai: aiHandle, roles: rolesHandle });
 // Ngữ cảnh dự án kiểu Claude (hướng dẫn, trí nhớ, tệp, artifacts), luồng chạy song song và việc định kỳ
-const projHandle = require('./socinproject')({ WS, json, ai: aiHandle });
+const projHandle = require('./socinproject')({ WS, json, ai: aiHandle, ollamaUrl: () => aiHandle.ollamaUrl() });
 aiHandle.proj = projHandle; aiHandle.projectContext = projHandle.contextFor;
 const threadHandle = require('./socinthreads')({ WS, json, body, ai: aiHandle, proj: projHandle, flow: flowHandle });
 // Nhập dự án từ AI khác (Claude, ChatGPT, Gemini, dán tay)
@@ -455,7 +459,7 @@ const server = http.createServer(async (req, res) => {
       try { repos = await listRepos(); } catch (e) { error = String(e.message || e); }
       return json(res, 200, { repos, error, hasToken: !!cfg.githubToken, hasGh: has('gh') });
     }
-    if (u.pathname === '/api/env') return json(res, 200, { node: process.version, git: has('git'), python: has('python3'), go: has('go'), gh: has('gh'), playwright: (() => { try { require.resolve('playwright'); return true; } catch { return false; } })(), workspace: WS });
+    if (u.pathname === '/api/env') return json(res, 200, { node: process.version, git: has('git'), python: has('python3'), go: has('go'), gh: has('gh'), playwright: (() => { try { require.resolve('playwright'); return true; } catch { return false; } })(), workspace: WS, pid: process.pid, started: STARTED });
     if (u.pathname === '/api/run' && req.method === 'POST') {
       const b = await body(req);
       if (!b.url || !b.name) return json(res, 400, { error: 'Thiếu name/url' });
@@ -494,12 +498,25 @@ const server = http.createServer(async (req, res) => {
     json(res, 404, { error: 'not found' });
   } catch (e) { json(res, 500, { error: String(e.message || e) }); }
 });
+// Cổng bận vì một S Hub khác đang chạy cùng workspace (vd bản cũ chưa tắt): không mở bản thứ hai ở cổng khác,
+// vì hai bản cùng chạy Socin CI, giao diện vẫn gọi bản cũ ở cổng cũ.
+async function sameStudioOn(port) {
+  try { const r = await fetch(`http://127.0.0.1:${port}/api/env`, { signal: AbortSignal.timeout(1500) }); const j = await r.json(); return j && j.workspace === WS ? j : null; } catch { return null; }
+}
 function listen(port, tries) {
-  server.once('error', (e) => {
+  server.once('error', async (e) => {
+    if (e.code === 'EADDRINUSE' && !process.env.SOCIN_DESKTOP) {
+      const other = await sameStudioOn(port);
+      if (other) {
+        console.error(`\nSocin Studio (S Hub) đang chạy sẵn ở http://127.0.0.1:${port} cho workspace này${other.pid ? ` (tiến trình ${other.pid}${other.started ? ', mở lúc ' + new Date(other.started).toLocaleString() : ''})` : ''}.\nKhông mở thêm bản thứ hai. Muốn chạy bản mới: tắt bản kia trước${other.pid ? ` (kill ${other.pid})` : ''} rồi chạy lại lệnh này.`);
+        process.exit(1);
+      }
+    }
     if (e.code === 'EADDRINUSE' && tries > 0) { console.log(`Cổng ${port} đang bận, thử cổng ${port + 1}…`); return listen(port + 1, tries - 1); }
     console.error('Không mở được server: ' + e.message); process.exit(1);
   });
   server.listen(port, '127.0.0.1', () => {
+    if (server.address().port !== port) return; // callback của lần thử cổng trước (bận) cũng chạy khi lần sau mở được
     cfg.port = port;
     aiHandle.onListen(port);
     if (process.send) try { process.send({ type: 'listening', port, workspace: WS }); } catch {} // app desktop (desktop/main.js) đợi tin này

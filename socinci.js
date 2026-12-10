@@ -2,6 +2,8 @@
 // - Một token GitHub dùng chung cho mọi repo (không phải đăng ký runner/khoá ở từng repo). Có thể thêm token của tài khoản khác.
 // - Máy tự hỏi GitHub định kỳ (mặc định 60 giây, dùng ETag nên lần không đổi gần như không tốn gì), không cần VPS hay webhook.
 // - Thấy commit mới ở nhánh mặc định hoặc PR đang mở: kéo đúng commit đó, chạy lệnh, báo xanh/đỏ lên GitHub (commit status "Socin CI").
+// - PR: sau khi chạy xong, agent Kiểm định (tầng 3) soát diff (khoá lộ, file bí mật, dấu xung đột, ngoài phạm vi, tắt test) + AI duyệt nếu có,
+//   báo commit status riêng "Socin Kiểm định" (bật "bắt buộc" trong bảo vệ nhánh GitHub để chặn merge). Cấu hình: khối review: trong .socin-ci.yml.
 // - Lệnh chạy lấy theo thứ tự: lệnh riêng nhập trong Socin Studio → file .socin-ci.yml/.json trong repo
 //   → workflow có sẵn ở .github/workflows (chạy các bước run:, hiểu if/needs/env/matrix) → tự nhận (npm test, pytest, go test).
 const fs = require('fs');
@@ -9,9 +11,11 @@ const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { parseYaml, evaluate, interp, globMatch, truthy, toStr } = require('./ciyaml');
+const T = require('./public/tiercore.js');
 
 const STATUS_FN = /\b(success|failure|always|cancelled)\s*\(/i;
 const CONTEXT = 'Socin CI';
+const REVIEW_CONTEXT = 'Socin Kiểm định';
 
 module.exports = function init({ WS, cfg, json, body }) {
   const API = process.env.SHUB_GH_API || 'https://api.github.com';
@@ -28,7 +32,7 @@ module.exports = function init({ WS, cfg, json, body }) {
   const RUNNER_OS = PLATFORM === 'darwin' ? 'macOS' : PLATFORM === 'win32' ? 'Windows' : 'Linux';
 
   // ---------- Cài đặt, khoá, trạng thái ----------
-  const DEF = { enabled: false, intervalSec: 60, concurrency: 1, allBranches: false, buildPRs: true, forkPRs: false, timeoutMinutes: 30, context: CONTEXT, repos: {} };
+  const DEF = { enabled: false, intervalSec: 60, concurrency: 1, allBranches: false, buildPRs: true, forkPRs: false, timeoutMinutes: 30, context: CONTEXT, review: true, reviewAi: true, reviewComment: false, reviewContext: REVIEW_CONTEXT, repos: {} };
   const settings = () => { const s = { ...DEF, ...rj(F.settings, {}) }; s.repos = s.repos && typeof s.repos === 'object' ? s.repos : {}; return s; };
   const saveSettings = (s) => wj(F.settings, s);
   // secrets.json (mode 600): { accounts: [{id, token}], repos: { "owner/repo": { KEY: value } } }. API không bao giờ trả giá trị.
@@ -108,14 +112,15 @@ module.exports = function init({ WS, cfg, json, body }) {
   const trimRuns = () => {
     const ids = [...runs.keys()].sort(); while (ids.length > 300) { const id = ids.shift(); if (active.has(id)) continue; runs.delete(id); try { fs.rmSync(path.join(RUNS, id), { recursive: true, force: true }); } catch {} }
   };
-  const brief = (r) => ({ id: r.id, full: r.full, kind: r.kind, ref: r.ref, pr: r.pr, title: r.title, sha: r.sha, state: r.state, description: r.description, source: r.source, trigger: r.trigger, created: r.created, started: r.started, finished: r.finished, statusError: r.statusError || '' });
+  const brief = (r) => ({ id: r.id, full: r.full, kind: r.kind, ref: r.ref, pr: r.pr, title: r.title, sha: r.sha, state: r.state, description: r.description, source: r.source, trigger: r.trigger, created: r.created, started: r.started, finished: r.finished, statusError: r.statusError || '', review: r.review ? { state: r.review.state, line: r.review.line, ai: r.review.ai } : null });
 
   function enqueue(t, trigger) {
     // t: { full, acct, kind: 'branch'|'pr', ref, pr, title, base, sha, before, fork }
     const key = t.kind === 'pr' ? 'pr/' + t.pr : 'branch/' + t.ref;
     if (trigger === 'poll') {
-      // cùng commit đã/đang chạy (nhánh và PR trùng commit) thì thôi
-      const dup = [...runs.values()].some((r) => r.full === t.full && r.sha === t.sha && r.state !== 'cancelled');
+      // cùng commit đã/đang chạy (nhánh và PR trùng commit) thì thôi. Lượt bị bỏ qua (workflow không chạy cho nhánh đó) hay lỗi kéo mã thì không tính:
+      // vd commit đẩy lên nhánh phụ trước (bỏ qua), rồi gộp fast-forward vào main cùng commit → main vẫn phải chạy.
+      const dup = [...runs.values()].some((r) => r.full === t.full && r.sha === t.sha && !['cancelled', 'skipped', 'error'].includes(r.state));
       if (dup) return null;
     }
     // commit mới thay commit cũ cùng nhánh/PR: bỏ lượt đang chờ, dừng lượt đang chạy
@@ -143,7 +148,8 @@ module.exports = function init({ WS, cfg, json, body }) {
       if (qi < 0) break;
       const id = queue.splice(qi, 1)[0]; const r = runs.get(id); if (!r || r.state !== 'queued') continue;
       const slot = { run: r, child: null, cancelled: '' }; active.set(id, slot);
-      execute(r, slot).catch((e) => { r.state = 'error'; r.description = String(e.message || e).slice(0, 300); }).finally(() => { r.finished = Date.now(); saveRun(r); active.delete(id); setImmediate(pump); });
+      execute(r, slot).catch((e) => { r.state = 'error'; r.description = String(e.message || e).slice(0, 300); })
+        .then(() => (r.kind === 'pr' && !slot.cancelled && ['success', 'failure'].includes(r.state) ? review(r, slot).catch((e) => { r.review = { state: 'error', line: String(e.message || e).slice(0, 139), findings: [] }; }) : null)).finally(() => { unlockRepo(r.full); r.finished = Date.now(); saveRun(r); active.delete(id); setImmediate(pump); });
     }
   }
 
@@ -171,8 +177,51 @@ module.exports = function init({ WS, cfg, json, body }) {
       p.on('close', (code) => { clearTimeout(t); resolve({ code, out }); }); p.on('error', (e) => { clearTimeout(t); resolve({ code: 1, out: String(e) }); });
     });
   }
+  // Khoá theo repo giữa các tiến trình: hai Socin Studio dùng chung thư mục làm việc không được cùng kéo một repo.
+  const repoLocks = new Set();
+  const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+  function lockRepo(full) {
+    fs.mkdirSync(REPOS, { recursive: true });
+    const f = path.join(REPOS, full.replace('/', '__') + '.socinci-lock');
+    for (let i = 0; i < 2; i++) {
+      try { fs.writeFileSync(f, String(process.pid), { flag: 'wx' }); repoLocks.add(full); return; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+      const pid = Number(String(fs.readFileSync(f, 'utf8')).trim());
+      if (pid && pid !== process.pid && pidAlive(pid)) bad(`Một Socin Studio khác (tiến trình ${pid}) đang chạy repo này trong cùng thư mục làm việc. Chỉ nên mở một Socin Studio bật Socin CI.`);
+      try { fs.rmSync(f, { force: true }); } catch {}
+    }
+    bad('Không tạo được khoá cho repo ' + full);
+  }
+  function unlockRepo(full) {
+    if (!repoLocks.delete(full)) return;
+    try { fs.rmSync(path.join(REPOS, full.replace('/', '__') + '.socinci-lock'), { force: true }); } catch {}
+  }
+  // Khoá git (*.lock) còn sót khi git bị ngắt giữa chừng (tắt máy, tắt Studio, quá giờ). Đang giữ khoá repo thì chắc chắn không còn git nào của Socin CI chạy ở đây.
+  function clearGitLocks(dir, log) {
+    const g = path.join(dir, '.git'); const found = [];
+    const walk = (d, depth) => {
+      let ents = []; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+      for (const e of ents) {
+        const f = path.join(d, e.name);
+        if (e.isDirectory()) { if (depth < 6 && e.name !== 'objects') walk(f, depth + 1); }
+        else if (e.name.endsWith('.lock')) found.push(f);
+      }
+    };
+    walk(g, 0);
+    for (const f of found) { try { fs.rmSync(f, { force: true }); log(`[Socin CI] Xoá khoá git còn sót: ${path.relative(dir, f)}\n`); } catch {} }
+  }
+  function fetchError(out) {
+    const o = String(out || '');
+    if (/\.lock'?: File exists|Another git process/i.test(o)) return 'Không kéo được mã: khoá git đang bị giữ (có tiến trình git khác trong repo này).';
+    if (/Could not resolve host|Failed to connect|timed out|Connection (reset|refused)|Network is unreachable|SSL|TLS/i.test(o)) return 'Không kéo được mã: lỗi mạng tới GitHub. Kiểm tra Internet rồi chạy lại.';
+    if (/Authentication failed|could not read Username|terminal prompts disabled|returned error: 40[134]|Repository not found|not found/i.test(o)) return 'Không kéo được mã: token không đọc được repo này (hết hạn hoặc thiếu quyền Contents: Read).';
+    if (/No space left/i.test(o)) return 'Không kéo được mã: ổ đĩa đầy.';
+    const line = o.split('\n').map((x) => x.trim()).find((x) => /^(fatal|error):/i.test(x));
+    return 'Không kéo được mã (git fetch lỗi)' + (line ? ': ' + line.slice(0, 200) : '.');
+  }
   async function checkout(r, log) {
     const dir = path.join(REPOS, r.full.replace('/', '__'));
+    lockRepo(r.full);
+    if (fs.existsSync(path.join(dir, '.git'))) clearGitLocks(dir, log);
     if (!fs.existsSync(path.join(dir, '.git'))) {
       fs.mkdirSync(dir, { recursive: true });
       await git(['init', '-q'], dir, r.acct, log);
@@ -180,7 +229,7 @@ module.exports = function init({ WS, cfg, json, body }) {
     } else await git(['remote', 'set-url', 'origin', `${GIT_HOST}/${r.full}.git`], dir, r.acct, log);
     let f = await git(['fetch', '-q', '--depth', '50', '--no-tags', 'origin', r.sha], dir, r.acct, log);
     if (f.code !== 0) f = await git(['fetch', '-q', '--depth', '50', '--no-tags', 'origin', r.kind === 'pr' ? `refs/pull/${r.pr}/head` : `refs/heads/${r.ref}`], dir, r.acct, log);
-    if (f.code !== 0) bad('Không kéo được mã (git fetch lỗi). Kiểm tra token có quyền đọc repo.');
+    if (f.code !== 0) bad(fetchError(f.out));
     const c = await git(['-c', 'advice.detachedHead=false', 'checkout', '-q', '-f', '--detach', r.sha], dir, r.acct, log);
     if (c.code !== 0) bad('Không checkout được commit ' + r.sha.slice(0, 7));
     await git(['clean', '-ffdxq', '-e', 'node_modules', '-e', '.venv'], dir, r.acct, log);
@@ -289,7 +338,7 @@ module.exports = function init({ WS, cfg, json, body }) {
 
   // ---------- Chạy ----------
   const SKIP_ACTIONS = /^(actions\/(cache|upload-artifact|download-artifact|github-script|labeler|stale|configure-pages|upload-pages-artifact|deploy-pages)|docker\/|softprops\/|peaceiris\/|codecov\/|github\/codeql-action)/i;
-  const SETUP_ACTIONS = /^(actions\/setup-(node|python|go|java|dotnet)|pnpm\/action-setup|oven-sh\/setup-bun|subosito\/flutter-action|dtolnay\/rust-toolchain|ruby\/setup-ruby|denoland\/setup-deno|astral-sh\/setup-uv)/i;
+  const SETUP_ACTIONS = /^(actions\/setup-(node|python|go|java|dotnet)|pnpm\/action-setup|oven-sh\/setup-bun|subosito\/flutter-action|dtolnay\/rust-toolchain|actions-rs\/toolchain|ruby\/setup-ruby|denoland\/setup-deno|astral-sh\/setup-uv)/i;
   // bước phát hành/triển khai: mặc định không chạy (CI chỉ kiểm tra), bật riêng từng repo bằng "Cho chạy bước phát hành"
   const PUBLISH_NAME = /(release|publish|deploy|phát hành|triển khai|đăng lên|upload|tải lên|push image|đẩy lên)/i;
   const PUBLISH_RUN = /(\bgh\s+release\b|\bnpm\s+publish\b|\byarn\s+(npm\s+)?publish\b|\bpnpm\s+publish\b|\bdocker\s+push\b|\bgit\s+push\b|\btwine\s+upload\b|\bcargo\s+publish\b|\bfastlane\b|\baltool\b|\bnotarytool\s+submit\b|\bvercel\b.*--prod|\bnetlify\s+deploy\b|\bwrangler\s+(deploy|publish)\b|\bfirebase\s+deploy\b|\bflyctl\s+deploy\b|\bgsutil\s+(cp|rsync)\b|\baws\s+s3\s+(cp|sync)\b|\brsync\b.*@|\bscp\b|\bssh\s+\S+@|uploads\.github\.com|\/releases\b)/i;
@@ -315,6 +364,81 @@ module.exports = function init({ WS, cfg, json, body }) {
     return STATUS_FN.test(e) ? v : v && implicitOk;
   }
 
+  // ---------- Công cụ thay cho actions/setup-* (máy GitHub có sẵn, máy mình phải tự lo) ----------
+  // ~/.cargo/bin: rustup cài cargo ở đây, nhưng Socin Studio mở từ Dock không đọc .zshrc nên PATH thường thiếu
+  const COMMON_BIN = [...(PLATFORM === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : PLATFORM === 'linux' ? ['/usr/local/bin'] : []), path.join(os.homedir(), '.cargo', 'bin')];
+  const pathWith = (extra) => [...extra, process.env.PATH || '', ...COMMON_BIN].filter(Boolean).join(path.delimiter);
+  const whichIn = (bin, extra) => { const r = spawnSync('sh', ['-c', `command -v ${bin}`], { encoding: 'utf8', env: { ...process.env, PATH: pathWith(extra) } }); return r.status === 0 ? r.stdout.trim().split('\n')[0] : ''; };
+  const verOf = (bin, extra) => { const r = spawnSync(bin, ['--version'], { encoding: 'utf8', env: { ...process.env, PATH: pathWith(extra) }, timeout: 20000 }); return r.status === 0 ? (String(r.stdout || r.stderr).match(/\d+\.\d+(\.\d+)?/) || [''])[0] : ''; };
+  // pnpm: dùng bản workflow/packageManager yêu cầu. Thiếu hoặc khác bản thì tạo lệnh "pnpm" gọi đúng bản qua npx (npm có sẵn cùng Node).
+  function ensurePnpm(dir, want, toolDir, extra, log) {
+    let ver = String(want || '').trim();
+    if (!ver) { try { const pm = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).packageManager || ''; const m = String(pm).match(/^pnpm@(\d[^+\s]*)/); if (m) ver = m[1]; } catch {} }
+    const usesPnpm = ver || fs.existsSync(path.join(dir, 'pnpm-lock.yaml'));
+    if (!usesPnpm) return '';
+    const have = whichIn('pnpm', extra) ? verOf('pnpm', extra) : '';
+    const major = (v) => String(v).replace(/^[^\d]*/, '').split('.')[0];
+    if (have && (!ver || major(have) === major(ver))) return `pnpm ${have} có sẵn trên máy`;
+    if (!whichIn('npx', extra)) throw new Error('Máy chưa có Node/npm nên không dựng được pnpm');
+    fs.mkdirSync(toolDir, { recursive: true });
+    const spec = 'pnpm@' + (ver || '10');
+    fs.writeFileSync(path.join(toolDir, 'pnpm'), `#!/bin/sh\nexec npx --yes ${spec} "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(toolDir, 'pnpx'), `#!/bin/sh\nexec npx --yes ${spec} dlx "$@"\n`, { mode: 0o755 });
+    if (!extra.includes(toolDir)) extra.unshift(toolDir);
+    log(`[Socin CI] pnpm ${have ? have + ' khác bản' : 'chưa cài'} → dùng ${spec} qua npx\n`);
+    return `dùng ${spec} (qua npx)${have ? `, máy có ${have}` : ''}`;
+  }
+  // Rust (dtolnay/rust-toolchain, actions-rs/toolchain): có rustup thì cài đúng toolchain + component + target; không có Rust thì báo lỗi rõ, không coi là xong.
+  const listOf = (v) => String(v || '').split(/[\s,]+/).map((x) => x.trim()).filter((x) => /^[\w.+-]+$/.test(x));
+  function ensureRust(u, w, extra, dynEnv, log) {
+    const ref = (String(u).split('@')[1] || '').trim();
+    let tc = String(w.toolchain || '').trim() || (/^(stable|beta|nightly|\d+\.\d+(\.\d+)?|nightly-\d{4}-\d{2}-\d{2})$/.test(ref) ? ref : 'stable');
+    if (!/^[\w.+-]+$/.test(tc)) tc = 'stable';
+    const comps = listOf(w.components); const targets = listOf(w.targets || w.target);
+    const rustup = whichIn('rustup', extra);
+    if (rustup) {
+      const args = ['toolchain', 'install', tc, '--profile', 'minimal', '--no-self-update', ...comps.flatMap((c) => ['--component', c]), ...targets.flatMap((t) => ['--target', t])];
+      log(`[Socin CI] rustup ${args.join(' ')}\n`);
+      const r = spawnSync(rustup, args, { encoding: 'utf8', env: { ...process.env, PATH: pathWith(extra) }, timeout: 15 * 60000 });
+      log(String(r.stdout || '') + String(r.stderr || ''));
+      if (r.status !== 0) throw new Error(`rustup không cài được toolchain ${tc}`);
+      dynEnv.RUSTUP_TOOLCHAIN = tc;
+      return `Rust ${tc} qua rustup${comps.length ? ', ' + comps.join(', ') : ''}${targets.length ? ', target ' + targets.join(', ') : ''}`;
+    }
+    if (whichIn('cargo', extra)) {
+      const miss = comps.filter((c) => (c === 'rustfmt' || c === 'clippy') && spawnSync('cargo', [c === 'rustfmt' ? 'fmt' : 'clippy', '--version'], { env: { ...process.env, PATH: pathWith(extra) } }).status !== 0);
+      if (miss.length) throw new Error(`Máy có cargo nhưng thiếu ${miss.join(', ')} (không có rustup để cài thêm). Cài Rust bằng rustup: curl https://sh.rustup.rs -sSf | sh -s -- -y`);
+      return `Rust có sẵn trên máy (${verOf('cargo', extra) || 'cargo'}), không có rustup nên không đổi toolchain`;
+    }
+    throw new Error('Máy chưa cài Rust (không có cargo, rustup). Cài một lần trong Terminal: curl https://sh.rustup.rs -sSf | sh -s -- -y rồi chạy lại.');
+  }
+  // setup-* khác: máy GitHub tự cài, máy mình phải có sẵn. Không có thì báo rõ thay vì để bước sau lỗi "command not found".
+  const SETUP_BIN = [[/setup-go/i, 'go', 'Go'], [/setup-java/i, 'java', 'Java'], [/setup-dotnet/i, 'dotnet', '.NET'], [/setup-bun/i, 'bun', 'Bun'], [/flutter-action/i, 'flutter', 'Flutter'], [/setup-ruby/i, 'ruby', 'Ruby'], [/setup-deno/i, 'deno', 'Deno'], [/setup-uv/i, 'uv', 'uv']];
+  // Python: tạo môi trường ảo riêng cho repo (như setup-python), để "python", "pip install" chạy được cả khi Python của Homebrew chặn cài gói (PEP 668)
+  function ensurePython(full, dir, want, extra, dynEnv, log) {
+    let w = String(want || '').trim();
+    if (!w) { try { w = fs.readFileSync(path.join(dir, '.python-version'), 'utf8').trim().split('\n')[0]; } catch {} }
+    const mm = (w.match(/(\d+)\.(\d+)/) || [])[0] || '';
+    const cands = [];
+    if (mm) cands.push('python' + mm, ...COMMON_BIN.map((b) => path.join(b, 'python' + mm)));
+    cands.push('python3', ...COMMON_BIN.map((b) => path.join(b, 'python3')), '/usr/bin/python3');
+    let py = ''; for (const c of cands) { const p = c.includes('/') ? (fs.existsSync(c) ? c : '') : whichIn(c, extra); if (p) { py = p; break; } }
+    if (!py) throw new Error('Máy chưa có Python 3 (cài: brew install python)');
+    const pv = verOf(py, extra);
+    const venv = path.join(DIR, 'py', full.replace('/', '__') + '-' + (pv.split('.').slice(0, 2).join('.') || 'py'));
+    const vpy = path.join(venv, 'bin', 'python');
+    if (!fs.existsSync(vpy) || spawnSync(vpy, ['-V']).status !== 0) {
+      try { fs.rmSync(venv, { recursive: true, force: true }); } catch {}
+      fs.mkdirSync(path.dirname(venv), { recursive: true });
+      const c = spawnSync(py, ['-m', 'venv', venv], { encoding: 'utf8', timeout: 120000 });
+      if (c.status !== 0) throw new Error('Không tạo được môi trường Python: ' + String(c.stderr || c.stdout).trim().slice(-300));
+      log(`[Socin CI] Tạo môi trường Python riêng cho repo: ${venv}\n`);
+    }
+    const bin = path.join(venv, 'bin'); if (!extra.includes(bin)) extra.unshift(bin);
+    dynEnv.VIRTUAL_ENV = venv; dynEnv.pythonLocation = venv; delete dynEnv.PYTHONHOME;
+    return `Python ${pv}${mm && !pv.startsWith(mm) ? ` (workflow muốn ${w}, máy chưa có bản này)` : ''}, môi trường riêng của repo`;
+  }
+
   async function execute(r, slot) {
     const s = settings(); const sec = secrets().repos[r.full] || {};
     const masks = [tokenOf(r.acct), ...Object.values(sec)].filter((x) => x && String(x).length >= 4).map(String);
@@ -325,7 +449,7 @@ module.exports = function init({ WS, cfg, json, body }) {
     log(`[Socin CI] ${r.full} ${r.kind === 'pr' ? `PR #${r.pr}` : `nhánh ${r.ref}`} @ ${r.sha.slice(0, 7)} trên ${os.hostname()} (${RUNNER_OS})\n`);
     const deadline = Date.now() + Math.max(1, Math.min(360, Number(s.timeoutMinutes) || 30)) * 60000;
     let dir;
-    try { dir = await checkout(r, log); } catch (e) { r.state = 'error'; r.description = e.message; log('\n[Socin CI] ' + e.message + '\n'); await postStatus(r, 'error', e.message); return; }
+    try { dir = await checkout(r, log); slot.dir = dir; } catch (e) { r.state = 'error'; r.description = e.message; log('\n[Socin CI] ' + e.message + '\n'); await postStatus(r, 'error', e.message); return; }
     if (slot.cancelled) { r.state = 'cancelled'; r.description = slot.cancelled; return; }
     let changedCache;
     const changed = async () => {
@@ -382,6 +506,9 @@ module.exports = function init({ WS, cfg, json, body }) {
       const jobDeadline = Math.min(deadline, j['timeout-minutes'] ? Date.now() + Number(j['timeout-minutes']) * 60000 : deadline);
       const files = { GITHUB_ENV: path.join(tmp, 'env'), GITHUB_PATH: path.join(tmp, 'path'), GITHUB_OUTPUT: path.join(tmp, 'output'), GITHUB_STEP_SUMMARY: path.join(tmp, 'summary') };
       let dynEnv = {}; let extraPath = []; let jobStatus = 'success'; jr.outputs = {};
+      const toolDir = path.join(tmp, 'tools-' + r.jobs.length);
+      // repo dùng pnpm (pnpm-lock.yaml / packageManager) mà máy thiếu: chuẩn bị sẵn, kể cả khi workflow không có pnpm/action-setup
+      try { ensurePnpm(dir, '', toolDir, extraPath, log); } catch (e) { log(`[Socin CI] ${e.message}\n`); }
       const steps = Array.isArray(j.steps) ? j.steps : [];
       for (let si = 0; si < steps.length; si++) {
         const st = steps[si] || {}; ctx.job.status = jobStatus;
@@ -397,6 +524,13 @@ module.exports = function init({ WS, cfg, json, body }) {
           if (/^actions\/checkout@/i.test(u)) { log(`[Socin CI] ▸ ${sname}: mã đã sẵn ở ${dir}\n`); stepDone('success', 'đã có mã'); continue; }
           if (SETUP_ACTIONS.test(u)) {
             let note = 'dùng bản có sẵn trên máy';
+            const w = st.with || {};
+            try {
+              if (/pnpm\/action-setup/i.test(u)) note = ensurePnpm(dir, evalStr(w.version, ctx), toolDir, extraPath, log) || note;
+              else if (/setup-python/i.test(u)) note = ensurePython(r.full, dir, evalStr(w['python-version'], ctx), extraPath, dynEnv, log);
+              else if (/rust-toolchain|actions-rs\/toolchain/i.test(u)) note = ensureRust(u, Object.fromEntries(Object.entries(w).map(([k, v]) => [k, evalStr(v, ctx)])), extraPath, dynEnv, log);
+              else { const sb = SETUP_BIN.find(([re]) => re.test(u)); if (sb && !whichIn(sb[1], extraPath)) throw new Error(`Máy chưa cài ${sb[2]} (không có lệnh ${sb[1]}). Cài trên máy rồi chạy lại.`); }
+            } catch (e) { log(`[Socin CI] ✗ ${sname}: ${e.message}\n`); stepDone('failure', e.message); jobStatus = 'failure'; failedAt = failedAt || sname; continue; }
             if (/setup-node/i.test(u)) { const want = String((st.with || {})['node-version'] || ''); const have = spawnSync('node', ['-v'], { encoding: 'utf8' }).stdout.trim(); note = `Node trên máy ${have || 'chưa có'}${want ? `, workflow muốn ${want}` : ''}`; if (want && have && !have.replace(/^v/, '').startsWith(String(want).replace(/\.x$/, '').split('.')[0] + '.')) note += ' (khác bản, có thể lệch kết quả)'; }
             log(`[Socin CI] ▸ ${sname}: ${note}\n`); stepDone('success', note); continue;
           }
@@ -432,7 +566,7 @@ module.exports = function init({ WS, cfg, json, body }) {
         // token GitHub của Socin Studio không lọt vào lệnh của repo (workflow cần thì nhập ở secrets)
         if (process.env.GITHUB_TOKEN && env.GITHUB_TOKEN === process.env.GITHUB_TOKEN) delete env.GITHUB_TOKEN;
         if (process.env.GH_TOKEN && env.GH_TOKEN === process.env.GH_TOKEN) delete env.GH_TOKEN;
-        env.PATH = [...extraPath, env.PATH || process.env.PATH].join(path.delimiter);
+        env.PATH = [...extraPath, env.PATH || process.env.PATH, ...COMMON_BIN].join(path.delimiter);
         log(`[Socin CI] ▸ ${sname}\n`);
         const t0 = Date.now(); slot.timedOut = false;
         const code = await new Promise((resolve) => {
@@ -467,6 +601,43 @@ module.exports = function init({ WS, cfg, json, body }) {
     else { r.state = 'success'; r.description = `${ran.length} job đạt · ${dur}`; }
     log(`\n[Socin CI] Kết quả: ${r.state === 'success' ? 'ĐẠT' : 'LỖI'} · ${dur}\n`);
     await postStatus(r, r.state, r.state === 'success' ? `Đạt ${ran.length} job trong ${dur} (máy ${os.hostname()})` : r.description);
+  }
+
+  // ---------- Kiểm định PR (tầng 3: chỉ đọc, chặn trước merge) ----------
+  let reviewer = null; // roles.ask của Socin Studio (Claude điều phối…), gắn từ server.js
+  async function review(r, slot) {
+    const s = settings(); const rs = s.repos[r.full] || {};
+    if (!s.review || rs.review === false) return;
+    let c = null;
+    for (const n of ['.socin-ci.yml', '.socin-ci.yaml', '.socin-ci.json']) { const p = slot.dir && path.join(slot.dir, n); if (p && fs.existsSync(p)) { try { const txt = fs.readFileSync(p, 'utf8'); c = n.endsWith('.json') ? JSON.parse(txt) : parseYaml(txt); } catch {} break; } }
+    const rc = T.reviewConfig(c); if (!rc.enabled) return;
+    const logFile = path.join(RUNS, r.id, 'log.txt'); const log = (t) => { try { fs.appendFileSync(logFile, t); } catch {} };
+    const ctxName = String(s.reviewContext || REVIEW_CONTEXT).slice(0, 100);
+    const post = async (st, desc) => { try { await gh('POST', `/repos/${r.full}/statuses/${r.sha}`, { state: st, context: ctxName, description: String(desc).slice(0, 139), ...(s.targetUrl ? { target_url: String(s.targetUrl).replace('{id}', r.id) } : {}) }, r.acct); } catch (e) { r.statusError = 'Không báo được Kiểm định lên GitHub: ' + e.message; } };
+    log(`\n[Socin Kiểm định] Soát diff PR #${r.pr} (${r.base}...${r.sha.slice(0, 7)})\n`);
+    await post('pending', 'Đang kiểm định');
+    const { data } = await gh('GET', `/repos/${r.full}/compare/${encodeURIComponent(r.base)}...${r.sha}`, null, r.acct);
+    const files = T.fromGithubFiles(data.files || []);
+    const g = T.guard(files, { scope: rc.scope, maxFileLines: rc.maxFileLines });
+    if ((data.files || []).length >= 300) g.findings.push({ level: 'warn', file: '', line: 0, msg: 'PR quá 300 file, chỉ soát được 300 file đầu.' });
+    let ai = '', aiText = '';
+    if (s.reviewAi && rc.ai && reviewer && files.length) {
+      const diff = (data.files || []).filter((f) => f.patch).map((f) => `diff --git a/${f.filename} b/${f.filename}\n${f.patch}`).join('\n');
+      try {
+        const res = await reviewer({ role: 'lead', messages: [{ role: 'user', content: [{ type: 'text', text: T.reviewPrompt({ title: r.title, files: files.map((f) => f.file), diff, scope: rc.scope, tests: `${r.state === 'success' ? 'ĐẠT' : 'LỖI'}: ${r.description}` }) }] }], tools: [], context: '', profile: '' });
+        if (res && res.ok) { aiText = (res.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim(); ai = T.parseVerdict(aiText); }
+        else log(`[Socin Kiểm định] AI duyệt không chạy được: ${(res && res.error) || 'không rõ'}\n`);
+      } catch (e) { log(`[Socin Kiểm định] AI duyệt lỗi: ${e.message}\n`); }
+    }
+    const ok = g.pass && !(rc.aiBlock && ai === 'fail');
+    const line = T.statusLine(g, ai);
+    r.review = { state: ok ? 'success' : 'failure', line, findings: g.findings, ai, aiText: aiText.slice(0, 6000), at: Date.now(), scope: rc.scope };
+    for (const f of g.findings) log(`[Socin Kiểm định] ${f.level === 'block' ? 'CHẶN' : 'cảnh báo'} ${f.file}${f.line ? ':' + f.line : ''} ${f.msg}\n`);
+    if (aiText) log(`[Socin Kiểm định] AI duyệt:\n${aiText}\n`);
+    log(`[Socin Kiểm định] Kết quả: ${ok ? 'ĐẠT' : 'CHƯA ĐẠT'} · ${line}\n`);
+    await post(ok ? 'success' : 'failure', line);
+    if (s.reviewComment) { try { await gh('POST', `/repos/${r.full}/issues/${r.pr}/comments`, { body: T.commentMd({ g, ai, aiText, ok }) }, r.acct); } catch (e) { log(`[Socin Kiểm định] Không đăng được bình luận: ${e.message}\n`); } }
+    saveRun(r);
   }
 
   // ---------- Hỏi GitHub định kỳ ----------
@@ -555,9 +726,10 @@ module.exports = function init({ WS, cfg, json, body }) {
     const acc = accounts().map((a) => ({ id: a.id, login: logins.get(a.id) || '', extra: a.extra }));
     return {
       ok: true, enabled: !!s.enabled, intervalSec: s.intervalSec, concurrency: s.concurrency, allBranches: !!s.allBranches, buildPRs: !!s.buildPRs, forkPRs: !!s.forkPRs, timeoutMinutes: s.timeoutMinutes, context: s.context, targetUrl: s.targetUrl || '',
+      review: !!s.review, reviewAi: !!s.reviewAi, reviewComment: !!s.reviewComment, reviewContext: s.reviewContext || REVIEW_CONTEXT, reviewer: !!reviewer,
       host: os.hostname(), os: RUNNER_OS, accounts: acc, hasToken: acc.length > 0, rate, lastPoll: S.lastPoll, nextPoll: S.nextPoll, polling: S.polling, lastError: S.lastError || repoErr || (repoCache.errs || []).join(' · '),
       queue: queue.length, running: [...active.values()].map((a) => brief(a.run)),
-      repos: repos.map((r) => { const o = s.repos[r.full] || {}; return { full: r.full, acct: r.acct, private: r.private, archived: r.archived, fork: r.fork, branch: r.branch, pushed: r.pushed, on: repoOn(r, s), commands: o.commands || '', onlyJobs: o.onlyJobs || '', allowPublish: !!o.allowPublish, vars: o.vars || {}, secretNames: Object.keys(sec.repos[r.full] || {}), last: last[r.full] || null }; }),
+      repos: repos.map((r) => { const o = s.repos[r.full] || {}; return { full: r.full, acct: r.acct, private: r.private, archived: r.archived, fork: r.fork, branch: r.branch, pushed: r.pushed, on: repoOn(r, s), commands: o.commands || '', onlyJobs: o.onlyJobs || '', allowPublish: !!o.allowPublish, review: o.review !== false, vars: o.vars || {}, secretNames: Object.keys(sec.repos[r.full] || {}), last: last[r.full] || null }; }),
       runs: [...runs.values()].sort((a, b) => b.created - a.created).slice(0, 40).map(brief),
     };
   }
@@ -572,7 +744,8 @@ module.exports = function init({ WS, cfg, json, body }) {
         if (b.intervalSec !== undefined) s.intervalSec = Math.max(20, Math.min(3600, Number(b.intervalSec) || 60));
         if (b.concurrency !== undefined) s.concurrency = Math.max(1, Math.min(4, Number(b.concurrency) || 1));
         if (b.timeoutMinutes !== undefined) s.timeoutMinutes = Math.max(1, Math.min(360, Number(b.timeoutMinutes) || 30));
-        for (const k of ['allBranches', 'buildPRs', 'forkPRs']) if (b[k] !== undefined) s[k] = !!b[k];
+        for (const k of ['allBranches', 'buildPRs', 'forkPRs', 'review', 'reviewAi', 'reviewComment']) if (b[k] !== undefined) s[k] = !!b[k];
+        if (b.reviewContext !== undefined) { const c = String(b.reviewContext).trim(); if (!c || c.length > 100) bad('Tên kiểm định phải từ 1 đến 100 ký tự'); s.reviewContext = c; }
         if (b.context !== undefined) { const c = String(b.context).trim(); if (!c || c.length > 100) bad('Tên kiểm tra phải từ 1 đến 100 ký tự'); s.context = c; }
         if (b.targetUrl !== undefined) { const t = String(b.targetUrl).trim(); if (t && !/^https:\/\/[^\s]+$/.test(t)) bad('Link xem kết quả phải là https://…'); s.targetUrl = t; }
         saveSettings(s); schedule();
@@ -585,6 +758,7 @@ module.exports = function init({ WS, cfg, json, body }) {
         if (b.on !== undefined) o.enabled = !!b.on;
         if (b.commands !== undefined) { const c = String(b.commands); if (c.length > 20000) bad('Lệnh quá dài'); o.commands = c; }
         if (b.allowPublish !== undefined) o.allowPublish = !!b.allowPublish;
+        if (b.review !== undefined) o.review = !!b.review;
         if (b.onlyJobs !== undefined) o.onlyJobs = String(b.onlyJobs).slice(0, 500);
         if (b.vars !== undefined) {
           if (!b.vars || typeof b.vars !== 'object' || Array.isArray(b.vars)) bad('Biến phải là danh sách TÊN=giá trị');
@@ -621,11 +795,12 @@ module.exports = function init({ WS, cfg, json, body }) {
         const r = runs.get(String(u.searchParams.get('id') || '')); if (!r) bad('Không thấy lượt chạy', 404);
         let txt = ''; try { txt = fs.readFileSync(path.join(RUNS, r.id, 'log.txt'), 'utf8'); } catch {}
         const from = Math.max(0, Number(u.searchParams.get('from')) || 0);
-        return json(res, 200, { ok: true, run: { ...brief(r), jobs: r.jobs }, log: txt.slice(from, from + 400000), size: txt.length }), true;
+        return json(res, 200, { ok: true, run: { ...brief(r), jobs: r.jobs, reviewDetail: r.review || null }, log: txt.slice(from, from + 400000), size: txt.length }), true;
       }
       return json(res, 404, { ok: false, error: 'not found' }), true;
     } catch (e) { json(res, e.status && e.status >= 400 && e.status < 600 ? e.status : 500, { ok: false, error: String(e.message || e) }); return true; }
   };
-  handle.status = status; handle.poll = poll;
+  handle.status = status; handle.poll = poll; handle.review = review;
+  handle.setReviewer = (fn) => { reviewer = typeof fn === 'function' ? fn : null; };
   return handle;
 };

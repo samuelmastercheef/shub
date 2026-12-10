@@ -934,6 +934,16 @@ function renderToolPop(q) {
 function renderModelBtn() { const m = S.llm ? S.llm.config.mode : 'auto'; $('modelBtn').textContent = 'Model: ' + MODE_LABEL[m]; }
 $('modelBtn').onclick = async () => { if (!$('modelPop').hidden) { $('modelPop').hidden = true; return; } $('toolPop').hidden = true; await refreshLlm(); renderModelPop(); };
 let pollT = null;
+/** Máy này (hồ sơ theo RAM), ngữ cảnh, địa chỉ Ollama (máy khác qua Tailscale), model gõ tay. */
+function machineBox(l) {
+  const m = l.machine; if (!m) return '';
+  const ctx = l.config.numCtx || 0; const k = (n) => Math.round(n / 1024) + 'K';
+  return `<h4>Máy này</h4><div class="sm">${m.ramGb} GB RAM · ${esc(m.profile.label)} · ngữ cảnh ${k(m.numCtx)} · tối đa ${m.toolsMax} lệnh${m.profile.id === 'big' ? ` · gợi ý thợ code <b>${esc(m.profile.worker)}</b>, thư ký <b>${esc(m.profile.clerk)}</b>` : ''}</div>
+    <div class="row sm"><label>Ngữ cảnh <select id="llmCtx"><option value="0" ${!ctx ? 'selected' : ''}>Theo máy (${k(m.profile.numCtx)})</option>${(A.CTX_CHOICES || []).map((n) => `<option value="${n}" ${ctx === n ? 'selected' : ''}>${k(n)}</option>`).join('')}</select></label></div>
+    <div class="row sm"><input id="llmModelIn" placeholder="Model khác (tên trong ollama list)" value="${A.LOCAL_MODELS.some((x) => x.id === l.config.model) ? '' : esc(l.config.model)}" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px"><button class="ghost sm" id="llmModelSave">Dùng</button></div>
+    <div class="row sm"><input id="llmUrl" value="${esc(l.config.url || '')}" placeholder="http://127.0.0.1:11434" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px"><button class="ghost sm" id="llmUrlSave">Lưu địa chỉ</button></div>
+    <div class="sm mut">${l.remote ? '⚠ Đang dùng Ollama ở máy khác: câu hỏi và mã gửi tới máy đó. Chỉ dùng trong mạng riêng (Tailscale).' : 'Ollama ở máy khác (vd Mac Studio qua Tailscale): nhập http://tên-máy:11434, máy đó chạy Ollama với OLLAMA_HOST=0.0.0.0.'}</div>`;
+}
 function renderModelPop() {
   const l = S.llm; const pop = $('modelPop'); pop.hidden = false;
   if (!l) { pop.innerHTML = '<p class="mut">Không đọc được trạng thái model.</p>'; return; }
@@ -951,9 +961,14 @@ function renderModelPop() {
     <h4>AI Socin</h4><div class="sm">${socinLine}${!S.account.linked ? ' <a href="#" id="llmLogin">Đăng nhập</a>' : ''}</div>
     <h4>Model trên máy (Ollama)</h4>
     <div class="modes" style="grid-template-columns:1fr 1fr">${A.LOCAL_MODELS.map((m) => `<div class="opt ${l.config.model === m.id ? 'on' : ''}" data-model="${esc(m.id)}"><b>${esc(m.label)}${m.recommended ? ' · đề xuất' : ''}${l.models.some((x) => x === m.id || x === m.id + ':latest') ? ' ✓' : ''}</b><span>${m.sizeGb} GB tải · ~${m.ramGb} GB RAM. ${esc(m.note)}</span></div>`).join('')}</div>
-    ${local}${l.installing && !l.installing.running && l.installing.text ? `<div class="sm ${l.installing.ok ? '' : 'err'}">${esc(l.installing.text)}</div>` : ''}`;
+    ${local}${l.installing && !l.installing.running && l.installing.text ? `<div class="sm ${l.installing.ok ? '' : 'err'}">${esc(l.installing.text)}</div>` : ''}
+    ${machineBox(l)}`;
   pop.querySelectorAll('[data-m]').forEach((el) => { el.onclick = async () => { S.llm = await api('POST', '/api/ai/llm/config', { mode: el.dataset.m }); renderModelBtn(); renderModelPop(); }; });
   pop.querySelectorAll('[data-model]').forEach((el) => { el.onclick = async () => { S.llm = await api('POST', '/api/ai/llm/config', { model: el.dataset.model }); renderModelPop(); }; });
+  const saveMachine = async (patch) => { S.llm = await api('POST', '/api/ai/llm/config', patch).catch((er) => { alert(er.message); return S.llm; }); renderModelPop(); };
+  const mc = $('llmCtx'); if (mc) mc.onchange = () => saveMachine({ numCtx: Number(mc.value) });
+  const mu = $('llmUrlSave'); if (mu) mu.onclick = () => saveMachine({ url: $('llmUrl').value.trim() || 'http://127.0.0.1:11434' });
+  const mm = $('llmModelSave'); if (mm) mm.onclick = () => { const v = $('llmModelIn').value.trim(); if (v) saveMachine({ model: v }); };
   const bind = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
   bind('llmLogin', (e) => { e.preventDefault(); openLogin(); });
   bind('llmInstall', async () => { S.llm = await api('POST', '/api/ai/llm/install'); renderModelPop(); poll(); });

@@ -68,6 +68,14 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   }
   const socinOk = async (method, p, data) => { const r = await socin(method, p, data); if (r.status >= 300) throw new Error('Socin: ' + ((r.data && (r.data.message || r.data.error)) || 'HTTP ' + r.status)); return r.data; };
 
+  /** Tóm tắt ước tính chi phí GPU (gpu_estimate). */
+  function estText(e) {
+    const vnd = Number(e.est_vnd_total || 0).toLocaleString('vi-VN');
+    const lim = e.within_limits ? 'Còn trong trần chi tiêu.' : 'Vượt trần: ' + (e.limit_message || 'giới hạn chi tiêu');
+    const b = e.batch || {};
+    return `${e.model_name} qua ${e.provider_name}${e.mock ? ' (giả lập, không tốn tiền)' : ''}: ~$${e.est_usd_each}/job, ~${e.est_sec_each} giây/job. ${e.count} job ≈ $${e.est_usd_total} (≈ ${vnd}đ). ${lim}` + (e.allowed === false ? ' Tài khoản chưa được phép dùng GPU.' : '') + (b.start_hour != null ? `\nGom lô: ${b.start_hour}h–${b.end_hour}h giờ VN${b.now_in_window ? ' (đang trong giờ gom lô)' : ''}, hoặc khi đủ ${b.min_jobs} job; dùng gpu_run với priority "batch" cho việc không gấp.` : '');
+  }
+
   /** Tóm tắt job GPU cho model đọc: trạng thái, chi phí, link kết quả (bỏ dữ liệu nhúng dài). */
   function gpuText(j) {
     const links = []; const walk = (v, d) => { if (d > 5 || links.length >= 8 || v == null) return; if (typeof v === 'string') { if (/^(https?:|mock:)\/\//.test(v)) links.push(v); else if (/^data:image\//.test(v)) links.push('(ảnh nhúng)'); return; } if (Array.isArray(v)) v.forEach((x) => walk(x, d + 1)); else if (typeof v === 'object') Object.values(v).forEach((x) => walk(x, d + 1)); };
@@ -75,6 +83,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     const st = { queued: 'đang chờ', running: 'đang chạy', succeeded: 'xong', failed: 'lỗi', cancelled: 'đã huỷ' }[j.status] || j.status;
     const cost = j.mock ? 'giả lập, không tốn tiền' : j.cost_usd != null ? `$${j.cost_usd} (≈ ${Number(j.cost_vnd || 0).toLocaleString('vi-VN')}đ)` : `ước tính $${j.est_usd}`;
     const text = (j.output && typeof j.output.text === 'string') ? '\nKết quả: ' + j.output.text.slice(0, 4000) : '';
+    if (j.batch) return `Job ${j.id} · ${j.model_name}: đã vào hàng chờ gom lô (ước tính $${j.est_usd}). Socin chạy cả lô vào giờ rẻ ban đêm hoặc khi đủ số job; xem lại bằng gpu_job hoặc gpu_jobs.`;
     return `Job ${j.id} · ${j.model_name} · ${j.provider_name}: ${st}${j.gpu_seconds != null ? `, ${j.gpu_seconds} giây GPU` : ''}, ${cost}.` + (j.error ? '\nLỗi: ' + j.error : '') + (links.length ? '\nKết quả: ' + links.join(' , ') : '') + text + (j.status === 'queued' || j.status === 'running' ? '\nJob còn chạy: gọi gpu_job với id này để xem lại.' : '');
   }
 
@@ -196,13 +205,20 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     { name: 'seo_sitemap', title: 'Kiểm tra robots.txt và sitemap', access: 'read', plugin: 'shub', description: 'Đọc robots.txt và sitemap XML của một website (cả sitemap index, tệp .gz): có chặn Googlebot hay bot AI không, số URL, ngày cập nhật (lastmod), URL lạc tên miền, URL http, URL lặp, giới hạn 50.000 URL.',
       inputSchema: obj({ site: str('tên miền hoặc địa chỉ website, ví dụ example.vn'), max_files: { type: 'number', description: 'số tệp sitemap đọc tối đa, mặc định 6, tối đa 20' }, format: str('text (mặc định) hoặc json', { enum: ['text', 'json'] }) }, ['site']),
       async run({ site, max_files, format }) { const r = await SEO.sitemapCheck(site, { fetchImpl: doFetch, maxFiles: Number(max_files) || 6, ...(lookupImpl ? { lookup: lookupImpl } : {}) }); return format === 'json' ? short(r) : SEO.sitemapReport(r); } },
+    // AI viết qua Socin: dùng luật "model theo tính năng" + chế độ tiết kiệm (Haiku, Workers AI) và ghi chi phí nguồn flow. Khoá AI nằm trên máy chủ Socin.
+    { name: 'ai_run', title: 'Viết bằng AI của Socin', access: 'read', plugin: 'socin', description: 'Nhờ AI của Socin viết/tóm tắt/dịch một đoạn (bài đăng, kịch bản, trả lời mẫu...). Socin chọn model theo tính năng và chế độ tiết kiệm của doanh nghiệp; quality "high" để viết kỹ bằng model mặc định. Hợp cho Flow và Agent chạy hàng loạt.',
+      inputSchema: obj({ prompt: str('yêu cầu và nội dung đầu vào'), feature: str('tính năng để Socin chọn model, ví dụ flow (mặc định), fbpage_ai, rewrite, templates, threads_ai, zfeed_ai'), quality: str('fast (mặc định, tiết kiệm) hoặc high (viết kỹ)', { enum: ['fast', 'high'] }), system: str('tuỳ chọn: vai trò/giọng văn'), max_tokens: { type: 'number', description: 'độ dài trả lời tối đa (50–4000), mặc định 1500' } }, ['prompt']),
+      async run(a) { const r = await socin('POST', '/api/integration/creator/ai/run', { prompt: String(a.prompt || ''), feature: a.feature || 'flow', quality: a.quality === 'high' ? 'high' : 'fast', system: a.system || undefined, max_tokens: Number(a.max_tokens) || undefined }, 120000); if (r.status >= 300) return { text: 'Socin: ' + ((r.data && (r.data.message || r.data.error)) || 'HTTP ' + r.status), isError: true }; return String((r.data && r.data.text) || ''); } },
     // GPU gọi qua API của Socin (RunPod, fal.ai, Replicate, Modal hoặc Giả lập): khoá nhà cung cấp, giới hạn chi tiêu và nhật ký chi phí nằm trên máy chủ Socin.
     // Flow, Agent, chat và S Draw (qua cổng MCP của S Hub) dùng chung các lệnh này. gpu_run tốn phí nên luôn hỏi người dùng trước.
     { name: 'gpu_models', title: 'Model GPU trên Socin', access: 'read', plugin: 'socin', description: 'Danh sách model GPU dùng được (tạo ảnh Flux, dựng 3D Hunyuan3D, Qwen riêng...), nhà cung cấp sẽ chạy, chi phí ước tính, ngân sách hôm nay còn bao nhiêu.', inputSchema: obj(),
       async run() { const r = await socinOk('GET', '/api/integration/creator/gpu/models'); return short({ allowed: r.allowed, mode: r.mode, limits: r.limits, spent: r.spent, models: (r.models || []).map((m) => ({ id: m.id, name: m.name, kind: m.kind, input: m.description, ready: m.ready, provider: m.provider, est_usd: m.est_usd, est_sec: m.est_sec })) }); } },
-    { name: 'gpu_run', title: 'Chạy model GPU', access: 'paid', plugin: 'socin', description: 'Chạy một model GPU qua Socin (tốn phí theo giây, có trần chi tiêu). model lấy từ gpu_models; input là JSON theo model (ví dụ {"prompt":"..."} cho ảnh, {"input_image_url":"https://..."} cho 3D). Chờ tối đa 50 giây; job dài thì trả mã job để xem bằng gpu_job.',
-      inputSchema: obj({ model: str('mã model (gpu_models)'), input: { type: 'object', description: 'đầu vào JSON của model' }, provider: str('tuỳ chọn: runpod, fal, replicate, modal, mock; bỏ trống = Socin tự chọn rẻ nhất'), source: str('nguồn gọi để ghi chi phí', { enum: ['studio', 'flow', 'agent', 'sdraw'] }) }, ['model']),
-      async run(a) { const r = await socin('POST', '/api/integration/creator/gpu/jobs', { model: a.model, input: a.input && typeof a.input === 'object' ? a.input : {}, provider: a.provider || undefined, source: a.source || 'studio', wait: 50 }, 70000); if (r.status >= 300) return { text: 'Socin: ' + ((r.data && (r.data.message || r.data.error)) || 'HTTP ' + r.status), isError: true }; return gpuText(r.data); } },
+    { name: 'gpu_run', title: 'Chạy model GPU', access: 'paid', plugin: 'socin', description: 'Chạy một model GPU qua Socin (tốn phí theo giây, có trần chi tiêu). model lấy từ gpu_models; input là JSON theo model (ví dụ {"prompt":"..."} cho ảnh, {"input_image_url":"https://..."} cho 3D, {"audio_url":"https://...mp3","language":"vi"} cho Whisper chép lời). Chờ tối đa 50 giây; job dài thì trả mã job để xem bằng gpu_job.',
+      inputSchema: obj({ model: str('mã model (gpu_models)'), input: { type: 'object', description: 'đầu vào JSON của model' }, provider: str('tuỳ chọn: comfyui (máy mình, miễn phí), cfai, runpod, fal, replicate, modal, mock; bỏ trống = Socin tự chọn rẻ nhất'), source: str('nguồn gọi để ghi chi phí', { enum: ['studio', 'flow', 'agent', 'sdraw'] }), priority: str('now (mặc định, chạy ngay) hoặc batch (vào hàng chờ gom lô, chạy giờ rẻ ban đêm, không chờ kết quả)', { enum: ['now', 'batch'] }) }, ['model']),
+      async run(a) { const batch = a.priority === 'batch'; const r = await socin('POST', '/api/integration/creator/gpu/jobs', { model: a.model, input: a.input && typeof a.input === 'object' ? a.input : {}, provider: a.provider || undefined, source: a.source || 'studio', ...(batch ? { priority: 'batch' } : { wait: 50 }) }, batch ? 20000 : 70000); if (r.status >= 300) return { text: 'Socin: ' + ((r.data && (r.data.message || r.data.error)) || 'HTTP ' + r.status), isError: true }; return gpuText(r.data); } },
+    { name: 'gpu_estimate', title: 'Ước tính chi phí GPU', access: 'read', plugin: 'socin', description: 'Ước tính trước khi chạy: nhà cung cấp Socin sẽ chọn, giá mỗi job, tổng tiền (USD và VND) cho số job, còn trong trần chi tiêu không, giờ gom lô ban đêm. Gọi trước gpu_run khi chạy nhiều job.',
+      inputSchema: obj({ model: str('mã model (gpu_models)'), count: { type: 'number', description: 'số job định chạy, mặc định 1' }, provider: str('tuỳ chọn: ép nhà cung cấp') }, ['model']),
+      async run(a) { const r = await socin('POST', '/api/integration/creator/gpu/estimate', { model: a.model, count: Math.max(1, Math.min(1000, Number(a.count) || 1)), provider: a.provider || undefined }, 20000); if (r.status >= 300) return { text: 'Socin: ' + ((r.data && (r.data.message || r.data.error)) || 'HTTP ' + r.status), isError: true }; return estText(r.data); } },
     { name: 'gpu_job', title: 'Xem job GPU', access: 'read', plugin: 'socin', description: 'Trạng thái và kết quả một job GPU (chờ thêm tối đa 30 giây nếu chưa xong).', inputSchema: obj({ id: str('mã job (từ gpu_run)') }, ['id']),
       async run({ id }) { if (!/^[0-9a-f-]{36}$/i.test(String(id || ''))) return { text: 'Mã job không hợp lệ', isError: true }; const r = await socin('GET', `/api/integration/creator/gpu/jobs/${id}?wait=30`, undefined, 45000); if (r.status >= 300) return { text: 'Socin: ' + ((r.data && (r.data.message || r.data.error)) || 'HTTP ' + r.status), isError: true }; return gpuText(r.data); } },
     { name: 'gpu_jobs', title: 'Job GPU gần đây', access: 'read', plugin: 'socin', description: 'Các job GPU gần đây của bạn và chi phí từng job.', inputSchema: obj({ source: str('lọc theo nguồn: studio, flow, agent, sdraw') }),
@@ -266,20 +282,26 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
 
   // ---------- model trên máy (Ollama) ----------
   const llmCfg = () => AI.cleanLlmConfig(rj(F.llm, {}));
+  const ollamaUrl = () => llmCfg().url;
+  const ramGb = () => Math.round(os.totalmem() / 1024 ** 3);
+  /** Máy này: RAM, hồ sơ (nhỏ/vừa/máy trạm lớn), ngữ cảnh và số lệnh dùng thật. */
+  const machine = () => { const lim = AI.llmLimits(llmCfg(), ramGb()); return { ramGb: ramGb(), arch: os.arch(), profile: lim.profile, numCtx: lim.numCtx, toolsMax: lim.toolsMax }; };
   let pulling = null; let ollamaProc = null; let installJob = null;
   const hasBin = (b) => spawnSync('sh', ['-c', `command -v ${b}`], { encoding: 'utf8', env: { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` } }).status === 0;
   const appPath = () => ['/Applications/Ollama.app', path.join(os.homedir(), 'Applications', 'Ollama.app')].find((p) => fs.existsSync(p)) || '';
   const ollamaBin = () => { for (const p of ['/opt/homebrew/bin/ollama', '/usr/local/bin/ollama']) if (fs.existsSync(p)) return p; if (hasBin('ollama')) return 'ollama'; const a = appPath(); return a ? path.join(a, 'Contents', 'Resources', 'ollama') : ''; };
   async function listModels() {
-    try { const r = await doFetch(`${AI.OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(2000) }); if (!r.ok) return null; const d = await r.json(); return (d.models || []).map((m) => String(m.name || '')).filter(Boolean); } catch { return null; }
+    try { const r = await doFetch(`${ollamaUrl()}/api/tags`, { signal: AbortSignal.timeout(2000) }); if (!r.ok) return null; const d = await r.json(); return (d.models || []).map((m) => String(m.name || '')).filter(Boolean); } catch { return null; }
   }
   async function llmStatus() {
     const config = llmCfg(); const models = await listModels();
     const has = (models || []).some((m) => m === config.model || m === config.model + ':latest');
-    return { config, installed: models !== null || !!ollamaBin(), running: models !== null, models: models || [], ready: models !== null && has, pulling, installing: installJob, brew: hasBin('brew'), choices: AI.LOCAL_MODELS };
+    const remote = !AI.isLocalUrl(config.url);
+    return { config, remote, machine: machine(), installed: remote || models !== null || !!ollamaBin(), running: models !== null, models: models || [], ready: models !== null && has, pulling, installing: installJob, brew: hasBin('brew'), choices: AI.LOCAL_MODELS };
   }
   async function startOllama() {
     if (await listModels()) return;
+    if (!AI.isLocalUrl(ollamaUrl())) bad(`Không tới được Ollama ở ${ollamaUrl()}. Kiểm tra máy đó đang bật, Ollama nghe ngoài 127.0.0.1 (OLLAMA_HOST=0.0.0.0) và cùng mạng (Tailscale).`);
     const a = appPath();
     if (a && process.platform === 'darwin') spawn('open', ['-ga', a], { stdio: 'ignore', detached: true }).unref();
     else { const b = ollamaBin(); if (!b) bad('Chưa cài Ollama. Bấm "Cài Ollama" trước.'); if (!ollamaProc || ollamaProc.exitCode !== null) { ollamaProc = spawn(b, ['serve'], { stdio: 'ignore', detached: true, env: { ...process.env, OLLAMA_HOST: '127.0.0.1:11434' } }); ollamaProc.unref(); } }
@@ -300,7 +322,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     pulling = { model, percent: 0, text: 'Bắt đầu tải' };
     (async () => {
       try {
-        const r = await doFetch(`${AI.OLLAMA_URL}/api/pull`, { method: 'POST', body: JSON.stringify({ model, stream: true }) });
+        const r = await doFetch(`${ollamaUrl()}/api/pull`, { method: 'POST', body: JSON.stringify({ model, stream: true }) });
         if (!r.ok || !r.body) throw new Error('Ollama trả về ' + r.status);
         const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = '';
         for (;;) {
@@ -328,23 +350,26 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     return cur && typeof cur.brief === 'string' ? cur.brief : '';
   }
   /** Một lượt model trên máy (Ollama). onDelta: hỏi kiểu stream, báo từng đoạn chữ (trả lời chạy chữ dần). signal: người dùng bấm Dừng. */
-  async function llmChat(messages, tools, context, profile, onDelta, signal, model) {
-    const c = llmCfg(); if (model) c.model = AI.cleanLlmConfig({ model }).model; // model riêng cho một việc (vd S Creator viết kịch bản)
+  /** opts: { system (lời nhắc riêng, vd thợ code tại máy; bỏ luật cốt lõi Socin cho gọn), timeoutMs }. */
+  async function llmChat(messages, tools, context, profile, onDelta, signal, model, opts = {}) {
+    const c = llmCfg(); if (model) c.model = AI.cleanLlmConfig({ model }).model; // model riêng cho một việc / một vai (S Creator, Thư ký, Thợ)
+    const url = c.url; const lim = AI.llmLimits(c, ramGb());
     try {
       await startOllama();
-      const brief = await knowledgeBrief();
+      const brief = opts.system ? '' : await knowledgeBrief();
       const ctx = [brief ? 'Luật cốt lõi của Socin (phải theo):\n' + brief : '', context || ''].filter(Boolean).join('\n\n');
-      const body = AI.ollamaBody(c.model, messages, tools, ctx, profile === 'code' ? CodeCore.CODE_SYSTEM : profile === 'browser' ? BROWSER_SYSTEM : undefined);
-      const names = new Set(AI.localTools(tools).map((t) => t.name));
-      const sig = anySignal(signal, 180000);
+      const body = AI.ollamaBody(c.model, messages, tools, ctx, opts.system || (profile === 'code' ? CodeCore.CODE_SYSTEM : profile === 'browser' ? BROWSER_SYSTEM : undefined), { numCtx: lim.numCtx, toolsMax: lim.toolsMax });
+      const names = new Set(AI.localTools(tools, lim.toolsMax).map((t) => t.name));
+      // model lớn (30B–80B) nạp lần đầu có thể mất cả phút
+      const sig = anySignal(signal, opts.timeoutMs || (lim.profile.id === 'big' ? 600000 : 180000));
       if (onDelta) {
-        const r = await doFetch(`${AI.OLLAMA_URL}/api/chat`, { method: 'POST', body: JSON.stringify({ ...body, stream: true }), signal: sig });
+        const r = await doFetch(`${url}/api/chat`, { method: 'POST', body: JSON.stringify({ ...body, stream: true }), signal: sig });
         if (!r.ok) { const d = await r.json().catch(() => ({})); return { ok: false, error: d.error || 'Ollama trả về ' + r.status }; }
         const acc = AI.ollamaStreamAcc();
         await readLines(r, (line) => { const t = acc.push(line); if (t) onDelta(t); });
         return { ok: true, content: AI.fromOllama(acc.message(), names) };
       }
-      const r = await doFetch(`${AI.OLLAMA_URL}/api/chat`, { method: 'POST', body: JSON.stringify(body), signal: sig });
+      const r = await doFetch(`${url}/api/chat`, { method: 'POST', body: JSON.stringify(body), signal: sig });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) return { ok: false, error: d.error || 'Ollama trả về ' + r.status };
       return { ok: true, content: AI.fromOllama(d.message, names) };
@@ -628,7 +653,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   handler.onListen = (port) => { try { wj(F.run, { url: `http://127.0.0.1:${port}/mcp`, pid: process.pid }, 0o600); } catch {} };
   /** Ngân sách ngữ cảnh dự án: model nhỏ trên máy (chế độ Trên máy, hoặc chưa đăng nhập Socin) thì gọn hơn. */
   handler.budget = () => (llmCfg().mode === 'local' || !socinLink() ? 'small' : 'large');
-  handler.callTool = callTool; handler.allTools = allTools; handler.setGate = (g) => { gate = g; }; handler.policies = policies; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
+  handler.callTool = callTool; handler.allTools = allTools; handler.setGate = (g) => { gate = g; }; handler.policies = policies; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.ollamaUrl = ollamaUrl; handler.machine = machine; handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
   return handler;
 };
 module.exports.PLUGINS_OFFLINE = PLUGINS_OFFLINE;
