@@ -165,7 +165,7 @@ module.exports = function station({ WS, cfg, json, body, ai, code, fetchImpl, au
     if (!routing || !routing.intake || !text) return null;
     try {
       const mode = effMode(cmd.pref);
-      const x = await routing.intake.classify({ text, hasImages, linked: !!(ai.socinLinked && ai.socinLinked()), deviceReady: true, mode });
+      const x = await routing.intake.classify({ text, hasImages, linked: !!(ai.socinLinked && ai.socinLinked()), deviceReady: true, mode, threads: false });
       if (!x || !x.on || !x.route || x.route.target === 'none') return null;
       return { target: x.route.target === 'device' ? 'device' : 'socin', note: x.note, badge: x.badge, reason: x.route.reason, suggest: x.route.suggest };
     } catch { return null; }

@@ -47,7 +47,7 @@ module.exports = function socinIntake({ WS, json, body, ai, fetchImpl }) {
   }
 
   /** Phân tích + phân loại + chọn nơi nhận. Lỗi model thì dùng luật, không bao giờ chặn tin nhắn. */
-  async function classify({ text, hasImages = false, linked = false, deviceReady = false, mode = 'auto', online, agents = [] } = {}) {
+  async function classify({ text, hasImages = false, linked = false, deviceReady = false, mode = 'auto', online, agents = [], threads = true } = {}) {
     const t0 = Date.now(); const cfg = config();
     const ags = (Array.isArray(agents) ? agents : []).filter((a) => a && typeof a.name === 'string').slice(0, 30).map((a) => ({ id: String(a.id || '').slice(0, 60), name: a.name.slice(0, 60), role: String(a.role || '').slice(0, 200) }));
     const q = String(text || '').slice(0, I.LIMITS.text);
@@ -60,7 +60,7 @@ module.exports = function socinIntake({ WS, json, body, ai, fetchImpl }) {
       }
     }
     const ticket = I.merge(fromModel, rules);
-    const r = I.route(ticket, { linked, deviceReady, mode, online, hasImages, agents: ags }, cfg);
+    const r = I.route(ticket, { linked, deviceReady, mode, online, hasImages, agents: ags, threads: threads !== false }, cfg);
     const ms = Date.now() - t0;
     const log = rj(F.log, []); log.push(I.logEntry(q, ticket, r, { ms, ...(ticket.by === 'model' ? { model } : {}) }));
     try { wj(F.log, log.slice(-I.LIMITS.log)); } catch {}

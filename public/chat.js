@@ -667,6 +667,23 @@ async function send(text, opt = {}) {
         if (it.note) context = context ? context + '\n\n' + it.note : it.note;
       } else it = null;
     }
+    // Lễ tân thấy việc lớn hoặc nhiều việc độc lập: tự mở luồng riêng (mỗi việc một luồng) chạy song song, khung chính rảnh tay.
+    if (it && it.route.target === 'thread') {
+      const tasks = it.route.tasks && it.route.tasks.length ? it.route.tasks : [q];
+      const made = [];
+      for (const task of tasks) {
+        try { const r = await api('POST', '/api/threads/start', { title: A.titleFrom(task), task: it.note ? task + '\n\n' + it.note : task, projectId: (current() || {}).projectId || S.projectId || '', parentId: chatId, mode: S.mode }); made.push(r.thread); }
+        catch (e) { made.push({ error: e.message, title: A.titleFrom(task) }); }
+      }
+      const okT = made.filter((t) => t && t.id);
+      if (okT.length) {
+        const fail = made.filter((t) => t && t.error);
+        const text = `🧵 Lễ tân đã mở ${okT.length > 1 ? okT.length + ' luồng chạy song song' : 'luồng riêng chạy nền'}: ${okT.map((t) => '**' + t.title + '**').join(', ')}. Kết quả sẽ báo về khung này; bạn cứ trò chuyện tiếp.${fail.length ? `\n\nKhông mở được: ${fail.map((t) => t.title + ' (' + t.error + ')').join('; ')}` : ''}`;
+        const c = current(); if (c) putChat({ ...c, updatedAt: Date.now(), messages: [...c.messages, { role: 'assistant', content: [{ type: 'text', text }] }] });
+        await pollNow().catch(() => {});
+        return;
+      }
+    }
     // Trả lời chạy chữ dần: chữ model đang viết vào S.live, vẽ ngay; xong lượt thì runTurn ghi khối đầy đủ vào cuộc trò chuyện.
     // Bấm Dừng: huỷ yêu cầu (máy chủ huỷ luôn yêu cầu tới model), giữ phần chữ đã có.
     const ask = async (path, data) => {
@@ -996,15 +1013,17 @@ function renderModelPop() {
 async function renderIntakeBox() {
   const el = $('intakeBox'); if (!el) return;
   let d; try { d = await api('GET', '/api/intake'); } catch (e) { el.textContent = e.message; return; }
-  const c = d.config; const st = d.stats || {}; const T = { device: 'trên máy', socin: 'AI Socin', agent: 'agent', none: 'chưa có AI' };
+  const c = d.config; const st = d.stats || {}; const T = { device: 'trên máy', socin: 'AI Socin', agent: 'agent', thread: 'luồng riêng', none: 'chưa có AI' };
   el.className = 'sm';
   el.innerHTML = `<label class="row"><input type="checkbox" id="itOn" ${c.on ? 'checked' : ''}> Model trên máy đọc tin trước, phân loại rồi giao cho AI phù hợp</label>
     <label class="row"><input type="checkbox" id="itEasy" ${c.localEasy ? 'checked' : ''}> Việc dễ (chào hỏi, tóm tắt, dịch, viết lại) để model trên máy làm, đỡ token Claude</label>
+    <label class="row"><input type="checkbox" id="itThr" ${c.autoThread ? 'checked' : ''}> Việc lớn hoặc nhiều việc độc lập: tự mở luồng riêng chạy song song (tối đa 3 luồng chạy cùng lúc)</label>
     <div class="mut">Model lễ tân: ${d.model ? `<b>${esc(d.model)}</b> (${esc(d.why)})` : 'chưa có, đang phân loại bằng luật từ khoá'}. Câu hỏi cần kiến thức hay suy luận luôn giao Claude.</div>
     ${st.total ? `<div class="mut">${st.total} phiếu gần đây: ${Object.entries(st.byTarget).map(([k, v]) => `${esc(T[k] || k)} ${v}`).join(' · ')}${st.byModel ? ` · trung bình ${st.avgMs} ms/phiếu` : ''}</div>` : ''}`;
   const save = async (patch) => { await api('POST', '/api/intake/config', patch).catch((er) => alert(er.message)); renderIntakeBox(); };
   $('itOn').onchange = (e) => save({ on: e.target.checked });
   $('itEasy').onchange = (e) => save({ localEasy: e.target.checked });
+  $('itThr').onchange = (e) => save({ autoThread: e.target.checked });
 }
 function poll() { clearInterval(pollT); pollT = setInterval(async () => { await refreshLlm(); if (!$('modelPop').hidden) renderModelPop(); if (!S.llm || (!S.llm.pulling && !(S.llm.installing && S.llm.installing.running))) clearInterval(pollT); }, 1500); }
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#modelPop,#modelBtn')) $('modelPop').hidden = true; if (!e.target.closest('#toolPop,#toolsBtn')) $('toolPop').hidden = true; });

@@ -34,14 +34,21 @@ ok(I.route(T({ cat: 'quick' }), env).target === 'device', 'tóm tắt/dịch d�
 ok(I.route(T({ cat: 'chat', difficulty: 1 }), env).target === 'socin', 'hỏi kiến thức (kể cả dễ) → Claude, model nhỏ dễ bịa');
 ok(I.route(T({ cat: 'quick' }), env, { localEasy: false }).target === 'socin', 'tắt "việc dễ cho máy" → Claude');
 ok(I.route(T({ cat: 'code', difficulty: 3 }), env).target === 'socin' && I.route(T({ cat: 'code', difficulty: 3 }), env).suggest === 'code', 'code khó → Claude + gợi ý Socin Code');
-ok(I.route(T({ cat: 'plan', difficulty: 3 }), env).suggest === 'thread', 'việc lớn → gợi ý luồng riêng');
+ok(I.route(T({ cat: 'plan', difficulty: 3 }), env).target === 'thread', 'việc lớn → tự mở luồng riêng');
+ok(I.route(T({ cat: 'plan', difficulty: 3 }), env, { autoThread: false }).suggest === 'thread' && I.route(T({ cat: 'plan', difficulty: 3 }), env, { autoThread: false }).target === 'socin', 'tắt tự mở luồng → chỉ gợi ý, giao Claude');
+const mp = I.route(T({ cat: 'content', difficulty: 2, parts: ['Viết bài Facebook về tủ áo', 'Viết kịch bản TikTok về bàn ăn'] }), env);
+ok(mp.target === 'thread' && mp.tasks.length === 2 && /2 luồng song song/.test(I.badge(T({ cat: 'content', difficulty: 2 }), mp)), 'nhiều việc độc lập → mỗi việc một luồng song song');
+ok(I.route(T({ cat: 'code', difficulty: 3 }), env).target === 'socin', 'code lớn không tách luồng (để Socin Code)');
+ok(I.route(T({ cat: 'plan', difficulty: 3, private: true }), env).target === 'device', 'riêng tư không tách luồng');
+ok(I.route(T({ cat: 'plan', difficulty: 3 }), { ...env, threads: false }).target === 'socin', 'nơi không có luồng (Máy trạm) → không tách');
+ok(I.parseTicket('{"cat":"content","difficulty":2,"parts":["Viết bài Facebook về tủ áo","Viết kịch bản TikTok bàn ăn","x"]}').parts.length === 2 && I.parseTicket('{"cat":"content","difficulty":2,"parts":["Viết bài Facebook về tủ áo"]}').parts.length === 0, 'đọc parts: bỏ việc quá ngắn, một việc thì rỗng');
 ok(I.route(T({ cat: 'code', private: true, difficulty: 2 }), env).target === 'device', 'riêng tư → chỉ trên máy');
 ok(I.route(T({ cat: 'code', private: true }), { ...env, deviceReady: false }).warn === true, 'riêng tư mà máy chưa có model → báo, vẫn như cũ');
 ok(I.route(T({ cat: 'quick' }), { ...env, hasImages: true }).target === 'socin', 'có ảnh → Claude');
 ok(I.route(T({ cat: 'quick', web: true }), env).target === 'socin', 'cần tin mới → Claude');
 ok(I.route(T({ agent: 'Kế toán' }), env).target === 'agent' && I.route(T({ agent: 'Kế toán' }), env).agent.id === 'a1', 'khớp agent → agent');
-ok(I.route(T({ cat: 'chat', difficulty: 3 }), { ...env, online: false }).target === 'device', 'mất mạng → model trên máy');
-ok(I.route(T({ cat: 'chat', difficulty: 3 }), { ...env, mode: 'local' }).target === 'device', 'chế độ Trên máy được tôn trọng');
+ok(I.route(T({ cat: 'chat', difficulty: 2 }), { ...env, online: false }).target === 'device', 'mất mạng → model trên máy');
+ok(I.route(T({ cat: 'chat', difficulty: 2 }), { ...env, mode: 'local' }).target === 'device', 'chế độ Trên máy được tôn trọng');
 ok(I.route(T({ cat: 'quick' }), { ...env, mode: 'socin' }).target === 'socin', 'chế độ Chỉ AI Socin → không dùng máy');
 ok(I.route(T(), { linked: false, deviceReady: false }).target === 'none', 'không có AI nào → none');
 ok(I.route(T({ cat: 'design', difficulty: 2 }), env, { routes: { design: 'device' } }).target === 'device', 'bạn đặt loại chạy trên máy → theo cấu hình');
@@ -104,7 +111,7 @@ ok(I.stats([{ cat: 'code', target: 'socin', by: 'model', ms: 100 }, { cat: 'hell
   ok(reg.some((d) => d.name === 'studio_intake' && d.access === 'read'), 'lệnh studio_intake (chỉ đọc) cho AI ngoài qua MCP');
   await api('/api/intake/config', { on: true }); psDown = false; reply = '{"cat":"plan","difficulty":3,"summary":"Kế hoạch","steps":["a"]}';
   const tr = await reg.find((d) => d.name === 'studio_intake').run({ text: 'Lập kế hoạch tích hợp kho dữ liệu chung' });
-  ok(/Việc lớn · độ khó 3/.test(tr.text) && /Lý do/.test(tr.text), 'studio_intake trả loại, độ khó, lý do');
+  ok(/Việc lớn · độ khó 3 → Luồng riêng/.test(tr.text) && /Lý do/.test(tr.text), 'studio_intake trả loại, độ khó, lý do');
   srv.close();
 
   // ---- Máy trạm: qua lễ tân, việc cho Claude đi vai Điều phối (roles.ask lead), không đi thẳng Ollama ----
