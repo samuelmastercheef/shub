@@ -109,7 +109,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
         return short({ apps: apps.map((a) => `${a.name}${a.online === true ? ' (đang chạy)' : a.online === false ? ' (tắt)' : ''}`), zoomWorker: zoom && { running: zoom.running, health: zoom.health }, vpsServers: vps ? (vps.servers || []).map((s) => ({ id: s.id, name: s.name, host: s.host, projects: (s.projects || []).length })) : [], recentTests: rep ? (rep.reports || []).map((r) => ({ repo: r.repo, at: r.at, failed: r.failed })) : [], socin: socinLink() ? socinLink().baseUrl : 'chưa đăng nhập', mcpServers: mcp.list().filter((s) => s.enabled).map((s) => s.name) });
       } },
     { name: 'list_apps', title: 'Danh sách ứng dụng', access: 'read', plugin: 'shub', description: 'Liệt kê các ứng dụng trong S Hub (id, tên, loại, đang chạy hay không).', inputSchema: obj(), async run() { return short(await appsBrief()); } },
-    { name: 'open_app', title: 'Mở ứng dụng', access: 'edit', plugin: 'shub', description: 'Mở một ứng dụng Socin theo id (xem list_apps): công cụ trong S Hub mở ở khung bên cạnh chat, app trên Mac thì mở cửa sổ riêng, S Build Hub tự khởi động nếu chưa chạy.', inputSchema: obj({ id: str('id ứng dụng, ví dụ vps, test, build, zoom, remote, creator, sgame, files, github, claude, skills, chat, clean') }, ['id']),
+    { name: 'open_app', title: 'Mở ứng dụng', access: 'edit', plugin: 'shub', description: 'Mở một ứng dụng Socin theo id (xem list_apps, ví dụ terminal là S Terminal): công cụ trong S Hub mở ở khung bên cạnh chat, app trên Mac thì mở cửa sổ riêng, S Build Hub tự khởi động nếu chưa chạy.', inputSchema: obj({ id: str('id ứng dụng, ví dụ vps, test, build, zoom, remote, creator, sgame, files, github, claude, skills, chat, clean') }, ['id']),
       async run({ id }) {
         const a = (await appsBrief()).find((x) => x.id === id); if (!a) return { text: `Không có ứng dụng "${id}". Dùng list_apps để xem id.`, isError: true };
         if (a.id === 'xpub') return { text: 'S Xpub (ví) chỉ mở bằng tay ở trang Ứng dụng, trợ lý không mở hộ.', isError: true };
@@ -499,7 +499,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   const claudeDesktopPath = () => process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json') : process.platform === 'win32' ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json') : path.join(os.homedir(), '.config', 'Claude', 'claude_desktop_config.json');
   // Trong app desktop, process.execPath là tệp chạy Electron: cần ELECTRON_RUN_AS_NODE để chạy như Node, không mở cửa sổ app.
   const stdioEntry = () => ({ command: process.execPath, args: [path.join(ROOT, 'mcp-stdio.js')], env: { SHUB_WORKSPACE: WS, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) } });
-  const mcpPub = () => { const c = mcpCfg(); return { enabled: c.enabled, mode: c.mode, toolset: c.toolset, url: `http://127.0.0.1:${cfg.port}/mcp`, token: c.token, log: mcpLog.slice(0, 10), stdio: stdioEntry(), claudeDesktop: claudeDesktopPath(), claudeCodeCmd: claudeCodeCmd(), claudeCode: !!claudeBin(), cursor: { mcpServers: { socin: { url: `http://127.0.0.1:${cfg.port}/mcp`, headers: { Authorization: `Bearer ${c.token}` } } } } }; };
+  const mcpPub = () => { const c = mcpCfg(); return { enabled: c.enabled, mode: c.mode, toolset: c.toolset, url: `http://127.0.0.1:${cfg.port}/mcp`, token: c.token, log: mcpLog.slice(0, 10), stdio: stdioEntry(), claudeDesktop: claudeDesktopPath(), claudeCodeCmd: claudeCodeCmd(), claudeCode: !!claudeBin(), gemini: { path: geminiPath(), added: hasGemini() }, codex: { path: codexPath(), added: hasCodex(), block: codexBlock() }, cursor: { mcpServers: { socin: { url: `http://127.0.0.1:${cfg.port}/mcp`, headers: { Authorization: `Bearer ${c.token}` } } } } }; };
   function addToClaudeDesktop() {
     const f = claudeDesktopPath(); let j = {};
     if (fs.existsSync(f)) { try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { bad('File cấu hình Claude Desktop đang lỗi JSON, sửa tay trước: ' + f); } fs.copyFileSync(f, f + '.bak-shub'); }
@@ -522,6 +522,39 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     const r = spawnSync(bin, claudeCodeArgs(), opt);
     if (r.status !== 0) bad('Claude Code báo lỗi: ' + String(r.stderr || r.stdout || r.error || '').trim().slice(0, 300));
     return String(r.stdout || '').trim().slice(0, 300);
+  }
+
+  // Gemini CLI + Codex: ghi thẳng cấu hình MCP "socin" (stdio, phạm vi người dùng), không cần lệnh CLI có sẵn, có bản sao lưu.
+  const hasGemini = () => { try { return !!JSON.parse(fs.readFileSync(geminiPath(), 'utf8')).mcpServers.socin; } catch { return false; } };
+  const hasCodex = () => { try { return /^\s*\[mcp_servers\.socin\]/m.test(fs.readFileSync(codexPath(), 'utf8')); } catch { return false; } };
+  const geminiPath = () => path.join(process.env.SHUB_GEMINI_HOME || os.homedir(), '.gemini', 'settings.json');
+  const codexPath = () => path.join(process.env.CODEX_HOME || path.join(process.env.SHUB_CODEX_HOME || os.homedir(), '.codex'), 'config.toml');
+  function addToGemini() {
+    const f = geminiPath(); let j = {};
+    if (fs.existsSync(f)) { try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { bad('File cấu hình Gemini CLI đang lỗi JSON, sửa tay trước: ' + f); } fs.copyFileSync(f, f + '.bak-shub'); }
+    const e = stdioEntry();
+    j.mcpServers = { ...(j.mcpServers || {}), socin: { command: e.command, args: e.args, env: e.env, trust: false } };
+    fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(j, null, 2));
+    return f;
+  }
+  const tq = (v) => JSON.stringify(String(v)); // chuỗi TOML cơ bản = chuỗi JSON (có thoát \ và ")
+  const codexBlock = () => { const e = stdioEntry(); return `[mcp_servers.socin]\ncommand = ${tq(e.command)}\nargs = [${e.args.map(tq).join(', ')}]\nenv = { ${Object.entries(e.env).map(([k, v]) => `${k} = ${tq(v)}`).join(', ')} }\nstartup_timeout_sec = 20\n`; };
+  /** Bỏ bảng [mcp_servers.socin] (và bảng con) cũ khỏi config.toml, giữ nguyên phần còn lại. */
+  function stripCodexSocin(text) {
+    const out = []; let skip = false;
+    for (const line of String(text).split('\n')) {
+      const h = line.match(/^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/);
+      if (h) skip = h[1] === 'mcp_servers.socin' || h[1].startsWith('mcp_servers.socin.') || h[1] === 'mcp_servers."socin"';
+      if (!skip) out.push(line);
+    }
+    return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
+  }
+  function addToCodex() {
+    const f = codexPath(); let old = '';
+    if (fs.existsSync(f)) { old = fs.readFileSync(f, 'utf8'); fs.copyFileSync(f, f + '.bak-shub'); }
+    const rest = stripCodexSocin(old);
+    fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, (rest ? rest + '\n\n' : '') + codexBlock());
+    return f;
   }
 
   // ---------- lưu trữ ----------
@@ -662,6 +695,8 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
         if (b.newToken) c.token = crypto.randomBytes(24).toString('base64url');
         saveMcp(c); return json(res, 200, mcpPub()), true;
       }
+      if (r === 'gateway/gemini' && post) { ensureToken(); const c = mcpCfg(); if (!c.enabled) { c.enabled = true; saveMcp(c); } const f = addToGemini(); return json(res, 200, { ok: true, path: f, note: 'Đã thêm "socin" vào Gemini CLI (' + f + '). Mở phiên gemini mới, gõ /mcp để thấy Socin.' }), true; }
+      if (r === 'gateway/codex' && post) { ensureToken(); const c = mcpCfg(); if (!c.enabled) { c.enabled = true; saveMcp(c); } const f = addToCodex(); return json(res, 200, { ok: true, path: f, note: 'Đã thêm "socin" vào Codex (' + f + '): dùng chung cho Codex CLI, app Codex và tiện ích IDE. Mở phiên codex mới, gõ /mcp để thấy Socin.' }), true; }
       if (r === 'gateway/claude-code' && post) { ensureToken(); const c = mcpCfg(); if (!c.enabled) { c.enabled = true; saveMcp(c); } const out = addToClaudeCode(); return json(res, 200, { ok: true, out, note: 'Đã thêm "socin" vào Claude Code (mọi thư mục). Mở phiên claude mới, gõ /mcp để thấy Socin.' }), true; }
       if (r === 'gateway/claude-desktop' && post) { ensureToken(); const f = addToClaudeDesktop(); return json(res, 200, { ok: true, path: f, note: 'Khởi động lại Claude Desktop để thấy Socin.' }), true; }
       return json(res, 404, { error: 'not found' }), true;

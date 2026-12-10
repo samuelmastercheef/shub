@@ -61,6 +61,11 @@
   <p class="mut">Socin Code chỉ đọc, sửa và chạy lệnh bên trong thư mục này.</p>
   <div class="row"><input id="pkPath" placeholder="/Users/ban/Projects/app hoặc ~/Projects/app" style="flex:1"><button class="ghost sm" id="pkGo">Mở</button></div>
   <div class="browse" id="pkList"></div>
+  <details id="pkNewBox"><summary class="sm"><b>Tạo dự án mới</b> <span class="mut">(Socin tự tạo thư mục)</span></summary>
+   <div class="row" style="margin-top:8px"><input id="pkNewName" placeholder="Tên dự án, vd: shop-online" style="flex:1"><label class="sm"><input type="checkbox" id="pkNewGit" checked> git init</label><button class="ghost sm" id="pkNew">Tạo</button></div>
+   <div class="sm mut">Tạo ở: <select id="pkNewWhere"><option value="root">Thư mục gốc</option><option value="here">Thư mục đang xem</option></select> <span class="mono" id="pkNewAt"></span></div>
+   <div class="sm mut" style="margin-top:6px">Thư mục gốc cho dự án mới và repo clone: <span class="mono" id="pkRoot"></span> <a href="#" id="pkRootHere">Đặt thư mục đang xem làm gốc</a> · <a href="#" id="pkRootReset">Về mặc định</a></div>
+  </details>
   <details><summary class="sm"><b>Clone repo từ GitHub</b></summary><div class="row" style="margin-top:8px"><input id="pkUrl" placeholder="https://github.com/owner/repo" style="flex:1"><button class="ghost sm" id="pkClone">Clone</button></div><div class="sm mut" id="pkRepos"></div></details>
   <p class="err" id="pkErr"></p>
   <div class="row"><button class="ghost" id="pkCancel">Huỷ</button><span class="flex"></span><button class="cta" id="pkUse">Dùng thư mục này</button></div>

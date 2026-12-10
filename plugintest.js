@@ -24,7 +24,7 @@ let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : (fail++, console.log
 
   // nạp
   const list = (await call('/api/plugins')).plugins;
-  ok(list.length === 11 && ['vps', 'ci', 'zoom', 'creator', 'seo', 'gpu', 'remote', 'sgame', 'desktop', 'browser', 'demo'].every((id) => list.some((p) => p.id === id)), 'nạp 10 plugin đi kèm + 1 plugin người dùng cài');
+  ok(list.length === 12 && ['vps', 'ci', 'zoom', 'creator', 'seo', 'gpu', 'remote', 'sgame', 'desktop', 'browser', 'terminal', 'demo'].every((id) => list.some((p) => p.id === id)), 'nạp 11 plugin đi kèm + 1 plugin người dùng cài');
   ok(list.find((p) => p.id === 'vps').name === 'S VPS' && list.find((p) => p.id === 'vps').source === 'builtin', 'plugin người dùng không ghi đè plugin đi kèm cùng id');
   ok(!list.some((p) => p.id === 'Bad Id') && list.find((p) => p.id === 'demo').tools.join() === 'demo_long', 'bỏ manifest sai id, bỏ tên lệnh sai');
   ok(list.find((p) => p.id === 'vps').available === 5 && !list.find((p) => p.id === 'vps').missing.length, 'đếm lệnh có thật của từng plugin');

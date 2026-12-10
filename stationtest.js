@@ -50,8 +50,9 @@ const ai = {
   projects: () => [{ id: 'p1', name: 'Socin', instructions: 'Luôn trả lời ngắn', notes: [] }],
   llmStatus: async () => ({ ready: true, config: { model: 'qwen3.5:4b' } }),
   ask: async (o) => { asked.push(o); const next = script.shift(); return next ? { ok: true, content: next } : { ok: true, content: [{ type: 'text', text: '(hết kịch bản)' }] }; },
-  callTool: async (name, input, opt) => { calls.push({ name, input, opt }); return { text: `đã chạy ${name}` }; },
+  callTool: async (name, input, opt) => { calls.push({ name, input, opt }); return name === 'hub_status' && input.art ? { text: 'Đã tạo artifact', artifact: { projectId: '_chat', id: 'a1', title: 'Thánh Gióng', kind: 'svg', version: 2 } } : { text: `đã chạy ${name}` }; },
 };
+const proj = { readArt: (pid, id) => (pid === '_chat' && id === 'a1' ? { id: 'a1', versions: [{ v: 1, content: '<svg>cũ</svg>' }, { v: 2, content: '<svg>mới</svg>' }] } : null) };
 const codeCalls = [];
 const code = {
   workspaces: () => [{ id: 'w1', name: 'social', path: '/tmp/social' }],
@@ -66,7 +67,7 @@ const body = (req) => new Promise((r) => { let b = ''; req.on('data', (d) => (b 
 (async () => {
   await new Promise((r) => socin.listen(0, '127.0.0.1', r));
   const BASE = `http://127.0.0.1:${socin.address().port}`;
-  const h = station({ WS, cfg: {}, json, body, ai, code, autoStart: false, reconnectMs: 50 });
+  const h = station({ WS, cfg: {}, json, body, ai, code, proj, autoStart: false, reconnectMs: 50 });
   const hub = http.createServer(async (q, r) => { const u = new URL(q.url, 'http://x'); if (!(await h(q, r, u))) json(r, 404, {}); });
   await new Promise((r) => hub.listen(0, '127.0.0.1', r));
   const P = hub.address().port;
@@ -122,6 +123,15 @@ const body = (req) => new Promise((r) => { let b = ''; req.on('data', (d) => (b 
   await until(() => S.events.find((e) => e.t === 'done'));
   ok(calls.length === 0 && asked.at(-1).messages.at(-1).content[0].is_error, 'Từ chối: lệnh không chạy, model nhận kết quả lỗi');
   ok(asked.at(-1).messages.length > 4, 'giữ lịch sử cuộc trò chuyện trên máy trạm giữa các lượt');
+
+  // artifact tạo khi chat từ máy khác: gửi bản mới nhất về khung chat (trang máy trạm không có khung bên)
+  S.events = []; calls.length = 0;
+  script = [[{ type: 'tool_use', id: 't9', name: 'hub_status', input: { art: 1 } }], [{ type: 'text', text: 'Xong hình.' }]];
+  sendCmd({ t: 'send', sid: 'sart001', text: 'Vẽ Thánh Gióng', kind: 'chat', mode: 'edit', by: 'Lucid' });
+  await until(() => S.events.find((e) => e.t === 'done' && e.sid === 'sart001'));
+  const art = S.events.find((e) => e.t === 'artifact');
+  ok(art && art.title === 'Thánh Gióng' && art.kind === 'svg' && art.content === '<svg>mới</svg>' && !art.big, 'artifact: gửi nội dung bản mới nhất về máy đang chat');
+  ok(calls[0].opt.ctx && calls[0].opt.ctx.remote === true, 'lệnh biết đang chạy từ máy khác (không nói "khung bên")');
 
   // quyền "Chỉ xem" ở máy trạm: không đưa lệnh edit/files/paid cho model
   await api('/api/station/config', { maxMode: 'read' });
