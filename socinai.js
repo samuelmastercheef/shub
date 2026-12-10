@@ -670,7 +670,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   handler.onListen = (port) => { try { wj(F.run, { url: `http://127.0.0.1:${port}/mcp`, pid: process.pid }, 0o600); } catch {} };
   /** Ngân sách ngữ cảnh dự án: model nhỏ trên máy (chế độ Trên máy, hoặc chưa đăng nhập Socin) thì gọn hơn. */
   handler.budget = () => (llmCfg().mode === 'local' || !socinLink() ? 'small' : 'large');
-  handler.callTool = callTool; handler.allTools = allTools; handler.setGate = (g) => { gate = g; }; handler.policies = policies; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.ollamaUrl = ollamaUrl; handler.machine = machine; handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
+  handler.callTool = callTool; handler.allTools = allTools; handler.setGate = (g) => { gate = g; }; handler.policies = policies; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.ollamaUrl = ollamaUrl; handler.llmMode = () => llmCfg().mode; handler.machine = machine; handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
   return handler;
 };
 module.exports.PLUGINS_OFFLINE = PLUGINS_OFFLINE;
