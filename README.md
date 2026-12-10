@@ -1,6 +1,6 @@
 # S Hub · Socin Studio
 
-Mở S Hub là vào **Socin Studio**: trò chuyện với trợ lý **Socin AI** để vận hành cả hệ sinh thái Socin (mở app, kiểm thử repo, triển khai VPS, Zoom worker, S Remote, S Draw, Socin trên web, plugin MCP). Trang **Ứng dụng** (`/apps.html`) vẫn là S Hub như cũ để mở từng công cụ: S Build Hub, S Test Hub, S VPS và các app khác (S Chat, S VPN, S Clean, Terminal Socin).
+Mở S Hub là vào **Socin Studio**: trò chuyện với trợ lý **Socin AI** để vận hành cả hệ sinh thái Socin (mở app, kiểm thử repo, triển khai VPS, Zoom worker, S Remote, S Draw, Socin trên web, plugin MCP). Trang **Ứng dụng** (`/apps.html`) vẫn là S Hub như cũ để mở từng công cụ: S Build Hub, S Test Hub, S VPS và các app khác (S Chat, S VPN, S Clean). **S Terminal** (thay app Terminal Socin cũ) nay chạy ngay trong Studio, ở nhóm Công cụ.
 
 ## Socin Studio
 - **Bố cục gọn (học cách bố trí của Claude / Claude Code):** thanh trái tối giản dùng chung cho Trò chuyện, Socin Code, Trình duyệt, Máy trạm (3 mục chính Trò chuyện / Dự án / Socin Code, các công cụ ít dùng gom vào nhóm **Công cụ**, nút thu gọn thanh trái); khung chat ở giữa, ô nhập ở dưới với nút gửi tròn, chế độ và model; lệnh hiện thành một dòng gọn; thẻ xin phép nằm ngay trên ô nhập; bảng **Ngữ cảnh** tóm tắt trước, văn bản đầy đủ gập lại. Trò chuyện trong dự án có **cột dự án bên phải** như Claude: luồng của dự án kèm trạng thái (đang làm, chờ bạn, xong, lỗi), các cuộc trò chuyện, tóm tắt kiến thức; bấm để mở, ẩn/hiện bằng nút **Dự án** trên đầu. Bấm một luồng ở cột phải thì **chat luồng song song** ngay trong cột đó (khung chính vẫn trò chuyện bình thường): xem tiến trình, Cho phép/Từ chối, nhắn tiếp, ↗ mở to. Màu trạng thái: vàng đang chạy, cam đang chờ bạn, xanh xong, đỏ lỗi. Nút **Luồng mới** (thanh trái và cột dự án) mở một cuộc trò chuyện riêng trống như Claude: tin nhắn đầu tạo luồng chạy song song, nhắn tiếp ngay trong luồng. Socin Code có thanh kế hoạch trên ô nhập (như danh sách việc của Claude Code). Mã: `public/studionav.js`, `public/studio.css`. Ảnh trước/sau: `docs/socin-studio/giao-dien-gon/`.
@@ -56,10 +56,10 @@ Mở ở thanh trái Socin Studio → **Socin Code** (`/code.html`). Chọn mộ
 - Cài đặt ở nút **Model** trong Socin Code → **Vai trò model** (chọn lõi cho từng vai, khoá Gemini, sổ token 7 ngày). Dữ liệu: `roles.json`, `roles-keys.json` (mode 600), `roles-usage.json`. Mã: `public/rolecore.js` (hàm thuần), `socinroles.js` (`/api/roles/*`). Test: `node rolestest.js`.
 
 ### Tìm và học từ bên ngoài (Socin Studio)
-- **Tìm web:** lệnh `web_search` tra Internet qua dịch vụ admin Socin bật ở Socin → Cài đặt → 🔎 Tìm web (Brave Search API, Tavily hoặc SearXNG tự host; khoá nằm trong admin Socin, không dùng `.env`). Cần máy chủ Socin 0.174.0. Lệnh `web_read` tải trang công khai về máy này và đọc thành chữ (link GitHub tự đổi sang bản chữ thô, chặn địa chỉ nội bộ, trang dài đọc tiếp bằng `start`). Câu trả lời ghi nguồn `[1](địa chỉ)`, dưới câu trả lời có dòng chip **🌐 Nguồn**. Dùng được trong chat, Agent và Flow (cùng sổ lệnh).
+- **Tìm web tự động:** AI tự gọi `web_search` khi câu hỏi cần thông tin mới (tin tức, giá, tỷ giá, phiên bản, sự kiện gần đây), không cần bật từng lần; ngữ cảnh có dòng ngày giờ để model biết lúc nào kiến thức đã cũ. Nguồn **Tự động** (mặc định): máy chủ Socin trước nếu đã đăng nhập và admin bật Socin → Cài đặt → 🔎 Tìm web (Brave, Tavily, SearXNG; cần Socin 0.174.0), không được thì tìm ngay trên máy (`websearch.js`, mặc định DuckDuckGo bản HTML không cần khoá; hoặc khoá Brave/Tavily riêng, SearXNG tự host). Đổi ở nút **Model → Tìm web** (Tự động / Chỉ qua Socin / Chỉ trên máy, nút Thử tìm); cấu hình `websearch.json` mode 600, không dùng `.env`. Model nhỏ trên máy luôn có `web_search` và `web_read` trong 40 lệnh. Lệnh `web_read` tải trang công khai về máy này và đọc thành chữ (link GitHub tự đổi sang bản chữ thô, chặn địa chỉ nội bộ, trang dài đọc tiếp bằng `start`). Câu trả lời ghi nguồn `[1](địa chỉ)`, dưới câu trả lời có dòng chip **🌐 Nguồn**. Dùng được trong chat, chat máy trạm, Agent và Flow (cùng sổ lệnh).
 - **Học thêm có duyệt:** nút **📚 Đề xuất lưu** dưới câu trả lời nhờ AI soạn đề xuất tri thức kèm `sources` (trang đã đọc). Lệnh `knowledge_propose` luôn hiện thẻ xin phép; đề xuất vào hàng chờ, admin Socin duyệt thì mở PR lên GitHub. AI không tự lưu.
 - **Nhập agent/skill từ link:** menu Agent → ô **Nhập từ link** (SKILL.md hoặc thư mục skill trên GitHub, gist, trang mẫu prompt). Socin đọc frontmatter (`name`, `description`, `allowed-tools`), chỉ giữ lệnh Socin có thật (WebSearch → `web_search`, Read → `files_list`…), báo lệnh bị bỏ, nhờ AI chọn thêm lệnh khi skill không ghi, cảnh báo nội dung lạ (bảo bỏ qua hướng dẫn, đòi khoá, chạy script tải về; khi đó ép quyền Chỉ xem). Ra bản nháp, bấm **Lưu agent** mới lưu; nút **📚 Gửi vào thư viện skill** gửi vào kho tri thức chờ duyệt. Trong chat có lệnh `import_agent_from_link` (chỉ trả bản nháp, đồng ý thì `create_agent`).
-- Mã: `socinlearn.js`, lệnh trong `socinai.js` và `socinflow.js`. Test: `node learntest.js`. Ảnh: `docs/socin-studio/hoc-ben-ngoai/`.
+- Mã: `socinlearn.js`, `websearch.js`, lệnh trong `socinai.js` và `socinflow.js`. Test: `node learntest.js`, `node websearchtest.js`. Ảnh: `docs/socin-studio/hoc-ben-ngoai/`.
 
 ### Kiểm tra SEO không cần khoá API (Socin Studio)
 - Ba lệnh chỉ đọc, chạy trên máy, không cần đăng nhập Socin hay khoá Google: `seo_page_check` (kiểm tra một trang: tiêu đề, mô tả, H1, canonical, noindex, HTTPS, ảnh thiếu alt, liên kết, địa chỉ, Open Graph, JSON-LD), `seo_schema` (dựng JSON-LD LocalBusiness/Organization/Product/Article/FAQPage/BreadcrumbList/WebSite, báo trường thiếu), `seo_sitemap` (robots.txt, sitemap index, .gz, bot AI bị chặn, URL lạc tên miền).
@@ -75,6 +75,16 @@ Mở thanh trái → **Trình duyệt** (`/browser.html`). Tiện ích `extensio
 - **Studio gọi trình duyệt:** trợ lý chat, Agent, Flow và AI khác qua cổng MCP có lệnh `browser_task` (việc nhiều bước, trả chữ + CSV), `browser_read`, `browser_extract`, `browser_open`, `browser_tabs`, `browser_click`, `browser_type`, `browser_fill`, `browser_status`. Tiện ích giữ một yêu cầu chờ việc (long-poll) tới Studio, không mở cổng.
 - **An toàn:** xin phép từng trang; gửi form, đăng, mua, thanh toán, xoá, chuyển tiền luôn hỏi trước (kể cả việc Agent/Flow giao); Facebook, Messenger, Instagram, Threads, LinkedIn, Zalo chỉ đọc và soạn sẵn ("Chép + mở nhóm" để tự đăng); không đọc/điền mật khẩu, OTP, số thẻ; chữ trong trang là dữ liệu, không phải lệnh; viền + nút Dừng trên trang. Studio chỉ nhận Origin `chrome-extension://` ở các đường `/api/browser/` dành riêng và bắt buộc khoá `sbx_…` (lưu bản băm, mode 600).
 - Mã: `socinbrowser.js`, `public/browser.html`, `public/browserui.js`, `extension/socin-browser/` (chi tiết trong README của tiện ích). Tự đăng ký tài khoản: hồ sơ tự điền, CAPTCHA để người dùng tự bấm, mail xác minh qua IMAP (`socinmail.js`). Test: `node browsertest.js`, `node signuptest.js`, `node extension/socin-browser/test/e2e.js` (Chromium thật).
+
+## S Terminal (terminal ngay trong Studio)
+
+Thanh trái → **Công cụ → S Terminal** (`/terminal.html`), thay app "Terminal Socin" riêng trên Mac (mục cũ trong config.json tự chuyển sang trang mới).
+- Nhiều phiên (thẻ, bấm đúp để đổi tên), mỗi phiên nhớ thư mục; `cd` trong lệnh được giữ cho lệnh sau. ↑↓ xem lệnh cũ, Ctrl+C dừng, Ctrl+L xoá màn hình.
+- Lệnh đang chờ nhập (y/n, câu hỏi) thì gõ chữ rồi Enter để gửi vào lệnh. Nút **Dừng** dừng cả nhóm tiến trình.
+- **Lệnh nhanh** bên phải sửa được (mỗi dòng `Nhóm | Tên | lệnh`), lưu ở `<workspace>/socin-studio/terminal.json`.
+- AI: `terminal_run` chạy lệnh ở phiên "Socin AI", **luôn hỏi trước từng lệnh** (không có "Luôn cho phép"), không chạy sudo, có giới hạn thời gian; `terminal_read` đọc output gần đây. Hai lệnh này không mở qua cổng MCP. Plugin `plugins/terminal`.
+- Mỗi lệnh chạy riêng bằng shell của máy (zsh/bash, đăng nhập), không cần gói native; không hợp với chương trình toàn màn hình (vim, top) hay lệnh hỏi mật khẩu.
+- Mã: `socinterminal.js`, `public/terminal.html`, `public/terminalui.js`. Test: `node termtest.js`.
 
 ## Điều khiển ứng dụng máy tính (agent-desktop)
 
@@ -119,7 +129,7 @@ Socin Studio có bản app cài được trên nhiều máy, không cần Node h
   - 🎮 Game & 3D: S Game
   - 🎬 Nội dung: S Creator
   - 💰 Ví & thanh toán: S Xpub, Gom tiền BEP20
-  - 💻 Ứng dụng trên Mac: các app `type: "launch"` (S Chat, S VPN, S Clean, Terminal Socin)
+  - 💻 Ứng dụng trên Mac: các app `type: "launch"` (S Chat, S VPN, S Clean)
   - 📦 Khác: công cụ tự thêm trong config.json chưa thuộc nhóm nào (chỉ hiện khi có)
   Sửa nhóm ở mảng `CATS` đầu phần script của `public/index.html`.
 - Ô **Tìm công cụ** (phím `/` hoặc ⌘K) tìm theo tên, mô tả, danh mục, gõ không dấu cũng được. Mục **Dùng gần đây** nhớ 4 công cụ mở gần nhất (lưu trong trình duyệt).
