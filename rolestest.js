@@ -152,6 +152,49 @@ const a = (s) => ({ role: 'assistant', content: txt(s) });
   ok(wk.state === 'ready' && wk.files.join() === 'math.js', 'worktree của thợ sẵn sàng gộp, đúng 1 file');
   const ap = WT2.apply({ id: 'w2', path: fs.realpathSync(REPO2) }, d.worker);
   ok(ap.ok && /a \* b/.test(fs.readFileSync(path.join(REPO2, 'math.js'), 'utf8')), 'gộp xong: hàm mul đúng trong thư mục dự án');
+  // ---- đội mạnh hơn: trí nhớ đội, thử nhiều bản, soát chéo ----
+  ok(roles.lessonsRead(wsr).some((l) => /LỖI ĐÃ SỬA: Test đỏ "mul sai" → thợ đã tự sửa qua/.test(l)), 'trí nhớ đội: ghi lại lỗi test đỏ thợ đã tự sửa');
+  ok(/\[Soát chéo · /.test(d.text), 'thợ xong thì một model khác soát chéo diff');
+  ok(R.pickBest([{ state: 'ready', size: 4, verified: false }, { state: 'ready', size: 30, verified: true }, { state: 'ready', size: 9, verified: true }]).best === 2, 'chọn bản: qua kiểm tra trước, rồi gọn nhất');
+  ok(R.pickBest([{ state: 'error' }, { state: 'empty', size: 0 }]).best === -1, 'không bản nào dùng được thì báo');
+  ok(/chưa bản nào qua/i.test(R.pickBest([{ state: 'ready', size: 3, verified: false }]).why), 'không bản nào qua test: vẫn chọn tạm, nói rõ cần kiểm định kỹ');
+  ok(R.parseReview('KẾT LUẬN: ĐẠT').pass && !R.parseReview('KẾT LUẬN: CẦN SỬA\n- thiếu kiểm tra null').pass && R.parseReview('KẾT LUẬN: CẦN SỬA\n- thiếu kiểm tra null').issues[0] === 'thiếu kiểm tra null', 'đọc kết luận soát chéo');
+  ok(R.reviewEngine({}, { online: true, gemini: true, device: true }, 'gemini', true) === 'device' && R.reviewEngine({}, { online: true, gemini: true, device: true }, 'device', true) === 'gemini' && R.reviewEngine({ team: { review: '' } }, { online: true, gemini: true }, 'device') === '', 'soát chéo: luôn là model khác thợ; tắt được');
+  ok(R.reviewEngine({ team: { review: 'device' } }, { online: false, device: true }, 'device', false) === 'device' && R.reviewEngine({}, { online: false, device: true }, 'device', true) === '', 'mất mạng: Thư ký trên máy soát được nếu khác model thợ');
+  ok(R.relevantLessons(['- a LỖI ĐÃ SỬA: auth.js thiếu await', '- b GHI CHÚ: test chạy TZ=UTC', '- c GHI CHÚ: khác'], 'sửa đăng nhập trong auth.js', 1)[0].includes('auth.js'), 'thợ đọc bài học khớp việc trước');
+  // thử 2 bản song song: bản đầu viết sai (test đỏ), bản sau đúng → giữ bản đúng, bỏ bản sai; Thư ký trên máy soát chéo và nhắc 1 ý
+  const REPO3 = path.join(T, 'repo3'); fs.mkdirSync(REPO3);
+  fs.writeFileSync(path.join(REPO3, 'math.js'), 'exports.add = (a, b) => a + b;\n');
+  fs.writeFileSync(path.join(REPO3, 'dtest.js'), "const m = require('./math.js'); if (!m.div || m.div(6, 3) !== 2) { console.log('div sai'); process.exit(1); } console.log('ok');\n");
+  execSync('git init -q && git add -A && git -c user.email=a@b -c user.name=t commit -q -m i', { cwd: REPO3 });
+  const ws3 = { id: 'w3', path: fs.realpathSync(REPO3) };
+  fs.writeFileSync(path.join(WS, 'socin-studio', 'code.json'), JSON.stringify({ workspaces: [{ id: 'w2', name: 'r2', path: fs.realpathSync(REPO2) }, { id: 'w3', name: 'r3', path: ws3.path }] }));
+  const prevCfg = JSON.parse(fs.readFileSync(path.join(WS, 'socin-studio', 'roles.json'), 'utf8'));
+  fs.writeFileSync(path.join(WS, 'socin-studio', 'roles.json'), JSON.stringify({ ...prevCfg, device: { ...(prevCfg.device || {}), worker: 'qwen3-coder:30b', clerk: 'qwen3.5:9b' }, team: { ...(prevCfg.team || {}), review: 'device', memory: true } }));
+  const plans = new WeakMap(); let arrivals = 0; const prompts3 = []; let reviewSeen = null;
+  ai.llmChat = async (m, tools, ctx, prof, d2, sig, model, opts) => {
+    const q = R.msgText(m[0]);
+    if (/người soát mã độc lập/.test(q)) { reviewSeen = { model, q }; return { ok: true, content: txt('KẾT LUẬN: CẦN SỬA\n- chia cho 0 chưa xử lý ở math.js') }; }
+    if (!plans.has(m)) { plans.set(m, { k: arrivals++, n: 0 }); prompts3.push(q); }
+    const p = plans.get(m); p.n++;
+    const tu = (name, input) => ({ ok: true, content: [{ type: 'tool_use', id: `b${p.k}-${p.n}`, name, input }] });
+    if (p.n === 1) return tu('edit_file', { path: 'math.js', old_string: 'exports.add = (a, b) => a + b;', new_string: p.k === 0 ? 'exports.add = (a, b) => a + b;\nexports.div = (a, b) => a * b;' : 'exports.add = (a, b) => a + b;\n// chia\nexports.div = (a, b) => a / b;' });
+    return { ok: true, content: txt(p.k === 0 ? 'xong bản sai' : 'xong bản đúng') };
+  };
+  d = await roles.delegate(ws3, { task: 'thêm hàm div vào math.js', scope: ['math.js'], verify: 'node dtest.js', rounds: 0, attempts: 2, engine: 'device' }, 's20', WT2, code.codeTools);
+  ok(arrivals === 2 && !d.isError && /\[Thử 2 bản song song\]/.test(d.text) && /1\/2 bản qua kiểm tra/.test(d.text), 'thử 2 bản song song, 1 bản qua kiểm tra');
+  ok(d.worker && /a \/ b/.test(WT2.diff('w3', d.worker)) && /xong bản đúng/.test(d.text), 'giữ đúng bản qua test');
+  ok(WT2.list('w3').filter((x) => x.state === 'discarded').length === 1, 'bản còn lại đã bỏ (xoá worktree + nhánh)');
+  ok(reviewSeen && reviewSeen.model === 'qwen3.5:9b' && /a \/ b/.test(reviewSeen.q) && /\[Soát chéo · Model trên máy \(Ollama\) · qwen3\.5:9b\] CẦN SỬA/.test(d.text) && /chia cho 0/.test(d.text), 'Thư ký (model khác thợ) soát chéo diff, kết luận CẦN SỬA kèm ý');
+  ok(roles.lessonsRead(ws3).some((l) => /SOÁT CHÉO: chia cho 0/.test(l)), 'ý soát chéo vào trí nhớ đội');
+  // lần sau: thợ đọc bài học liên quan trong lời nhắc
+  arrivals = 0; prompts3.length = 0;
+  fs.writeFileSync(path.join(WS, 'socin-studio', 'roles.json'), JSON.stringify({ ...prevCfg, device: { ...(prevCfg.device || {}), worker: 'qwen3-coder:30b', clerk: 'qwen3.5:9b' }, team: { ...(prevCfg.team || {}), review: '', memory: true } }));
+  ok(roles.lessons(ws3, { action: 'add', text: 'math.js: div phải ném lỗi khi chia cho 0' }).text.includes('Đã ghi') && /2\/2 bài học|bài học:/.test(roles.lessons(ws3, { action: 'list', query: 'math.js' }).text), 'Điều phối ghi/xem bài học bằng team_lessons');
+  d = await roles.delegate(ws3, { task: 'sửa hàm div trong math.js', scope: ['math.js'], verify: 'node dtest.js', rounds: 0, engine: 'device' }, 's21', WT2, code.codeTools);
+  ok(/BÀI HỌC CỦA ĐỘI/.test(prompts3[0]) && /chia cho 0/.test(prompts3[0]) && !/\[Soát chéo/.test(d.text), 'thợ lần sau nhận bài học liên quan; tắt soát chéo thì không soát');
+  ok(code.codeTools.defs(['team_lessons']).length === 1, 'Socin Code có lệnh team_lessons');
+  fs.writeFileSync(path.join(WS, 'socin-studio', 'roles.json'), JSON.stringify(prevCfg));
   // không có worktree (ngoài Socin Code): thợ trên máy chỉ trả mã đề xuất như cũ
   ai.llmChat = async () => ({ ok: true, content: txt('```js\n// đề xuất\n```') });
   d = await roles.delegate({ path: REPO }, { task: 'đề xuất', engine: 'device' }, 's10');
