@@ -35,7 +35,7 @@ function putChat(c) { S.chats = [c, ...S.chats.filter((x) => x.id !== c.id)]; pe
 const saveProjects = () => api('POST', '/api/ai/projects', { projects: S.projects }).then((r) => { S.projects = r.projects; }).catch(() => {});
 const refreshProjects = async () => { try { S.projects = (await api('GET', '/api/ai/projects')).projects || []; } catch {} return S.projects; };
 const threadOf = (id) => S.threads.find((t) => t.id === id) || null;
-const budget = () => (!S.account.linked || (S.llm && S.llm.config.mode === 'local') ? 'small' : 'large');
+const budget = () => (!S.account.linked || (S.llm && S.llm.config.mode === 'local') ? PC.budgetForCtx(S.llm && S.llm.machine && S.llm.machine.numCtx) : 'large');
 
 // ---------- markdown gọn, an toàn ----------
 // Nhớ kết quả: vẽ lại cuộc trò chuyện không phải dựng lại markdown của những tin cũ.
@@ -294,7 +294,8 @@ function renderHead() {
 function renderEngine() {
   const e = S.engine; const el = $('engine');
   const ai = S.account.ai;
-  el.textContent = e === 'socin' ? `AI Socin${ai ? ' · ' + (ai.provider_label || ai.provider) : ''}` : e === 'device' ? `Trên máy · ${S.llm ? S.llm.config.model : ''}` : e === 'rules' ? 'Bộ hiểu lệnh' : '';
+  el.textContent = e === 'socin' ? `AI Socin${S.engineModel ? ' · ' + S.engineModel : ai ? ' · ' + (ai.provider_label || ai.provider) : ''}` : e === 'device' ? `Trên máy · ${S.llm ? S.llm.config.model : ''}` : e === 'rules' ? 'Bộ hiểu lệnh' : '';
+  el.title = e === 'socin' && S.engineNote ? S.engineNote : '';
   el.hidden = !e || S.view !== 'chat';
 }
 function renderAll() { renderHead(); renderList(); if (S.view === 'chat') renderMsgs(); renderEngine(); }
@@ -530,7 +531,7 @@ async function showContext() {
       <li>Gửi kèm mỗi lượt<span>${ctx.length.toLocaleString('vi-VN')} / ${A.LIMITS.contextChars.toLocaleString('vi-VN')} ký tự</span></li>
     </ul>
     <div class="bar"><i style="width:${pct}%"></i></div>
-    <details><summary>Xem đúng văn bản trợ lý nhận (${budget() === 'small' ? 'bản gọn cho model trên máy' : 'bản đầy đủ'})</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--soft);border-radius:8px;padding:8px;max-height:46vh;overflow:auto;margin:8px 0 0">${esc(ctx)}</pre></details>
+    <details><summary>Xem đúng văn bản trợ lý nhận (${{ small: 'bản gọn cho model trên máy', mid: 'bản vừa cho model trên máy ngữ cảnh 32K', big: 'bản lớn cho máy trạm ngữ cảnh 64K+' }[budget()] || 'bản đầy đủ'}, tối đa ${PC.LIMITS.budget[budget()]} ký tự ngữ cảnh dự án)</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--soft);border-radius:8px;padding:8px;max-height:46vh;overflow:auto;margin:8px 0 0">${esc(ctx)}</pre></details>
     <button class="ghost sm" id="ctxEdit">${p0 ? 'Sửa hướng dẫn, trí nhớ, tệp của dự án' : 'Mở Dự án'}</button>
     ${c && c.messages.length ? `<p class="lbl" style="margin-top:14px">Hội thoại</p><ul class="ctxsum"><li>Tin nhắn<span>${c.messages.length}</span></li><li>Đã nén<span>${c.compact ? `${c.compact.cut} tin cũ → tóm tắt` : 'chưa'}</span></li>${(c.grants || []).length ? `<li>Cho phép trong cuộc này<span>${c.grants.map(esc).join(', ')} <a href="#" id="ctxGrants">bỏ</a></span></li>` : ''}</ul>
     <p class="mut" style="font-size:12.5px;margin:4px 0 8px">Hội thoại dài sẽ tự nén: phần cũ được tóm tắt để model đọc nhanh và đỡ token, màn hình vẫn giữ đủ.</p>
@@ -697,7 +698,8 @@ async function send(text, opt = {}) {
       } finally { if (S.ctl === ctl) S.ctl = null; }
     };
     const stopped = () => { const t = A.liveVisible(S.live); S.live = ''; return { ok: true, content: [{ type: 'text', text: (t ? t + '\n\n' : '') + '(đã dừng)' }] }; };
-    const finish = (r, fallbackOk) => { if (r.aborted || abort) return stopped(); S.live = ''; return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: fallbackOk && !!r.fallback, error: r.error || 'lỗi' }; };
+    // AI Socin hết hạn mức (429), quá tải (5xx) hay mất mạng thì cũng chuyển sang model trên máy (máy chủ cũ chỉ báo fallback khi lỗi tạm).
+    const finish = (r, fallbackOk) => { if (r.aborted || abort) return stopped(); S.live = ''; if (r.ok) { S.engineModel = r.switched && r.model ? r.model : ''; S.engineNote = r.switched || ''; } return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: fallbackOk && (!!r.fallback || !!r.offline || r.status === 429 || Number(r.status) >= 500), error: r.error || 'lỗi' }; };
     const cmp = () => (S.chats.find((x) => x.id === chatId) || {}).compact; // phần cũ đã nén thì gửi bản tóm tắt thay cho phần đó
     const socin = S.account.linked && pref !== 'local' ? async (messages) => finish(await ask('/api/ai/socin', { messages: A.trimHistory(CC.forModel(messages, cmp())), tools: apiTools, context }), true) : null;
     const device = llm && llm.ready && pref !== 'socin' ? async (messages) => finish(await ask('/api/ai/llm/chat', { messages: CC.forModel(messages, cmp()), tools: apiTools, context }), false) : null;

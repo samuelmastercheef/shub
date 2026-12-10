@@ -437,8 +437,8 @@ async function send(text) {
     const apiTools = visible.map((d) => ({ name: d.name, description: d.description, input_schema: d.inputSchema }));
     const ctxRaw = await loadContext();
     const p = project((ws() || {}).projectId);
-    // Ngữ cảnh dự án kiểu Claude: hướng dẫn + trí nhớ + đoạn tệp khớp yêu cầu (gọn cho model nhỏ)
-    const projectText = p ? await api('GET', `/api/proj/context?project=${encodeURIComponent(p.id)}&budget=small&q=${encodeURIComponent(q.slice(0, 300))}`).then((r) => r.text || '').catch(() => '') : '';
+    // Ngữ cảnh dự án kiểu Claude: hướng dẫn + trí nhớ + đoạn tệp khớp yêu cầu (máy chủ chọn độ dài theo ngữ cảnh model trên máy: 16K gọn, 64K+ đầy đủ)
+    const projectText = p ? await api('GET', `/api/proj/context?project=${encodeURIComponent(p.id)}&budget=local&q=${encodeURIComponent(q.slice(0, 300))}`).then((r) => r.text || '').catch(() => '') : '';
     // Máy chủ Socin mới có chế độ "code" (lời nhắc lập trình, ngữ cảnh 24k); máy chủ cũ thì nhét luật Socin Code vào 6000 ký tự ngữ cảnh
     const codeProfile = !!(S.account.ai && Array.isArray(S.account.ai.profiles) && S.account.ai.profiles.includes('code'));
     const ctxText = (max) => K.contextText({ ...(ctxRaw || {}), project: p, projectText, todos: (sessOf(sessId) || {}).todos }, max) + (S.mode === 'plan' ? '\nCHẾ ĐỘ KẾ HOẠCH: chỉ đọc mã, cuối cùng trình bày kế hoạch từng bước để người dùng duyệt; chưa sửa file, chưa chạy lệnh.' : '');
@@ -615,6 +615,17 @@ function teamBox(st) {
     <div class="sm mut" id="teamLessonsBox" hidden></div>
     ${m ? `<div class="sm mut">${m.ramGb} GB RAM · ${esc(p.label)} · ngữ cảnh ${Math.round(m.numCtx / 1024)}K.${p.id === 'big' ? ' Thợ + Thư ký cùng nạp (~23 GB + 18 GB) vừa bộ nhớ GPU; tránh model trên 50 GB khi chạy song song (macOS chỉ cho GPU ~75% RAM).' : ''}</div>` : ''}`;
 }
+/** Dự phòng giữa các lõi: lõi vừa lỗi tạm nghỉ (lượt sau dùng lõi kế), nhật ký lần chuyển gần nhất. */
+function failoverBox(st) {
+  const cool = st.cooling || []; const sw = (st.switches || []).slice(0, 5);
+  const name = (e) => esc(((st.engines || {})[e] || {}).label || e || '—');
+  const t = (ms) => new Date(ms).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  if (!cool.length && !sw.length) return '<div class="sm mut">Dự phòng: lõi lỗi (hết hạn mức, khoá sai, quá tải, mất mạng) sẽ tạm nghỉ và tự chuyển sang lõi kế. Chưa có lần chuyển nào.</div>';
+  return `<h4>Dự phòng</h4>
+    ${cool.map((c) => `<div class="sm">⏸ <b>${esc(c.label)}</b> nghỉ còn ${Math.max(1, Math.round(c.secondsLeft / 60))} phút · ${esc(c.why)}</div>`).join('')}
+    ${sw.map((x) => `<div class="sm mut">${t(x.at)} · ${esc((st.roles[x.role] || {}).label || x.role)}: ${name(x.from)} → ${x.to ? name(x.to) : 'dừng'} · ${esc(x.why)}</div>`).join('')}
+    ${cool.length ? '<button class="ghost sm" id="coolReset">Thử lại ngay</button>' : ''}`;
+}
 /** Lõi Claude Code: dùng lệnh claude đã đăng nhập trên máy (gói Pro/Max hoặc khoá API), không qua máy chủ Socin. */
 function claudeBox(st) {
   const c = (st.config.claude || {}); const list = st.claudeModels || ['', 'sonnet', 'opus', 'haiku'];
@@ -637,6 +648,7 @@ function renderRoles(st) {
     <div class="row sm"><span class="mut">Đọc rộng (&gt;${n(st.config.gemini.wideAt)} token):</span><select id="gemWide">${st.geminiModels.map((m) => `<option ${st.config.gemini.wideModel === m ? 'selected' : ''}>${m}</option>`).join('')}</select>
       <span class="mut">Rà bảo mật PR:</span><select id="gemReview">${st.geminiModels.map((m) => `<option ${st.config.gemini.reviewModel === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
     <div class="sm mut">Gemini đọc cả repo cho Claude (lệnh wide_read, luôn hỏi trước) và rà bảo mật PR ở Socin Kiểm định (bật trong Socin CI). Dùng khoá trả phí: gói miễn phí Google dùng dữ liệu để cải thiện sản phẩm.</div>
+    ${failoverBox(st)}
     ${claudeBox(st)}
     ${teamBox(st)}
     <div class="sm mut">7 ngày: đám mây ${n(u.cloud)} token · trên máy ${n(u.local)} token · thư ký tiết kiệm ${n(u.saved)} token. Chưa có jcode/Codex thì cài theo hướng dẫn của từng dự án, Socin tự nhận.</div>`;
@@ -657,6 +669,7 @@ function renderRoles(st) {
   const tv = $('teamSave'); if (tv) tv.onclick = () => saveRoles({ team: { verify: $('teamVerify').value.trim(), rounds: Number($('teamRounds').value) } });
   const cs = $('ccModel'); if (cs) cs.onchange = () => saveRoles({ claude: { model: cs.value } });
   const ct = $('ccTest'); if (ct) ct.onclick = async () => { ct.disabled = true; $('ccRes').textContent = 'Đang hỏi thử Claude Code…'; const r = await api('POST', '/api/roles/claude/test', {}).catch((e) => ({ ok: false, error: e.message })); $('ccRes').textContent = r.ok ? `Dùng được (model ${r.model}). Chọn "Claude Code" ở vai Điều phối để dùng gói Claude của anh.` : r.error; ct.disabled = false; };
+  const cr = $('coolReset'); if (cr) cr.onclick = async () => renderRoles(await api('POST', '/api/roles/cool/reset', {}).catch((e) => (alert(e.message), st)));
   $('gemSave').onclick = async () => { const k = $('gemKey').value.trim(); renderRoles(await api('POST', '/api/roles/config', { gemini: { model: $('gemModel').value, wideModel: $('gemWide').value, reviewModel: $('gemReview').value }, ...(k ? { geminiKey: k } : {}) }).catch((e) => (alert(e.message), st))); };
 }
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#modelPop,#modelBtn')) $('modelPop').hidden = true; });
@@ -725,7 +738,7 @@ async function renderPanel() {
   } else if (p === 'context') {
     const c = S.ctx; const w = ws();
     const pj = project(w.projectId);
-    const projectText = pj ? await api('GET', `/api/proj/context?project=${encodeURIComponent(pj.id)}&budget=small`).then((r) => r.text || '').catch(() => '') : '';
+    const projectText = pj ? await api('GET', `/api/proj/context?project=${encodeURIComponent(pj.id)}&budget=local`).then((r) => r.text || '').catch(() => '') : '';
     const txt = c ? K.contextText({ ...c, project: pj, projectText, todos: (current() || {}).todos }) : '';
     body.innerHTML = `<label class="mut sm">Gắn với dự án Studio (hướng dẫn, trí nhớ và đoạn tệp liên quan của dự án đi kèm mỗi lượt)</label><select id="ctxProj"><option value="">Không gắn</option>${S.projects.map((x) => `<option value="${esc(x.id)}" ${x.id === w.projectId ? 'selected' : ''}>${esc(x.icon + ' ' + x.name)}</option>`).join('')}</select>
       <div class="sm mut">Agent nhận kèm mỗi lượt (${txt.length} ký tự):</div><pre class="viewer" style="white-space:pre-wrap">${esc(txt)}</pre>

@@ -428,7 +428,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     const payload = { messages: AI.trimHistory(b.messages || []), tools: AI.pickTools(b.tools || [], b.messages || []), context: withToday(String(b.context || ''), b.tools), ...(b.profile === 'code' ? { profile: 'code' } : {}) };
     const timeout = b.profile === 'code' ? 200000 : 150000;
     const done = (status, d) => {
-      if (status === 200 && d && Array.isArray(d.content)) return { ok: true, content: d.content, provider: d.provider, model: d.model, usage: d.usage };
+      if (status === 200 && d && Array.isArray(d.content)) return { ok: true, content: d.content, provider: d.provider, model: d.model, usage: d.usage, ...(d.switched ? { switched: String(d.switched).slice(0, 200) } : {}) };
       return { ok: false, status, error: (d && (d.message || d.error)) || 'HTTP ' + status, fallback: !!(d && d.fallback) || status === 404 || status === 501 };
     };
     if (onDelta) {
@@ -470,7 +470,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
         const x = await socin('POST', '/api/integration/creator/ai/agent', { messages: AI.trimHistory(messages), tools: AI.pickTools(tools, messages), context: profile === 'code' ? CodeCore.socinContext(String(context)) : withToday(String(context).slice(0, AI.LIMITS.contextChars), tools) }, 150000);
         if (x.status === 200 && x.data && Array.isArray(x.data.content)) return { ok: true, content: x.data.content, engine: 'socin' };
         why = 'AI Socin: ' + ((x.data && (x.data.message || x.data.error)) || 'HTTP ' + x.status);
-        if (!(x.data && x.data.fallback) && x.status !== 404 && x.status !== 501) return { ok: false, error: why };
+        if (!(x.data && x.data.fallback) && x.status !== 404 && x.status !== 501 && x.status !== 429 && x.status < 500) return { ok: false, error: why }; // hết hạn mức/quá tải: về model trên máy
       } catch (e) { why = e.message; }
     } else if (p === 'socin') return { ok: false, noModel: true, error: 'Chưa đăng nhập Socin nên chưa dùng được AI Socin.' };
     if (p !== 'socin') {
@@ -740,8 +740,10 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     } catch (e) { return json(res, [401, 409, 413, 429, 502].includes(e.code) ? e.code : 400, { error: String(e.message || e) }), true; }
   };
   handler.onListen = (port) => { try { wj(F.run, { url: `http://127.0.0.1:${port}/mcp`, pid: process.pid }, 0o600); } catch {} };
-  /** Ngân sách ngữ cảnh dự án: model nhỏ trên máy (chế độ Trên máy, hoặc chưa đăng nhập Socin) thì gọn hơn. */
-  handler.budget = () => (llmCfg().mode === 'local' || !socinLink() ? 'small' : 'large');
+  /** Ngân sách ngữ cảnh dự án cho model trên máy: theo ngữ cảnh thật (hồ sơ máy hoặc chỉnh tay). 16K → gọn, 32K → vừa, 64K+ (Mac Studio) → lớn. */
+  handler.localBudget = () => ProjCore.budgetForCtx(machine().numCtx);
+  /** Chế độ Trên máy, hoặc chưa đăng nhập Socin → ngân sách model trên máy; còn lại AI Socin. */
+  handler.budget = () => (llmCfg().mode === 'local' || !socinLink() ? handler.localBudget() : 'large');
   handler.callTool = callTool; handler.allTools = allTools; handler.setGate = (g) => { gate = g; }; handler.policies = policies; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.ollamaUrl = ollamaUrl; handler.llmMode = () => llmCfg().mode; handler.machine = machine; handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
   return handler;
 };

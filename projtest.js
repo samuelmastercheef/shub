@@ -20,6 +20,16 @@ const until = async (fn, ms = 5000) => { for (let i = 0; i < ms / 50; i++) { con
   ok(big.indexOf('sg-1') < big.indexOf('gạch đầu dòng'), 'trí nhớ ghim đứng trước');
   ok(small.length <= P.LIMITS.budget.small && big.length <= P.LIMITS.budget.large, 'ngữ cảnh nằm trong ngân sách (model nhỏ ≤ ' + P.LIMITS.budget.small + ' ký tự)');
   ok(P.contextParts(big).map((x) => x.name).includes('Trí nhớ dự án'), 'chia phần ngữ cảnh để hiển thị');
+  // máy trạm lớn (ngữ cảnh 64K): hướng dẫn dài, nhiều trí nhớ và nhiều đoạn tệp hơn; máy nhỏ giữ như cũ
+  ok(P.budgetForCtx(16384) === 'small' && P.budgetForCtx(32768) === 'mid' && P.budgetForCtx(65536) === 'big' && P.budgetForCtx(131072) === 'big' && P.budgetForCtx(0) === 'small', 'ngân sách theo ngữ cảnh model trên máy (16K gọn, 32K vừa, 64K+ lớn)');
+  ok(P.LIMITS.budget.small === 2400 && P.LIMITS.budget.large === 3800, 'máy nhỏ và AI Socin giữ ngân sách cũ');
+  const longProj = { ...proj, instructions: 'Quy tắc. '.repeat(400), memory: P.cleanMemory(Array.from({ length: 40 }, (_, i) => ({ text: `Điều cần nhớ số ${i} về dự án VPS khách hàng` }))) };
+  const manyHits = Array.from({ length: 8 }, (_, i) => ({ name: 'tai-lieu.md', cite: `tai-lieu.md §${i + 1}`, text: `Đoạn ${i + 1}: ` + 'nội dung chi tiết về quy trình. '.repeat(60) }));
+  const cSmall = P.contextText({ project: longProj, hits: manyHits, budget: 'small' });
+  const cBig = P.contextText({ project: longProj, hits: manyHits, budget: 'big' });
+  const nHits = (t) => (t.match(/\[tai-lieu\.md §\d+\]/g) || []).length;
+  ok(cBig.length <= P.LIMITS.budget.big && cBig.length > cSmall.length * 3 && nHits(cBig) > nHits(cSmall) && (cBig.match(/Điều cần nhớ/g) || []).length > (cSmall.match(/Điều cần nhớ/g) || []).length, `máy lớn nhận nhiều ngữ cảnh hơn (${cBig.length} so với ${cSmall.length} ký tự, ${nHits(cBig)} so với ${nHits(cSmall)} đoạn tệp)`);
+  ok(P.contextText({ project: longProj, hits: manyHits, budget: 'lạ' }) === P.contextText({ project: longProj, hits: manyHits, budget: 'large' }), 'ngân sách lạ → mặc định large');
   let m = P.applyMemory([], { action: 'add', text: 'Dùng múi giờ Việt Nam' });
   ok(m.changed && m.memory.length === 1, 'trí nhớ: thêm');
   ok(!P.applyMemory(m.memory, { action: 'add', text: 'dùng múi giờ việt nam' }).changed, 'trí nhớ: không ghi trùng');
@@ -53,10 +63,10 @@ const until = async (fn, ms = 5000) => { for (let i = 0; i < ms / 50; i++) { con
   const flow = require('./socinflow')({ WS, json, body, ai, tickMs: 0 });
   // Ollama giả cho embedding: các từ đồng nghĩa (gia hạn / renew / hết hạn) chung một chiều → tìm theo nghĩa khác ngôn ngữ vẫn trúng
   const DIMS = [['gia', 'han', 'renew', 'renewal', 'expire', 'expiry'], ['vps', 'server', 'may', 'chu'], ['singapore', 'sg'], ['khach', 'customer', 'client'], ['trien', 'khai', 'deploy'], ['sao', 'luu', 'backup']];
-  let embedCalls = 0;
+  let embedCalls = 0; let embedDelay = 0;
   const fakeOllama = async (url, o) => {
     if (!/\/api\/embed$/.test(url)) throw new Error('fetch failed');
-    embedCalls++;
+    embedCalls++; if (embedDelay) await new Promise((r) => setTimeout(r, embedDelay));
     const input = JSON.parse(o.body).input;
     const vec = (t) => { const w = P.tokens(t); return DIMS.map((d) => w.filter((x) => d.includes(x)).length + 0.01); };
     return { ok: true, status: 200, json: async () => ({ embeddings: input.map(vec) }) };
@@ -144,6 +154,26 @@ const until = async (fn, ms = 5000) => { for (let i = 0; i < ms / 50; i++) { con
   await call('/api/proj/rag', { projectId: 'p1', semantic: 0.7 });
   const cx = await proj.contextFor('p1', 'khách renew được giảm bao nhiêu?', { budget: 'large' });
   ok(/\[dieu-khoan\.md §\d+ tr\.2\]/.test(cx.text) && /ghi nguồn/.test(cx.text), 'ngữ cảnh có đoạn kèm nhãn nguồn để model trích dẫn');
+  const cxBig = await proj.contextFor('p1', 'khách renew được giảm bao nhiêu?', { budget: 'big' });
+  const cxSmall = await proj.contextFor('p1', 'khách renew được giảm bao nhiêu?', { budget: 'small' });
+  ok(cxBig.hits.length >= cxSmall.hits.length && cxSmall.hits.length <= 3, `máy lớn lấy nhiều đoạn RAG hơn (${cxBig.hits.length} so với ${cxSmall.hits.length})`);
+  // nạp 3 tệp liên tiếp khi job nhúng đầu còn chạy: tệp sau không bị bỏ qua, chế độ vẫn là tìm kiếm lai
+  {
+    const p3 = proj.createProject({ name: 'Nạp nhiều tệp' }); embedDelay = 120;
+    const waitIdle = async () => { for (let i = 0; i < 100; i++) { await new Promise((r) => setTimeout(r, 50)); const st = proj.ragStatus(p3.id); if (!(st.job && st.job.running)) return st; } return proj.ragStatus(p3.id); };
+    proj.addFile(p3.id, 'a.md', '# Gia hạn\nKhách gia hạn VPS ngày 5 hằng tháng.');
+    await new Promise((r) => setTimeout(r, 90)); // job đầu đang gọi Ollama
+    proj.addFile(p3.id, 'b.md', '# Sao lưu\nServer sao lưu mỗi đêm ở Singapore.');
+    proj.ragStatus(p3.id); // khung Dự án hỏi trạng thái giữa chừng (dựng chỉ mục mới khi chưa có vector)
+    proj.addFile(p3.id, 'c.md', '# Triển khai\nTriển khai bản mới vào thứ Bảy.');
+    proj.ragStatus(p3.id);
+    await new Promise((r) => setTimeout(r, 100));
+    const st = await waitIdle(); embedDelay = 0;
+    ok(st.chunks >= 3 && st.embedded === st.chunks && st.mode === 'lai', `nạp 3 tệp liên tiếp: nhúng đủ ${st.embedded}/${st.chunks} đoạn, chế độ ${st.mode}`);
+  }
+  ai.localBudget = () => 'big';
+  const viaHttp = await call('/api/proj/context?project=p1&budget=local&q=' + encodeURIComponent('gia hạn'));
+  ok(viaHttp && typeof viaHttp.text === 'string' && viaHttp.text.length > 0 && viaHttp.hits.length >= cxSmall.hits.length, 'budget=local: máy chủ tự chọn theo ngữ cảnh model trên máy');
   r = await ai.callTool('project_files_search', { q: 'gia hạn hợp đồng' }, { ctx: { projectId: 'p1' } });
   ok(/\[hop-dong\.md §1\]/.test(r.text), 'lệnh tìm trả nguồn trích dẫn');
 

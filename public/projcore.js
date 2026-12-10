@@ -8,9 +8,20 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   const LIMITS = {
     instructions: 4000, memory: 60, memoryText: 400, files: 40, fileBytes: 300000, artifacts: 60, artifactBytes: 400000, versions: 20,
-    budget: { large: 3800, small: 2400 }, // ký tự ngữ cảnh dự án gửi kèm mỗi lượt (model lớn / model nhỏ trên máy)
+    budget: { large: 3800, small: 2400, mid: 6000, big: 12000 }, // ký tự ngữ cảnh dự án gửi kèm mỗi lượt (AI Socin / model nhỏ trên máy / máy vừa ngữ cảnh 32K / máy trạm lớn ngữ cảnh 64K+)
     threads: 80, threadMessages: 300, schedules: 40,
   };
+  /** Mức chi tiết theo ngân sách: độ dài hướng dẫn, trí nhớ, số tệp/artifact liệt kê, độ dài mỗi đoạn tệp, số đoạn RAG. */
+  const TIERS = {
+    small: { instr: 1000, mem: 700, files: 8, arts: 6, hit: 600, hits: 3 },
+    large: { instr: 1800, mem: 1100, files: 15, arts: 12, hit: 900, hits: 0 }, // hits 0 = theo cài đặt RAG (mặc định 4)
+    mid: { instr: 2500, mem: 1600, files: 20, arts: 15, hit: 1200, hits: 6 },
+    big: { instr: 4000, mem: 3000, files: 40, arts: 25, hit: 1800, hits: 8 },
+  };
+  const BUDGETS = Object.keys(TIERS);
+  /** Ngân sách cho model trên máy theo ngữ cảnh thật (hồ sơ máy hoặc chỉnh tay): 64K+ → big, 32K → mid, còn lại small. */
+  const budgetForCtx = (numCtx) => { const n = Number(numCtx) || 0; return n >= 65536 ? 'big' : n >= 32768 ? 'mid' : 'small'; };
+  const cleanBudget = (b) => (BUDGETS.includes(b) ? b : 'large');
   const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const str = (v, n) => (typeof v === 'string' ? v : '').slice(0, n);
   const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
@@ -127,28 +138,28 @@
   /** o: { project, hits:[{name,text}], budget:'large'|'small', threads:[{title,status}] } → chữ ngữ cảnh dự án trong ngân sách. */
   function contextText(o) {
     const p = o.project; if (!p) return '';
-    const max = typeof o.budget === 'number' ? o.budget : LIMITS.budget[o.budget === 'small' ? 'small' : 'large'];
-    const small = max <= LIMITS.budget.small;
+    const max = typeof o.budget === 'number' ? o.budget : LIMITS.budget[cleanBudget(o.budget)];
+    const T = typeof o.budget === 'number' ? (max <= LIMITS.budget.small ? TIERS.small : TIERS.large) : TIERS[cleanBudget(o.budget)];
     const sec = [];
     sec.push(`Dự án đang mở: ${p.icon || ''} ${p.name}${p.description ? ' · ' + p.description : ''}`.trim());
-    if (p.instructions) sec.push(`Hướng dẫn của dự án (luôn theo):\n${p.instructions.slice(0, small ? 1000 : 1800)}`);
+    if (p.instructions) sec.push(`Hướng dẫn của dự án (luôn theo):\n${p.instructions.slice(0, T.instr)}`);
     const mem = [...(p.memory || [])].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.at - a.at);
     if (mem.length) {
-      let room = small ? 700 : 1100; const lines = [];
+      let room = T.mem; const lines = [];
       for (const m of mem) { const l = `- ${m.text}`; if (l.length > room) break; lines.push(l); room -= l.length + 1; }
       if (lines.length) sec.push(`Trí nhớ dự án (điều đã biết, dùng lại; sai thì sửa bằng lệnh project_memory):\n${lines.join('\n')}${lines.length < mem.length ? `\n(… còn ${mem.length - lines.length} mục)` : ''}`);
     }
     let text = sec.join('\n\n');
     const tail = [];
     const files = p.files || [], arts = p.artifacts || [];
-    if (files.length) tail.push(`Tệp của dự án (${files.length}): ${files.slice(0, small ? 8 : 15).map((f) => f.name).join(', ')}${files.length > (small ? 8 : 15) ? '…' : ''}. Tra nội dung bằng lệnh project_files_search.`);
-    if (arts.length) tail.push(`Artifacts (${arts.length}): ${arts.slice(0, small ? 6 : 12).map((a) => `${a.title} [${a.id} v${a.version}]`).join(', ')}. Sửa bằng artifact_update, xem bằng artifact_read.`);
+    if (files.length) tail.push(`Tệp của dự án (${files.length}): ${files.slice(0, T.files).map((f) => f.name).join(', ')}${files.length > T.files ? '…' : ''}. Tra nội dung bằng lệnh project_files_search.`);
+    if (arts.length) tail.push(`Artifacts (${arts.length}): ${arts.slice(0, T.arts).map((a) => `${a.title} [${a.id} v${a.version}]`).join(', ')}. Sửa bằng artifact_update, xem bằng artifact_read.`);
     if (o.threads && o.threads.length) tail.push(`Luồng đang mở: ${o.threads.slice(0, 6).map((t) => `${t.title} [${t.id}] (${THREAD_STATUS[t.status] || t.status})`).join('; ')}. Gửi thêm việc cho luồng bằng thread_message.`);
     const tailText = tail.join('\n');
     const hits = o.hits || [];
     if (hits.length) {
       let room = max - text.length - tailText.length - 60; const parts = [];
-      for (const h of hits) { if (room < 200) break; const t = `[${h.cite || h.name}] ${h.text.slice(0, Math.min(room - 30, small ? 600 : 900))}`; parts.push(t); room -= t.length + 2; }
+      for (const h of hits) { if (room < 200) break; const t = `[${h.cite || h.name}] ${h.text.slice(0, Math.min(room - 30, T.hit))}`; parts.push(t); room -= t.length + 2; }
       if (parts.length) text += `\n\nĐoạn liên quan trong tệp dự án (dùng thì ghi nguồn trong ngoặc vuông, ví dụ [${hits[0].cite || hits[0].name}]):\n${parts.join('\n---\n')}`;
     }
     if (tailText) text += '\n\n' + tailText;
@@ -362,5 +373,5 @@
     };
   }
 
-  return { CHUNK_VERSION, chunkTree, pageOf, cosine, hybridSearch, LIMITS, ART_KINDS, THREAD_STATUS, DAYS, norm, rid, tokens, cleanMemory, cleanFileMeta, cleanArtifactMeta, cleanProject, cleanProjects, chunk, buildIndex, search, contextText, contextParts, applyMemory, guessKind, editContent, lineDiff, routeMessage, reportText, cleanThread, cleanWhen, parseCron, nextRun, describeWhen, parseWhen, cleanSchedule };
+  return { CHUNK_VERSION, chunkTree, pageOf, cosine, hybridSearch, LIMITS, TIERS, BUDGETS, budgetForCtx, cleanBudget, ART_KINDS, THREAD_STATUS, DAYS, norm, rid, tokens, cleanMemory, cleanFileMeta, cleanArtifactMeta, cleanProject, cleanProjects, chunk, buildIndex, search, contextText, contextParts, applyMemory, guessKind, editContent, lineDiff, routeMessage, reportText, cleanThread, cleanWhen, parseCron, nextRun, describeWhen, parseWhen, cleanSchedule };
 });
