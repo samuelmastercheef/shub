@@ -60,7 +60,9 @@ module.exports = function socinTerminal({ WS, json, body, ai, shell: shellOpt })
   const saved = rj();
   const sessions = new Map(); // id → { id, name, cwd, entries: [], proc, entry, ver }
   const okDir = (d) => { try { return !!d && fs.statSync(d).isDirectory(); } catch { return false; } };
-  function mk(id, name, cwd) { const s = { id, name, cwd: okDir(cwd) ? cwd : HOME, entries: [], proc: null, entry: null, ver: 0 }; sessions.set(id, s); return s; }
+  // Đường dẫn thật (macOS: /var → /private/var, /tmp → /private/tmp) để thư mục lưu khớp với $PWD của shell.
+  const real = (d) => { try { return fs.realpathSync(d); } catch { return d; } };
+  function mk(id, name, cwd) { const s = { id, name, cwd: real(okDir(cwd) ? cwd : HOME), entries: [], proc: null, entry: null, ver: 0 }; sessions.set(id, s); return s; }
   for (const x of (Array.isArray(saved.sessions) ? saved.sessions : []).slice(0, MAX_SESSIONS)) if (x && /^[a-z0-9-]{1,24}$/.test(String(x.id || ''))) mk(x.id, String(x.name || 'Phiên').slice(0, 40), x.cwd);
   if (!sessions.has('main')) mk('main', 'Chính', HOME);
   let quick = Array.isArray(saved.quick) ? cleanQuick(saved.quick) : DEFAULT_QUICK.map((q) => ({ ...q }));
@@ -79,7 +81,7 @@ module.exports = function socinTerminal({ WS, json, body, ai, shell: shellOpt })
     if (/[;&|`$<>]/.test(a)) return null; // có ký tự shell → để shell xử lý
     if (a === '-') return null;
     const dest = path.resolve(s.cwd, expand(a));
-    return okDir(dest) ? { cwd: dest } : { error: `cd: không có thư mục ${a}` };
+    return okDir(dest) ? { cwd: real(dest) } : { error: `cd: không có thư mục ${a}` };
   }
 
   /** Chạy lệnh trong phiên. Trả entry; done là Promise xong lệnh. */
@@ -110,7 +112,7 @@ module.exports = function socinTerminal({ WS, json, body, ai, shell: shellOpt })
       const fin = (code, err) => {
         if (!e.running) return; if (timer) clearTimeout(timer);
         const t = takeCwd(crFold(stripAnsi(raw)) + (err ? '\n' + err : ''));
-        if (t.cwd && okDir(t.cwd) && t.cwd !== s.cwd) { s.cwd = t.cwd; save(); }
+        if (t.cwd && okDir(t.cwd) && real(t.cwd) !== s.cwd) { s.cwd = real(t.cwd); save(); }
         Object.assign(e, { out: capOut(t.out.replace(/\n$/, '')), code: code ?? 1, ms: Date.now() - t0, running: false });
         if (s.proc === p) { s.proc = null; s.entry = null; }
         s.ver++; resolve(e);
@@ -132,7 +134,7 @@ module.exports = function socinTerminal({ WS, json, body, ai, shell: shellOpt })
       inputSchema: obj({ command: { type: 'string', description: 'lệnh shell' }, cwd: { type: 'string', description: 'thư mục chạy (đường dẫn tuyệt đối hoặc ~/...), bỏ trống = thư mục hiện tại của phiên Socin AI' }, timeout: { type: 'number', description: 'giây, mặc định 60, tối đa 600' } }, ['command']),
       async run({ command, cwd, timeout }) {
         const s = aiSess();
-        if (cwd) { const d = path.resolve(s.cwd, expand(cwd)); if (!okDir(d)) return { text: `Không có thư mục ${cwd}`, isError: true }; s.cwd = d; }
+        if (cwd) { const d = path.resolve(s.cwd, expand(cwd)); if (!okDir(d)) return { text: `Không có thư mục ${cwd}`, isError: true }; s.cwd = real(d); }
         if (/(^|[\s;&|(])sudo\s/.test(String(command || ''))) return { text: 'Không chạy sudo từ AI (cần mật khẩu). Nhờ người dùng tự chạy ở S Terminal.', isError: true };
         const t = Math.min(600, Math.max(5, Number(timeout) || 60));
         const { done } = run(s, command, { by: 'ai', timeoutSec: t, stdin: false });
@@ -172,7 +174,7 @@ module.exports = function socinTerminal({ WS, json, body, ai, shell: shellOpt })
       }
       if (r === 'stop') { const s = sess(b.id); if (s.proc) s.proc.stop('người dùng bấm Dừng'); return json(res, 200, { ok: true }), true; }
       if (r === 'clear') { const s = sess(b.id); s.entries = s.entries.filter((e) => e.running); s.ver++; return json(res, 200, { ok: true }), true; }
-      if (r === 'cd') { const s = sess(b.id); if (s.proc) bad('Phiên đang chạy lệnh.', 409); const d = path.resolve(s.cwd, expand(b.dir)); if (!okDir(d)) bad('Không có thư mục ' + b.dir); s.cwd = d; s.ver++; save(); return json(res, 200, pubSess(s)), true; }
+      if (r === 'cd') { const s = sess(b.id); if (s.proc) bad('Phiên đang chạy lệnh.', 409); const d = path.resolve(s.cwd, expand(b.dir)); if (!okDir(d)) bad('Không có thư mục ' + b.dir); s.cwd = real(d); s.ver++; save(); return json(res, 200, pubSess(s)), true; }
       if (r === 'new') {
         if (sessions.size >= MAX_SESSIONS) bad(`Tối đa ${MAX_SESSIONS} phiên.`);
         const from = sessions.get(String(b.from || '')); let id; do id = 't' + Math.random().toString(36).slice(2, 8); while (sessions.has(id));
