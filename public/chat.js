@@ -35,7 +35,7 @@ function putChat(c) { S.chats = [c, ...S.chats.filter((x) => x.id !== c.id)]; pe
 const saveProjects = () => api('POST', '/api/ai/projects', { projects: S.projects }).then((r) => { S.projects = r.projects; }).catch(() => {});
 const refreshProjects = async () => { try { S.projects = (await api('GET', '/api/ai/projects')).projects || []; } catch {} return S.projects; };
 const threadOf = (id) => S.threads.find((t) => t.id === id) || null;
-const budget = () => (!S.account.linked || (S.llm && S.llm.config.mode === 'local') ? 'small' : 'large');
+const budget = () => (!S.account.linked || (S.llm && S.llm.config.mode === 'local') ? PC.budgetForCtx(S.llm && S.llm.machine && S.llm.machine.numCtx) : 'large');
 
 // ---------- markdown gọn, an toàn ----------
 // Nhớ kết quả: vẽ lại cuộc trò chuyện không phải dựng lại markdown của những tin cũ.
@@ -530,7 +530,7 @@ async function showContext() {
       <li>Gửi kèm mỗi lượt<span>${ctx.length.toLocaleString('vi-VN')} / ${A.LIMITS.contextChars.toLocaleString('vi-VN')} ký tự</span></li>
     </ul>
     <div class="bar"><i style="width:${pct}%"></i></div>
-    <details><summary>Xem đúng văn bản trợ lý nhận (${budget() === 'small' ? 'bản gọn cho model trên máy' : 'bản đầy đủ'})</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--soft);border-radius:8px;padding:8px;max-height:46vh;overflow:auto;margin:8px 0 0">${esc(ctx)}</pre></details>
+    <details><summary>Xem đúng văn bản trợ lý nhận (${{ small: 'bản gọn cho model trên máy', mid: 'bản vừa cho model trên máy ngữ cảnh 32K', big: 'bản lớn cho máy trạm ngữ cảnh 64K+' }[budget()] || 'bản đầy đủ'}, tối đa ${PC.LIMITS.budget[budget()]} ký tự ngữ cảnh dự án)</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--soft);border-radius:8px;padding:8px;max-height:46vh;overflow:auto;margin:8px 0 0">${esc(ctx)}</pre></details>
     <button class="ghost sm" id="ctxEdit">${p0 ? 'Sửa hướng dẫn, trí nhớ, tệp của dự án' : 'Mở Dự án'}</button>
     ${c && c.messages.length ? `<p class="lbl" style="margin-top:14px">Hội thoại</p><ul class="ctxsum"><li>Tin nhắn<span>${c.messages.length}</span></li><li>Đã nén<span>${c.compact ? `${c.compact.cut} tin cũ → tóm tắt` : 'chưa'}</span></li>${(c.grants || []).length ? `<li>Cho phép trong cuộc này<span>${c.grants.map(esc).join(', ')} <a href="#" id="ctxGrants">bỏ</a></span></li>` : ''}</ul>
     <p class="mut" style="font-size:12.5px;margin:4px 0 8px">Hội thoại dài sẽ tự nén: phần cũ được tóm tắt để model đọc nhanh và đỡ token, màn hình vẫn giữ đủ.</p>
