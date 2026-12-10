@@ -58,7 +58,7 @@ const fileCard = (m, extra = '') => `<div class="fcard ${m.reverted ? 'reverted'
 const todoHtml = (todos, head) => `<ul class="todos">${head ? `<li class="hd">${esc(head)}</li>` : ''}${todos.map((t) => `<li class="${t.status}"><span class="c">${t.status === 'done' ? '☑' : t.status === 'doing' ? '▶' : '☐'}</span><span>${esc(t.content)}</span></li>`).join('')}</ul>`;
 
 // ---------- tải ----------
-async function loadWorkspaces() { try { const r = await api('GET', '/api/code/workspaces'); S.workspaces = r.workspaces || []; S.suggest = r.suggestions || []; } catch { S.workspaces = []; } if (S.wsId && !ws()) S.wsId = ''; }
+async function loadWorkspaces() { try { const r = await api('GET', '/api/code/workspaces'); S.workspaces = r.workspaces || []; S.suggest = r.suggestions || []; S.root = r.root || ''; } catch { S.workspaces = []; } if (S.wsId && !ws()) S.wsId = ''; }
 async function loadTools() { try { S.tools = (await api('GET', '/api/code/tools')).tools || []; } catch { S.tools = []; } }
 async function loadAccount() { try { S.account = await api('GET', '/api/ai/account'); } catch { S.account = { linked: false }; } renderAcct(); }
 async function refreshLlm() { try { S.llm = await api('GET', '/api/ai/llm'); } catch { S.llm = null; } renderModelBtn(); return S.llm; }
@@ -743,30 +743,42 @@ function renderPickView() {
   const sug = S.suggest || [];
   $('v-pick').innerHTML = `<div class="pick"><h2>Mở một thư mục dự án để bắt đầu</h2>
     <p class="mut">Socin Code làm việc như một lập trình viên ngồi cạnh bạn: đọc mã, sửa file, chạy test, dùng git. Mọi thao tác chỉ trong thư mục bạn chọn, sửa và chạy lệnh đều hỏi trước.</p>
-    <div class="row"><button class="cta" id="pvPick">Chọn thư mục…</button><button class="ghost" id="pvClone">Clone repo GitHub…</button></div>
+    <div class="row"><button class="cta" id="pvNew">Tạo dự án mới…</button><button class="ghost" id="pvPick">Chọn thư mục có sẵn…</button><button class="ghost" id="pvClone">Clone repo GitHub…</button></div>
+    <p class="sm mut">Dự án mới và repo clone được tạo tự động trong <span class="mono">${esc(S.root || '~/SocinProjects')}</span> (đổi ở hộp chọn thư mục).</p>
     ${S.workspaces.length ? `<h2 class="mut" style="font-size:13px">Đã mở trước đây</h2><div class="cards">${S.workspaces.map((w) => `<div class="pcard" data-w="${esc(w.id)}" style="cursor:pointer"><div class="hd"><span class="ic">📂</span><b>${esc(w.name)}</b></div><p class="mono" style="font-size:11.5px;word-break:break-all">${esc(w.path)}</p>${w.exists === false ? '<span class="tag warn">Không còn trên máy</span>' : ''}</div>`).join('')}</div>` : ''}
     ${sug.length ? `<h2 class="mut" style="font-size:13px">Gợi ý trên máy này</h2><div class="cards">${sug.slice(0, 9).map((s) => `<div class="pcard" data-s="${esc(s.path)}" style="cursor:pointer"><b>${esc(s.path.split(/[\\/]/).pop())}</b><p class="mono" style="font-size:11.5px;word-break:break-all">${esc(s.path)}</p><span class="tag">${esc(s.why)}</span></div>`).join('')}</div>` : ''}</div>`;
   $('pvPick').onclick = () => openPicker();
   $('pvClone').onclick = () => openPicker(true);
+  $('pvNew').onclick = () => openPicker('new');
   $('v-pick').querySelectorAll('[data-w]').forEach((el) => { el.onclick = () => useWs(el.dataset.w); });
   $('v-pick').querySelectorAll('[data-s]').forEach((el) => { el.onclick = () => addWs(el.dataset.s); });
 }
 async function useWs(id) { S.wsId = id; store.set('scode.ws', id); S.currentId = (S.sessions.find((c) => c.workspaceId === id) || {}).id || null; S.engine = null; renderAll(); await Promise.all([loadContext(), loadChanges()]); renderAll(); if (S.panel) openPanel(S.panel); }
-async function addWs(p) { try { const r = await api('POST', '/api/code/workspaces', { path: p }); if (r.error) throw new Error(r.error); await loadWorkspaces(); $('pickDlg').close(); await useWs(r.workspace.id); } catch (e) { $('pkErr').textContent = e.message; if (!$('pickDlg').open) alert(e.message); } }
+async function addWs(p, opts) {
+  try {
+    let r = await api('POST', '/api/code/workspaces', { path: p, ...(opts || {}) });
+    if (r.error && /^Không thấy thư mục/.test(r.error) && confirm(r.error + '\n\nTạo thư mục này luôn?')) r = await api('POST', '/api/code/workspaces', { path: p, create: true, git: true });
+    if (r.error) throw new Error(r.error);
+    await loadWorkspaces(); if ($('pickDlg').open) $('pickDlg').close(); await useWs(r.workspace.id);
+  } catch (e) { $('pkErr').textContent = e.message; if (!$('pickDlg').open) alert(e.message); }
+}
+function showRoot() { $('pkRoot').textContent = S.root || ''; const where = $('pkNewWhere').value === 'here' ? pkPath : S.root; const n = $('pkNewName').value.trim(); $('pkNewAt').textContent = n ? '→ ' + String(where || '').replace(/[\\/]$/, '') + '/' + n : ''; }
+async function setRoot(v) { const r = await api('POST', '/api/code/root', { root: v }); if (r.error) { $('pkErr').textContent = r.error; return; } S.root = r.root; showRoot(); }
 let pkPath = '';
 async function browseTo(p) {
   try {
     const r = await api('GET', '/api/code/browse?path=' + encodeURIComponent(p || ''));
-    pkPath = r.path; $('pkPath').value = r.path; $('pkErr').textContent = '';
+    pkPath = r.path; $('pkPath').value = r.path; $('pkErr').textContent = ''; showRoot();
     $('pkList').innerHTML = `<div class="cur">${esc(r.path)}${r.isRepo ? ' · repo git' : ''}</div>${r.parent ? `<div class="it" data-d="${esc(r.parent)}">⬆︎ ..</div>` : ''}${r.dirs.map((d) => `<div class="it" data-d="${esc(r.path.replace(/[\\/]$/, '') + '/' + d)}">📁 ${esc(d)}</div>`).join('') || '<div class="it mut">Không có thư mục con</div>'}`;
     $('pkList').querySelectorAll('[data-d]').forEach((el) => { el.onclick = () => browseTo(el.dataset.d); });
   } catch (e) { $('pkErr').textContent = e.message; }
 }
 async function openPicker(clone) {
   $('pkErr').textContent = ''; $('pickDlg').showModal();
-  await browseTo(ws() ? ws().path : '~');
-  const d = $('pickDlg').querySelector('details'); d.open = !!clone;
-  if (clone) {
+  await browseTo(clone === 'new' ? (S.root || '~') : ws() ? ws().path : '~');
+  $('pkNewBox').open = clone === 'new'; if (clone === 'new') setTimeout(() => $('pkNewName').focus(), 0);
+  const d = $('pkUrl').closest('details'); d.open = clone === true;
+  if (clone === true) {
     $('pkRepos').textContent = 'Đang tải repo của bạn…';
     const r = await api('GET', '/api/repos').catch(() => ({ repos: [] }));
     $('pkRepos').innerHTML = (r.repos || []).slice(0, 30).map((x) => `<a href="#" data-u="${esc(x.url)}">${esc(x.name)}</a>`).join(' · ') || 'Chưa đọc được repo GitHub (cài token ở S GitHub), dán địa chỉ ở trên.';
@@ -777,6 +789,11 @@ $('pkGo').onclick = () => browseTo($('pkPath').value);
 $('pkPath').onkeydown = (e) => { if (e.key === 'Enter') browseTo($('pkPath').value); };
 $('pkUse').onclick = () => addWs($('pkPath').value || pkPath);
 $('pkCancel').onclick = () => $('pickDlg').close();
+$('pkNewName').oninput = showRoot; $('pkNewWhere').onchange = showRoot;
+$('pkNewName').onkeydown = (e) => { if (e.key === 'Enter') $('pkNew').click(); };
+$('pkNew').onclick = () => { const n = $('pkNewName').value.trim(); if (!n) { $('pkErr').textContent = 'Đặt tên cho dự án mới.'; return; } addWs('', { create: true, name: n, git: $('pkNewGit').checked, parent: $('pkNewWhere').value === 'here' ? pkPath : '' }); };
+$('pkRootHere').onclick = (e) => { e.preventDefault(); setRoot(pkPath); };
+$('pkRootReset').onclick = (e) => { e.preventDefault(); setRoot(''); };
 $('pkClone').onclick = async () => {
   const u = $('pkUrl').value.trim(); if (!u) return;
   $('pkClone').textContent = 'Đang clone…'; $('pkClone').disabled = true;

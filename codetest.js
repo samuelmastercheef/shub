@@ -104,6 +104,16 @@ const req = (p, o, headers = {}) => new Promise((res) => { const rq = http.reque
     ok((await req('/api/code/call', { name: 'git_status', input: {}, ws: w.id }, { Origin: 'https://evil.example' })).s === 403, 'chặn trang web lạ gọi API');
     ok((await new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: '/api/code/call', method: 'POST', headers: { 'content-type': 'text/plain' } }, (r) => res(r.statusCode)); rq.end('{}'); })) === 415, 'POST không phải JSON bị từ chối');
     const bw = (await req('/api/code/browse?path=' + encodeURIComponent(T))).j; ok(bw.dirs.includes('demo'), 'duyệt thư mục để chọn');
+    const ROOT = path.join(T, 'projects');
+    const rt = (await req('/api/code/root', { root: ROOT })).j; ok(rt.root === ROOT && fs.existsSync(ROOT) && /SocinProjects$/.test(rt.defaultRoot), 'đặt thư mục gốc cho dự án mới');
+    const nw = (await req('/api/code/workspaces', { create: true, name: 'shop online', git: true })).j.workspace;
+    ok(nw && nw.path === fs.realpathSync(path.join(ROOT, 'shop online')) && fs.existsSync(path.join(ROOT, 'shop online', '.git')), 'tạo dự án mới: tự tạo thư mục trong thư mục gốc + git init');
+    const nw2 = (await req('/api/code/workspaces', { create: true, name: '../thoat', parent: T })).j.workspace; ok(nw2 && path.dirname(nw2.path) === fs.realpathSync(T) && !fs.existsSync(path.join(path.dirname(T), 'thoat')), 'tạo dự án ở thư mục đang xem, tên không thoát ra ngoài');
+    const miss = path.join(T, 'chua-co', 'app');
+    ok((await req('/api/code/workspaces', { path: miss })).s === 400, 'thư mục chưa có: báo để hỏi tạo');
+    const nw3 = (await req('/api/code/workspaces', { path: miss, create: true })).j.workspace; ok(nw3 && fs.existsSync(miss) && !fs.existsSync(path.join(miss, '.git')), 'tạo thư mục theo đường dẫn gõ tay');
+    ok((await req('/api/code/workspaces', { create: true, name: '' })).s === 400, 'tạo dự án cần tên');
+    const lw = (await req('/api/code/workspaces')).j; ok(lw.root === ROOT && lw.suggestions.some((x) => x.why === 'thư mục dự án Socin'), 'danh sách: có thư mục gốc + gợi ý dự án Socin');
     const page = await new Promise((res) => http.get(`http://127.0.0.1:${P}/code.html`, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res(d)); }));
     ok(/codecore\.js/.test(page) && /Socin Code/.test(page), 'trang /code.html');
   } finally { srv.kill(); }

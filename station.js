@@ -49,7 +49,19 @@ function compact(messages) {
   return list.map((m, i) => (m.role === 'user' && i !== last ? { ...m, content: m.content.map((b) => (b.type === 'image' ? { type: 'text', text: '[ảnh]' } : b)) } : m));
 }
 
-module.exports = function station({ WS, cfg, json, body, ai, code, fetchImpl, autoStart = true, reconnectMs = 1000 }) {
+module.exports = function station({ WS, cfg, json, body, ai, code, proj, fetchImpl, autoStart = true, reconnectMs = 1000 }) {
+  // Artifact (hình SVG, tài liệu, trang HTML...) tạo/sửa trong lúc chat từ máy khác: gửi bản mới nhất về khung chat của máy đó
+  // (trang máy trạm không có khung bên). Tối đa 200 KB; lớn hơn thì chỉ báo tên để mở trên máy trạm.
+  const ART_MAX = 200 * 1024;
+  function artifactEvent(m) {
+    try {
+      const a = proj && proj.readArt ? proj.readArt(m.projectId, m.id) : null;
+      const v = a && a.versions && a.versions[a.versions.length - 1];
+      const content = v ? String(v.content || '') : '';
+      const big = Buffer.byteLength(content) > ART_MAX;
+      return { id: String(m.id || ''), title: String(m.title || 'Artifact'), kind: String(m.kind || 'text'), version: Number(m.version) || (v && v.v) || 1, content: big ? '' : content, big };
+    } catch { return null; }
+  }
   const DIR = path.join(WS, 'socin-studio');
   const F = { conf: path.join(DIR, 'station.json'), sessions: path.join(DIR, 'station-sessions.json'), creator: path.join(WS, 'creator', 'settings.json') };
   const rj = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
@@ -180,8 +192,9 @@ module.exports = function station({ WS, cfg, json, body, ai, code, fetchImpl, au
           }
         }
         emit({ t: 'state', sid, state: 'running', step: def.title || name });
-        const r = await ai.callTool(name, input, { confirmed, mode, via: 'chat' });
+        const r = await ai.callTool(name, input, { confirmed, mode, via: 'chat', ctx: { remote: true } });
         emit({ t: 'tool', sid, name, title: def.title || name, ok: !r.isError, summary: summarize(r) });
+        if (!r.isError && r.artifact) { const ev = artifactEvent(r.artifact); if (ev) emit({ t: 'artifact', sid, ...ev }); }
         return r;
       },
     };

@@ -30,10 +30,36 @@ module.exports = function socinCode({ WS, json, body }) {
   const RG = has('rg');
 
   // ---------- thư mục dự án ----------
-  const workspaces = () => (rj(F.ws, {}).workspaces || []).filter((w) => w && typeof w.id === 'string' && typeof w.path === 'string');
-  const saveWs = (list) => wj(F.ws, { workspaces: list.slice(0, 50) });
-  const wsById = (id) => workspaces().find((w) => w.id === id) || bad('Chưa chọn thư mục dự án (hoặc thư mục đã bị gỡ).', 404);
   const expand = (p) => String(p || '').trim().replace(/^~(?=$|[\/\\])/, os.homedir());
+  const workspaces = () => (rj(F.ws, {}).workspaces || []).filter((w) => w && typeof w.id === 'string' && typeof w.path === 'string');
+  const saveWs = (list) => wj(F.ws, { ...rj(F.ws, {}), workspaces: list.slice(0, 50) });
+  // Chỗ mặc định để tạo dự án mới / clone repo (đổi được ở hộp chọn thư mục).
+  const DEF_ROOT = path.join(os.homedir(), 'SocinProjects');
+  const projRoot = () => { const r = rj(F.ws, {}).root; return typeof r === 'string' && r ? r : DEF_ROOT; };
+  function setRoot(p) {
+    const v = String(p || '').trim();
+    if (!v) { const o = rj(F.ws, {}); delete o.root; wj(F.ws, o); return DEF_ROOT; }
+    const abs = path.resolve(expand(v));
+    if (abs === path.parse(abs).root) bad('Không đặt thư mục gốc là cả ổ đĩa.');
+    fs.mkdirSync(abs, { recursive: true });
+    wj(F.ws, { ...rj(F.ws, {}), root: abs }); return abs;
+  }
+  /** Tạo thư mục dự án mới (trong `parent` hoặc thư mục gốc), tuỳ chọn git init, rồi mở luôn. */
+  function createWorkspace({ name, parent, path: full, git } = {}) {
+    let dest;
+    if (full) dest = path.resolve(expand(full));
+    else {
+      const n = String(name || '').trim().replace(/[\\/:*?"<>|\x00-\x1f]/g, '-').replace(/^\.+/, '').slice(0, 80);
+      if (!n) bad('Đặt tên cho dự án mới.');
+      dest = path.join(path.resolve(expand(parent || projRoot())), n);
+    }
+    if (dest === path.parse(dest).root || dest === os.homedir()) bad('Chọn một thư mục dự án cụ thể, không chọn cả ổ đĩa hay cả thư mục nhà.');
+    if (fs.existsSync(dest) && !fs.statSync(dest).isDirectory()) bad('Đã có một file trùng tên: ' + dest);
+    fs.mkdirSync(dest, { recursive: true });
+    if (git && !fs.existsSync(path.join(dest, '.git'))) spawnSync('git', ['init', '-q'], { cwd: dest, env: ENV });
+    return addWorkspace(dest, name);
+  }
+  const wsById = (id) => workspaces().find((w) => w.id === id) || bad('Chưa chọn thư mục dự án (hoặc thư mục đã bị gỡ).', 404);
   function addWorkspace(p, name) {
     const abs = path.resolve(expand(p));
     let real; try { real = fs.realpathSync(abs); } catch { bad('Không thấy thư mục: ' + abs); }
@@ -352,7 +378,7 @@ module.exports = function socinCode({ WS, json, body }) {
   function suggestions() {
     const out = [];
     const push = (p, why) => { try { if (fs.existsSync(p) && fs.statSync(p).isDirectory()) out.push({ path: p, why }); } catch {} };
-    for (const base of [F.clones, path.join(WS, 'repos')]) { try { for (const d of fs.readdirSync(base)) push(path.join(base, d), base === F.clones ? 'đã clone' : 'S Test Hub'); } catch {} }
+    for (const base of [projRoot(), F.clones, path.join(WS, 'repos')]) { try { for (const d of fs.readdirSync(base)) push(path.join(base, d), base === projRoot() ? 'thư mục dự án Socin' : base === F.clones ? 'đã clone' : 'S Test Hub'); } catch {} }
     for (const d of ['Projects', 'Code', 'code', 'Developer', 'dev', 'src', 'GitHub', 'Downloads/ClaudeCode']) push(path.join(os.homedir(), d), 'thư mục hay dùng');
     return out.slice(0, 30);
   }
@@ -360,9 +386,11 @@ module.exports = function socinCode({ WS, json, body }) {
     const u = String(url || '').trim();
     if (!/^(https:\/\/[\w.-]+\/[\w.\/-]+?|git@[\w.-]+:[\w.\/-]+?)(\.git)?$/.test(u)) bad('Địa chỉ repo không hợp lệ (https://github.com/owner/repo).');
     const name = u.replace(/\.git$/, '').split(/[\/:]/).pop().replace(/[^\w.-]/g, '_');
-    const dest = path.join(F.clones, name);
+    const old = path.join(F.clones, name);
+    if (fs.existsSync(old)) return Promise.resolve(addWorkspace(old, name));
+    const dest = path.join(projRoot(), name);
     if (fs.existsSync(dest)) return Promise.resolve(addWorkspace(dest, name));
-    fs.mkdirSync(F.clones, { recursive: true });
+    fs.mkdirSync(projRoot(), { recursive: true });
     return new Promise((resolve, reject) => {
       const p = spawn('git', ['clone', '--', u, dest], { env: ENV }); let err = '';
       p.stderr.on('data', (d) => { err = (err + d).slice(-800); });
@@ -382,8 +410,10 @@ module.exports = function socinCode({ WS, json, body }) {
     if (post && !/^application\/json/.test(String(req.headers['content-type'] || ''))) return json(res, 415, { error: 'Cần content-type application/json' }), true;
     try {
       if (r === 'tools') return json(res, 200, { tools: toolDefs(), modes: C.MODES, rg: RG }), true;
-      if (r === 'workspaces' && !post) return json(res, 200, { workspaces: workspaces().map((w) => ({ ...w, exists: fs.existsSync(w.path) })), suggestions: suggestions() }), true;
-      if (r === 'workspaces' && post) { const b = await body(req); return json(res, 200, { workspace: addWorkspace(b.path, b.name) }), true; }
+      if (r === 'workspaces' && !post) return json(res, 200, { workspaces: workspaces().map((w) => ({ ...w, exists: fs.existsSync(w.path) })), suggestions: suggestions(), root: projRoot(), defaultRoot: DEF_ROOT }), true;
+      if (r === 'workspaces' && post) { const b = await body(req); return json(res, 200, { workspace: b.create ? createWorkspace(b) : addWorkspace(b.path, b.name) }), true; }
+      if (r === 'root' && !post) return json(res, 200, { root: projRoot(), defaultRoot: DEF_ROOT }), true;
+      if (r === 'root' && post) { const b = await body(req); return json(res, 200, { root: setRoot(b.root), defaultRoot: DEF_ROOT }), true; }
       if (r === 'workspaces/update' && post) { const b = await body(req); const list = workspaces(); const w = list.find((x) => x.id === b.id) || bad('Không có thư mục này.', 404); if (b.projectId !== undefined) w.projectId = String(b.projectId || '').slice(0, 40); if (typeof b.name === 'string' && b.name.trim()) w.name = b.name.trim().slice(0, 60); if (b.scope !== undefined) w.scope = T.cleanScope(b.scope); saveWs(list); return json(res, 200, { workspace: w }), true; }
       if (r === 'workspaces/remove' && post) { const b = await body(req); saveWs(workspaces().filter((w) => w.id !== b.id)); return json(res, 200, { ok: true }), true; }
       if (r === 'browse') return json(res, 200, browse(q('path'))), true;
@@ -411,7 +441,7 @@ module.exports = function socinCode({ WS, json, body }) {
       return json(res, 404, { error: 'not found' }), true;
     } catch (e) { return json(res, e.code === 413 ? 413 : e.code === 404 ? 404 : 400, { error: String(e.message || e) }), true; }
   };
-  handler.WT = WT; handler.dbQuery = dbQuery; handler.callTool = callTool; handler.workspaces = workspaces; handler.addWorkspace = addWorkspace; handler.preview = preview; handler.undo = undo; handler.context = context; handler.TOOLS = TOOLS;
+  handler.WT = WT; handler.dbQuery = dbQuery; handler.callTool = callTool; handler.workspaces = workspaces; handler.addWorkspace = addWorkspace; handler.createWorkspace = createWorkspace; handler.projRoot = projRoot; handler.preview = preview; handler.undo = undo; handler.context = context; handler.TOOLS = TOOLS;
   handler.setDelegate = (fn, kill, lessons, attempts) => { delegateFn = fn; killDelegate = kill; lessonsFn = lessons || null; cfgAttempts = attempts || null; };
   handler.codeTools = CT;
   return handler;
