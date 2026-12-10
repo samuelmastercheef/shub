@@ -392,7 +392,11 @@ aiHandle.proj = projHandle; aiHandle.projectContext = projHandle.contextFor;
 const threadHandle = require('./socinthreads')({ WS, json, body, ai: aiHandle, proj: projHandle, flow: flowHandle });
 // Nhập dự án từ AI khác (Claude, ChatGPT, Gemini, dán tay)
 const importHandle = require('./socinimport')({ json, ai: aiHandle, proj: projHandle, threads: threadHandle });
+// Lễ tân: model trên máy (đang nạp sẵn) đọc tin đầu vào, phân tích, phân loại rồi chọn AI nhận việc
+const intakeHandle = require('./socinintake')({ WS, json, body, ai: aiHandle });
 const stationHandle = require('./station')({ WS, cfg, json, body, ai: aiHandle, code: codeHandle, proj: projHandle });
+// Máy trạm (chat từ app.socin.org/station): qua lễ tân rồi vai Điều phối (Claude trước), không đi thẳng model trên máy
+stationHandle.setRouting({ roles: rolesHandle, intake: intakeHandle });
 // Tiện ích Socin trên Chrome/Edge (extension/socin-browser): ghép cặp, hỏi model, nhận việc từ chat/Agent/Flow/MCP
 const browserHandle = require('./socinbrowser')({ WS, json, body, ai: aiHandle });
 // Điều khiển ứng dụng máy tính qua agent-desktop (tuỳ chọn, mặc định tắt, mỗi thao tác hỏi người dùng)
@@ -427,6 +431,7 @@ const server = http.createServer(async (req, res) => {
     if (await codeHandle(req, res, u)) return;
     if (await rolesHandle(req, res, u)) return;
     if (await memoryHandle(req, res, u)) return;
+    if (await intakeHandle(req, res, u)) return;
     if (await stationHandle(req, res, u)) return;
     if (await browserHandle(req, res, u)) return;
     if (await desktopHandle(req, res, u)) return;
