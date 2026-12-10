@@ -111,7 +111,8 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
   const embedState = new Map(); // pid → { running, done, total, error }
   function embedLater(pid) { const c = ragCfg(); if (!c.enabled) return; setTimeout(() => embedProject(pid).catch(() => {}), 50); }
   async function embedProject(pid) {
-    const st = embedState.get(pid) || {}; if (st.running) return st;
+    // Job đang chạy (vd nạp nhiều tệp liên tiếp): đánh dấu chạy lại khi xong, không bỏ qua tệp mới.
+    const st = embedState.get(pid) || {}; if (st.running) { st.again = true; return st; }
     const c = ragCfg(); const ix = index(pid); if (!ix) return {};
     const todo = ix.perFile.filter((pf) => { const v = rj(vecPath(pid, pf.fileId), null); return !(v && v.model === c.embedModel && v.sig === pf.sig); });
     const s2 = { running: true, done: 0, total: todo.reduce((a, pf) => a + pf.end - pf.start, 0), error: '' }; embedState.set(pid, s2);
@@ -122,9 +123,12 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
         fs.mkdirSync(path.dirname(vecPath(pid, pf.fileId)), { recursive: true });
         wj(vecPath(pid, pf.fileId), { model: c.embedModel, sig: pf.sig, dims: vecs[0] ? vecs[0].length : 0, at: Date.now(), vecs: vecs.map((v) => Buffer.from(new Float32Array(v).buffer).toString('base64')) });
       }
-      ix.vecLoaded = false;
     } catch (e) { s2.error = /fetch failed|ECONNREFUSED|abort/i.test(String(e.message)) ? 'Chưa chạy Ollama: đang tìm theo từ khoá' : /not found|pull/i.test(String(e.message)) ? `Chưa có model ${c.embedModel}: bấm "Tải model nhúng"` : e.message; }
-    s2.running = false; return s2;
+    // Nạp lại vector cho chỉ mục đang dùng: trong lúc nhúng, thêm tệp đã tạo chỉ mục mới (cache), gán cho bản cũ thì tìm kiếm vẫn ở chế độ từ khoá.
+    ix.vecLoaded = false; const cur = idxCache.get(pid); if (cur) cur.vecLoaded = false;
+    s2.running = false;
+    if (s2.again && !s2.error) return embedProject(pid);
+    return s2;
   }
   /** Tìm kiếm lai: từ khoá (BM25) + ngữ nghĩa (cosine embedding) nếu đã nhúng; trả đoạn cha kèm nguồn trích dẫn. */
   async function search(pid, q, k) {
@@ -177,8 +181,10 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
   /** Ngữ cảnh dự án cho một lượt: hướng dẫn + trí nhớ + đoạn tệp khớp câu hỏi + danh mục tệp/artifact (+ luồng đang mở). */
   async function contextFor(pid, query, o = {}) {
     const p = get(pid); if (!p) return { text: '', parts: [], hits: [] };
-    const hits = query ? await search(pid, query, o.budget === 'small' ? 3 : undefined) : [];
-    const text = P.contextText({ project: p, hits, budget: o.budget || 'large', threads: o.threads });
+    const budget = P.cleanBudget(o.budget); const T = P.TIERS[budget];
+    // Máy lớn lấy nhiều đoạn hơn cài đặt RAG (topK), máy nhỏ ít hơn; contextText vẫn cắt theo ngân sách ký tự.
+    const hits = query ? await search(pid, query, T.hits ? (budget === 'small' ? T.hits : Math.max(T.hits, ragCfg().topK)) : undefined) : [];
+    const text = P.contextText({ project: p, hits, budget, threads: o.threads });
     return { text, parts: P.contextParts(text), hits: hits.map((h) => ({ name: h.name, cite: h.cite, score: h.score, kw: h.kw, sem: h.sem, chars: h.text.length })) };
   }
 
@@ -216,7 +222,7 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
     { name: 'artifact_create', title: 'Tạo artifact', access: 'edit', plugin: 'studio',
       description: 'Tạo một sản phẩm hoàn chỉnh để người dùng xem và dùng lại: tài liệu (markdown), trang HTML (một file, CSS/JS nội tuyến), mã nguồn, dữ liệu JSON, hình SVG, sơ đồ Mermaid (kind mermaid: quy trình, sơ đồ tổ chức, luồng), thành phần React một file (kind react: export default function App, chỉ dùng React, không import thư viện khác). Dùng cho nội dung dài hoặc sẽ sửa tiếp (bài viết, kế hoạch, báo cáo, trang giới thiệu, script); câu trả lời ngắn thì trả lời thường. Người dùng thấy bản xem trước ở khung bên.',
       inputSchema: { type: 'object', properties: { title: { type: 'string' }, content: { type: 'string', description: 'toàn bộ nội dung' }, kind: { type: 'string', enum: Object.keys(P.ART_KINDS) }, lang: { type: 'string', description: 'ngôn ngữ lập trình nếu là mã' }, ...PROJ }, required: ['title', 'content'] },
-      run: wrap(async (a, ctx) => { const pid = pidOf(a, ctx); const m = createArt(pid, { ...a, chatId: ctx.chatId, by: 'ai' }); return { text: `Đã tạo artifact "${m.title}" (id ${m.id}, ${P.ART_KINDS[m.kind]}, v1)${pid ? '' : ' trong cuộc trò chuyện'}. Người dùng đang xem ở khung bên.`, artifact: { projectId: pid || NONE, ...m }, meta: { artifact: { projectId: pid || NONE, ...m } } }; }) },
+      run: wrap(async (a, ctx) => { const pid = pidOf(a, ctx); const m = createArt(pid, { ...a, chatId: ctx.chatId, by: 'ai' }); return { text: `Đã tạo artifact "${m.title}" (id ${m.id}, ${P.ART_KINDS[m.kind]}, v1)${pid ? '' : ' trong cuộc trò chuyện'}. ${ctx.remote ? 'Người dùng đang chat từ máy khác (app.socin.org/station): artifact hiện ngay trong khung chat, không có khung bên.' : 'Người dùng đang xem ở khung bên.'}`, artifact: { projectId: pid || NONE, ...m }, meta: { artifact: { projectId: pid || NONE, ...m } } }; }) },
     { name: 'artifact_update', title: 'Sửa artifact', access: 'edit', plugin: 'studio',
       description: 'Sửa artifact đã có, tạo phiên bản mới. Sửa nhỏ: old (đoạn cũ, đúng một lần) + new. Viết lại: content. Luôn ghi note ngắn nói đã đổi gì.',
       inputSchema: { type: 'object', properties: { id: { type: 'string' }, content: { type: 'string' }, old: { type: 'string' }, new: { type: 'string' }, title: { type: 'string' }, note: { type: 'string' }, ...PROJ }, required: ['id'] },
@@ -237,7 +243,7 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
       const b = post ? await bigBody(req) : {};
       const pid = String(b.projectId || q('project') || '');
       if (r === 'list') return json(res, 200, { projects: all() }), true;
-      if (r === 'context') return json(res, 200, await contextFor(pid, q('q'), { budget: q('budget') === 'small' ? 'small' : 'large' })), true;
+      if (r === 'context') return json(res, 200, await contextFor(pid, q('q'), { budget: q('budget') === 'local' ? (ai.localBudget ? ai.localBudget() : 'small') : P.cleanBudget(q('budget')) })), true;
       if (r === 'search') return json(res, 200, { hits: await search(pid, q('q'), 8) }), true;
       if (r === 'rag' && !post) return json(res, 200, ragStatus(pid)), true;
       if (r === 'rag' && post) { const c = { ...ragCfg(), ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(typeof b.embedModel === 'string' ? { embedModel: b.embedModel.trim() } : {}), ...(typeof b.semantic === 'number' ? { semantic: b.semantic } : {}), ...(b.topK ? { topK: Number(b.topK) } : {}) }; wj(F.rag, c); idxCache.clear(); return json(res, 200, ragStatus(pid)), true; }

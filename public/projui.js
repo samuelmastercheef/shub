@@ -158,7 +158,7 @@ async function openProject(el, id) {
       </div>
       <div class="ctxline"><div class="row"><span>Gửi kèm mỗi lượt</span><span class="flex"></span><span>${ctx.text.length.toLocaleString('vi-VN')} / ${max.toLocaleString('vi-VN')} ký tự</span></div>
         <div class="bar"><i style="width:${Math.min(100, Math.round(ctx.text.length / max * 100))}%"></i></div>
-        <span>${(ctx.parts || []).map((x) => `${esc(x.name)} ${x.chars}`).join(' · ') || 'Chưa có gì'}. Đoạn tệp chọn theo từng câu hỏi; model trên máy nhận bản gọn ${P.LIMITS.budget.small} ký tự.</span></div>
+        <span>${(ctx.parts || []).map((x) => `${esc(x.name)} ${x.chars}`).join(' · ') || 'Chưa có gì'}. Đoạn tệp chọn theo từng câu hỏi (tối đa ${((k) => (H.budget() === 'small' ? P.TIERS.small.hits : Math.max(P.TIERS[H.budget()].hits, k)))(rag && rag.config ? rag.config.topK : 4)} đoạn). Model trên máy nhận theo ngữ cảnh máy: 16K ${P.LIMITS.budget.small}, 32K ${P.LIMITS.budget.mid}, 64K+ ${P.LIMITS.budget.big} ký tự.</span></div>
       <button class="ghost sm danger" id="pjDel">Xoá dự án</button>
     </aside></div></div>`;
   const q = (s) => el.querySelectorAll(s);

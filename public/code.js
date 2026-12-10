@@ -58,7 +58,7 @@ const fileCard = (m, extra = '') => `<div class="fcard ${m.reverted ? 'reverted'
 const todoHtml = (todos, head) => `<ul class="todos">${head ? `<li class="hd">${esc(head)}</li>` : ''}${todos.map((t) => `<li class="${t.status}"><span class="c">${t.status === 'done' ? '☑' : t.status === 'doing' ? '▶' : '☐'}</span><span>${esc(t.content)}</span></li>`).join('')}</ul>`;
 
 // ---------- tải ----------
-async function loadWorkspaces() { try { const r = await api('GET', '/api/code/workspaces'); S.workspaces = r.workspaces || []; S.suggest = r.suggestions || []; } catch { S.workspaces = []; } if (S.wsId && !ws()) S.wsId = ''; }
+async function loadWorkspaces() { try { const r = await api('GET', '/api/code/workspaces'); S.workspaces = r.workspaces || []; S.suggest = r.suggestions || []; S.root = r.root || ''; } catch { S.workspaces = []; } if (S.wsId && !ws()) S.wsId = ''; }
 async function loadTools() { try { S.tools = (await api('GET', '/api/code/tools')).tools || []; } catch { S.tools = []; } }
 async function loadAccount() { try { S.account = await api('GET', '/api/ai/account'); } catch { S.account = { linked: false }; } renderAcct(); }
 async function refreshLlm() { try { S.llm = await api('GET', '/api/ai/llm'); } catch { S.llm = null; } renderModelBtn(); return S.llm; }
@@ -435,8 +435,8 @@ async function send(text) {
     const apiTools = visible.map((d) => ({ name: d.name, description: d.description, input_schema: d.inputSchema }));
     const ctxRaw = await loadContext();
     const p = project((ws() || {}).projectId);
-    // Ngữ cảnh dự án kiểu Claude: hướng dẫn + trí nhớ + đoạn tệp khớp yêu cầu (gọn cho model nhỏ)
-    const projectText = p ? await api('GET', `/api/proj/context?project=${encodeURIComponent(p.id)}&budget=small&q=${encodeURIComponent(q.slice(0, 300))}`).then((r) => r.text || '').catch(() => '') : '';
+    // Ngữ cảnh dự án kiểu Claude: hướng dẫn + trí nhớ + đoạn tệp khớp yêu cầu (máy chủ chọn độ dài theo ngữ cảnh model trên máy: 16K gọn, 64K+ đầy đủ)
+    const projectText = p ? await api('GET', `/api/proj/context?project=${encodeURIComponent(p.id)}&budget=local&q=${encodeURIComponent(q.slice(0, 300))}`).then((r) => r.text || '').catch(() => '') : '';
     // Máy chủ Socin mới có chế độ "code" (lời nhắc lập trình, ngữ cảnh 24k); máy chủ cũ thì nhét luật Socin Code vào 6000 ký tự ngữ cảnh
     const codeProfile = !!(S.account.ai && Array.isArray(S.account.ai.profiles) && S.account.ai.profiles.includes('code'));
     const ctxText = (max) => K.contextText({ ...(ctxRaw || {}), project: p, projectText, todos: (sessOf(sessId) || {}).todos }, max) + (S.mode === 'plan' ? '\nCHẾ ĐỘ KẾ HOẠCH: chỉ đọc mã, cuối cùng trình bày kế hoạch từng bước để người dùng duyệt; chưa sửa file, chưa chạy lệnh.' : '');
@@ -613,6 +613,17 @@ function teamBox(st) {
     <div class="sm mut" id="teamLessonsBox" hidden></div>
     ${m ? `<div class="sm mut">${m.ramGb} GB RAM · ${esc(p.label)} · ngữ cảnh ${Math.round(m.numCtx / 1024)}K.${p.id === 'big' ? ' Thợ + Thư ký cùng nạp (~23 GB + 18 GB) vừa bộ nhớ GPU; tránh model trên 50 GB khi chạy song song (macOS chỉ cho GPU ~75% RAM).' : ''}</div>` : ''}`;
 }
+/** Dự phòng giữa các lõi: lõi vừa lỗi tạm nghỉ (lượt sau dùng lõi kế), nhật ký lần chuyển gần nhất. */
+function failoverBox(st) {
+  const cool = st.cooling || []; const sw = (st.switches || []).slice(0, 5);
+  const name = (e) => esc(((st.engines || {})[e] || {}).label || e || '—');
+  const t = (ms) => new Date(ms).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  if (!cool.length && !sw.length) return '<div class="sm mut">Dự phòng: lõi lỗi (hết hạn mức, khoá sai, quá tải, mất mạng) sẽ tạm nghỉ và tự chuyển sang lõi kế. Chưa có lần chuyển nào.</div>';
+  return `<h4>Dự phòng</h4>
+    ${cool.map((c) => `<div class="sm">⏸ <b>${esc(c.label)}</b> nghỉ còn ${Math.max(1, Math.round(c.secondsLeft / 60))} phút · ${esc(c.why)}</div>`).join('')}
+    ${sw.map((x) => `<div class="sm mut">${t(x.at)} · ${esc((st.roles[x.role] || {}).label || x.role)}: ${name(x.from)} → ${x.to ? name(x.to) : 'dừng'} · ${esc(x.why)}</div>`).join('')}
+    ${cool.length ? '<button class="ghost sm" id="coolReset">Thử lại ngay</button>' : ''}`;
+}
 /** Lõi Claude Code: dùng lệnh claude đã đăng nhập trên máy (gói Pro/Max hoặc khoá API), không qua máy chủ Socin. */
 function claudeBox(st) {
   const c = (st.config.claude || {}); const list = st.claudeModels || ['', 'sonnet', 'opus', 'haiku'];
@@ -634,6 +645,7 @@ function renderRoles(st) {
       <select id="gemModel">${st.geminiModels.map((m) => `<option ${st.config.gemini.model === m ? 'selected' : ''}>${m}</option>`).join('')}</select><button class="ghost sm" id="gemSave">Lưu</button></div>
     <div class="row sm"><input id="dsKey" type="password" placeholder="${st.deepseekKey ? 'Đã có khoá DeepSeek (nhập để đổi)' : 'Khoá DeepSeek (platform.deepseek.com/api_keys)'}" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px">
       <select id="dsModel">${(st.deepseekModels || []).map((m) => `<option ${st.config.deepseek && st.config.deepseek.model === m ? 'selected' : ''}>${m}</option>`).join('')}</select><button class="ghost sm" id="dsSave">Lưu</button></div>
+    ${failoverBox(st)}
     ${claudeBox(st)}
     ${teamBox(st)}
     <div class="sm mut">7 ngày: đám mây ${n(u.cloud)} token · trên máy ${n(u.local)} token · thư ký tiết kiệm ${n(u.saved)} token. Chưa có jcode/Codex thì cài theo hướng dẫn của từng dự án, Socin tự nhận.</div>`;
@@ -655,6 +667,7 @@ function renderRoles(st) {
   const tv = $('teamSave'); if (tv) tv.onclick = () => saveRoles({ team: { verify: $('teamVerify').value.trim(), rounds: Number($('teamRounds').value) } });
   const cs = $('ccModel'); if (cs) cs.onchange = () => saveRoles({ claude: { model: cs.value } });
   const ct = $('ccTest'); if (ct) ct.onclick = async () => { ct.disabled = true; $('ccRes').textContent = 'Đang hỏi thử Claude Code…'; const r = await api('POST', '/api/roles/claude/test', {}).catch((e) => ({ ok: false, error: e.message })); $('ccRes').textContent = r.ok ? `Dùng được (model ${r.model}). Chọn "Claude Code" ở vai Điều phối để dùng gói Claude của anh.` : r.error; ct.disabled = false; };
+  const cr = $('coolReset'); if (cr) cr.onclick = async () => renderRoles(await api('POST', '/api/roles/cool/reset', {}).catch((e) => (alert(e.message), st)));
   $('gemSave').onclick = async () => { const k = $('gemKey').value.trim(); renderRoles(await api('POST', '/api/roles/config', { gemini: { model: $('gemModel').value }, ...(k ? { geminiKey: k } : {}) }).catch((e) => (alert(e.message), st))); };
 }
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#modelPop,#modelBtn')) $('modelPop').hidden = true; });
@@ -723,7 +736,7 @@ async function renderPanel() {
   } else if (p === 'context') {
     const c = S.ctx; const w = ws();
     const pj = project(w.projectId);
-    const projectText = pj ? await api('GET', `/api/proj/context?project=${encodeURIComponent(pj.id)}&budget=small`).then((r) => r.text || '').catch(() => '') : '';
+    const projectText = pj ? await api('GET', `/api/proj/context?project=${encodeURIComponent(pj.id)}&budget=local`).then((r) => r.text || '').catch(() => '') : '';
     const txt = c ? K.contextText({ ...c, project: pj, projectText, todos: (current() || {}).todos }) : '';
     body.innerHTML = `<label class="mut sm">Gắn với dự án Studio (hướng dẫn, trí nhớ và đoạn tệp liên quan của dự án đi kèm mỗi lượt)</label><select id="ctxProj"><option value="">Không gắn</option>${S.projects.map((x) => `<option value="${esc(x.id)}" ${x.id === w.projectId ? 'selected' : ''}>${esc(x.icon + ' ' + x.name)}</option>`).join('')}</select>
       <div class="sm mut">Agent nhận kèm mỗi lượt (${txt.length} ký tự):</div><pre class="viewer" style="white-space:pre-wrap">${esc(txt)}</pre>
@@ -746,30 +759,42 @@ function renderPickView() {
   const sug = S.suggest || [];
   $('v-pick').innerHTML = `<div class="pick"><h2>Mở một thư mục dự án để bắt đầu</h2>
     <p class="mut">Socin Code làm việc như một lập trình viên ngồi cạnh bạn: đọc mã, sửa file, chạy test, dùng git. Mọi thao tác chỉ trong thư mục bạn chọn, sửa và chạy lệnh đều hỏi trước.</p>
-    <div class="row"><button class="cta" id="pvPick">Chọn thư mục…</button><button class="ghost" id="pvClone">Clone repo GitHub…</button></div>
+    <div class="row"><button class="cta" id="pvNew">Tạo dự án mới…</button><button class="ghost" id="pvPick">Chọn thư mục có sẵn…</button><button class="ghost" id="pvClone">Clone repo GitHub…</button></div>
+    <p class="sm mut">Dự án mới và repo clone được tạo tự động trong <span class="mono">${esc(S.root || '~/SocinProjects')}</span> (đổi ở hộp chọn thư mục).</p>
     ${S.workspaces.length ? `<h2 class="mut" style="font-size:13px">Đã mở trước đây</h2><div class="cards">${S.workspaces.map((w) => `<div class="pcard" data-w="${esc(w.id)}" style="cursor:pointer"><div class="hd"><span class="ic">📂</span><b>${esc(w.name)}</b></div><p class="mono" style="font-size:11.5px;word-break:break-all">${esc(w.path)}</p>${w.exists === false ? '<span class="tag warn">Không còn trên máy</span>' : ''}</div>`).join('')}</div>` : ''}
     ${sug.length ? `<h2 class="mut" style="font-size:13px">Gợi ý trên máy này</h2><div class="cards">${sug.slice(0, 9).map((s) => `<div class="pcard" data-s="${esc(s.path)}" style="cursor:pointer"><b>${esc(s.path.split(/[\\/]/).pop())}</b><p class="mono" style="font-size:11.5px;word-break:break-all">${esc(s.path)}</p><span class="tag">${esc(s.why)}</span></div>`).join('')}</div>` : ''}</div>`;
   $('pvPick').onclick = () => openPicker();
   $('pvClone').onclick = () => openPicker(true);
+  $('pvNew').onclick = () => openPicker('new');
   $('v-pick').querySelectorAll('[data-w]').forEach((el) => { el.onclick = () => useWs(el.dataset.w); });
   $('v-pick').querySelectorAll('[data-s]').forEach((el) => { el.onclick = () => addWs(el.dataset.s); });
 }
 async function useWs(id) { S.wsId = id; store.set('scode.ws', id); S.currentId = (S.sessions.find((c) => c.workspaceId === id) || {}).id || null; S.engine = null; renderAll(); await Promise.all([loadContext(), loadChanges()]); renderAll(); if (S.panel) openPanel(S.panel); }
-async function addWs(p) { try { const r = await api('POST', '/api/code/workspaces', { path: p }); if (r.error) throw new Error(r.error); await loadWorkspaces(); $('pickDlg').close(); await useWs(r.workspace.id); } catch (e) { $('pkErr').textContent = e.message; if (!$('pickDlg').open) alert(e.message); } }
+async function addWs(p, opts) {
+  try {
+    let r = await api('POST', '/api/code/workspaces', { path: p, ...(opts || {}) });
+    if (r.error && /^Không thấy thư mục/.test(r.error) && confirm(r.error + '\n\nTạo thư mục này luôn?')) r = await api('POST', '/api/code/workspaces', { path: p, create: true, git: true });
+    if (r.error) throw new Error(r.error);
+    await loadWorkspaces(); if ($('pickDlg').open) $('pickDlg').close(); await useWs(r.workspace.id);
+  } catch (e) { $('pkErr').textContent = e.message; if (!$('pickDlg').open) alert(e.message); }
+}
+function showRoot() { $('pkRoot').textContent = S.root || ''; const where = $('pkNewWhere').value === 'here' ? pkPath : S.root; const n = $('pkNewName').value.trim(); $('pkNewAt').textContent = n ? '→ ' + String(where || '').replace(/[\\/]$/, '') + '/' + n : ''; }
+async function setRoot(v) { const r = await api('POST', '/api/code/root', { root: v }); if (r.error) { $('pkErr').textContent = r.error; return; } S.root = r.root; showRoot(); }
 let pkPath = '';
 async function browseTo(p) {
   try {
     const r = await api('GET', '/api/code/browse?path=' + encodeURIComponent(p || ''));
-    pkPath = r.path; $('pkPath').value = r.path; $('pkErr').textContent = '';
+    pkPath = r.path; $('pkPath').value = r.path; $('pkErr').textContent = ''; showRoot();
     $('pkList').innerHTML = `<div class="cur">${esc(r.path)}${r.isRepo ? ' · repo git' : ''}</div>${r.parent ? `<div class="it" data-d="${esc(r.parent)}">⬆︎ ..</div>` : ''}${r.dirs.map((d) => `<div class="it" data-d="${esc(r.path.replace(/[\\/]$/, '') + '/' + d)}">📁 ${esc(d)}</div>`).join('') || '<div class="it mut">Không có thư mục con</div>'}`;
     $('pkList').querySelectorAll('[data-d]').forEach((el) => { el.onclick = () => browseTo(el.dataset.d); });
   } catch (e) { $('pkErr').textContent = e.message; }
 }
 async function openPicker(clone) {
   $('pkErr').textContent = ''; $('pickDlg').showModal();
-  await browseTo(ws() ? ws().path : '~');
-  const d = $('pickDlg').querySelector('details'); d.open = !!clone;
-  if (clone) {
+  await browseTo(clone === 'new' ? (S.root || '~') : ws() ? ws().path : '~');
+  $('pkNewBox').open = clone === 'new'; if (clone === 'new') setTimeout(() => $('pkNewName').focus(), 0);
+  const d = $('pkUrl').closest('details'); d.open = clone === true;
+  if (clone === true) {
     $('pkRepos').textContent = 'Đang tải repo của bạn…';
     const r = await api('GET', '/api/repos').catch(() => ({ repos: [] }));
     $('pkRepos').innerHTML = (r.repos || []).slice(0, 30).map((x) => `<a href="#" data-u="${esc(x.url)}">${esc(x.name)}</a>`).join(' · ') || 'Chưa đọc được repo GitHub (cài token ở S GitHub), dán địa chỉ ở trên.';
@@ -780,6 +805,11 @@ $('pkGo').onclick = () => browseTo($('pkPath').value);
 $('pkPath').onkeydown = (e) => { if (e.key === 'Enter') browseTo($('pkPath').value); };
 $('pkUse').onclick = () => addWs($('pkPath').value || pkPath);
 $('pkCancel').onclick = () => $('pickDlg').close();
+$('pkNewName').oninput = showRoot; $('pkNewWhere').onchange = showRoot;
+$('pkNewName').onkeydown = (e) => { if (e.key === 'Enter') $('pkNew').click(); };
+$('pkNew').onclick = () => { const n = $('pkNewName').value.trim(); if (!n) { $('pkErr').textContent = 'Đặt tên cho dự án mới.'; return; } addWs('', { create: true, name: n, git: $('pkNewGit').checked, parent: $('pkNewWhere').value === 'here' ? pkPath : '' }); };
+$('pkRootHere').onclick = (e) => { e.preventDefault(); setRoot(pkPath); };
+$('pkRootReset').onclick = (e) => { e.preventDefault(); setRoot(''); };
 $('pkClone').onclick = async () => {
   const u = $('pkUrl').value.trim(); if (!u) return;
   $('pkClone').textContent = 'Đang clone…'; $('pkClone').disabled = true;

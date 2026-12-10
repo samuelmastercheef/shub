@@ -49,7 +49,19 @@ function compact(messages) {
   return list.map((m, i) => (m.role === 'user' && i !== last ? { ...m, content: m.content.map((b) => (b.type === 'image' ? { type: 'text', text: '[ảnh]' } : b)) } : m));
 }
 
-module.exports = function station({ WS, cfg, json, body, ai, code, fetchImpl, autoStart = true, reconnectMs = 1000 }) {
+module.exports = function station({ WS, cfg, json, body, ai, code, proj, fetchImpl, autoStart = true, reconnectMs = 1000 }) {
+  // Artifact (hình SVG, tài liệu, trang HTML...) tạo/sửa trong lúc chat từ máy khác: gửi bản mới nhất về khung chat của máy đó
+  // (trang máy trạm không có khung bên). Tối đa 200 KB; lớn hơn thì chỉ báo tên để mở trên máy trạm.
+  const ART_MAX = 200 * 1024;
+  function artifactEvent(m) {
+    try {
+      const a = proj && proj.readArt ? proj.readArt(m.projectId, m.id) : null;
+      const v = a && a.versions && a.versions[a.versions.length - 1];
+      const content = v ? String(v.content || '') : '';
+      const big = Buffer.byteLength(content) > ART_MAX;
+      return { id: String(m.id || ''), title: String(m.title || 'Artifact'), kind: String(m.kind || 'text'), version: Number(m.version) || (v && v.v) || 1, content: big ? '' : content, big };
+    } catch { return null; }
+  }
   const DIR = path.join(WS, 'socin-studio');
   const F = { conf: path.join(DIR, 'station.json'), sessions: path.join(DIR, 'station-sessions.json'), creator: path.join(WS, 'creator', 'settings.json') };
   const rj = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
@@ -148,11 +160,28 @@ module.exports = function station({ WS, cfg, json, body, ai, code, fetchImpl, au
     }
   }
 
-  /** Model theo lựa chọn ở máy đang chat (auto | socin | local); vòng lặp chạy ở đây. */
-  const modelFor = (pref, tools, context, profile) => async (messages) => {
-    const r = await ai.ask({ messages, tools, context, pref, profile });
+  // Lễ tân + vai Điều phối (gắn từ server.js). Không gắn thì chạy như cũ (ai.ask theo chế độ Model).
+  let routing = null;
+  /** Chế độ thật: máy đang chat chọn socin/local thì theo đó, "auto" thì theo nút Model của máy trạm. */
+  const effMode = (pref) => (pref === 'socin' || pref === 'local' ? pref : (ai.llmMode && ai.llmMode()) || 'auto');
+  /** Model cho một lượt. target: socin = vai Điều phối (Claude trước, mất mạng mới về máy, Socin Code có luật "Claude chỉ thiết kế");
+   *  device = model trên máy; không có = như cũ. Vòng lặp chạy ở đây. */
+  const modelFor = (pref, tools, context, profile, target) => async (messages) => {
+    const lead = routing && routing.roles && effMode(pref) !== 'local' && (target === 'socin' || (!target && profile === 'code'));
+    const r = lead ? await routing.roles.ask({ role: 'lead', messages, tools, context, profile })
+      : await ai.ask({ messages, tools, context, pref: target === 'device' ? 'local' : pref, profile });
     return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: !!r.noModel, error: r.error };
   };
+  /** Lễ tân đọc tin trước: trả { target, note } (note = phiếu gửi kèm ngữ cảnh). Lỗi thì null (chạy như cũ). */
+  async function intakeFor(cmd, text, hasImages) {
+    if (!routing || !routing.intake || !text) return null;
+    try {
+      const mode = effMode(cmd.pref);
+      const x = await routing.intake.classify({ text, hasImages, linked: !!(ai.socinLinked && ai.socinLinked()), deviceReady: true, mode, threads: false });
+      if (!x || !x.on || !x.route || x.route.target === 'none') return null;
+      return { target: x.route.target === 'device' ? 'device' : 'socin', note: x.note, badge: x.badge, reason: x.route.reason, suggest: x.route.suggest };
+    } catch { return null; }
+  }
 
   async function chatPlan(cmd, S, sid, c) {
     const mode = capMode(cmd.mode, c.maxMode);
@@ -161,8 +190,11 @@ module.exports = function station({ WS, cfg, json, body, ai, code, fetchImpl, au
     const project = cmd.project ? (ai.projects() || []).find((p) => p.id === cmd.project) : null;
     const context = [AI.contextText({ now: new Date().toLocaleString('vi-VN'), project }),
       `Bạn đang chạy trên MÁY TRẠM "${c.name || hostname()}". Người dùng${cmd.by ? ' ' + cmd.by : ''} nhắn từ máy khác qua Socin: họ không nhìn thấy màn hình máy trạm, nên nói rõ kết quả bằng chữ. Ứng dụng mở bằng open_app hiện trên màn hình máy trạm.`].join('\n');
+    const it = await intakeFor(cmd, String(cmd.text || ''), Array.isArray(cmd.images) && cmd.images.length > 0);
+    if (it) emit({ t: 'state', sid, state: 'running', step: '🛎 ' + it.badge });
+    const hint = it && it.suggest === 'code' ? '\nViệc code nhiều bước: nếu cần sửa nhiều file trong repo, nói người dùng chuyển sang tab Socin Code ở app.socin.org/station (chọn thư mục dự án trên máy trạm).' : '';
     return {
-      model: modelFor(cmd.pref, apiTools, context),
+      model: modelFor(cmd.pref, apiTools, context + (it && it.note ? '\n\n' + it.note : '') + hint, '', it ? it.target : undefined),
       localCtx: { toolNames: all.map((t) => t.name), apps: [] },
       runTool: async function exec(name, input) {
         const w = AI.unwrapRun(name, input);
@@ -180,8 +212,9 @@ module.exports = function station({ WS, cfg, json, body, ai, code, fetchImpl, au
           }
         }
         emit({ t: 'state', sid, state: 'running', step: def.title || name });
-        const r = await ai.callTool(name, input, { confirmed, mode, via: 'chat' });
+        const r = await ai.callTool(name, input, { confirmed, mode, via: 'chat', ctx: { remote: true } });
         emit({ t: 'tool', sid, name, title: def.title || name, ok: !r.isError, summary: summarize(r) });
+        if (!r.isError && r.artifact) { const ev = artifactEvent(r.artifact); if (ev) emit({ t: 'artifact', sid, ...ev }); }
         return r;
       },
     };
@@ -345,6 +378,7 @@ module.exports = function station({ WS, cfg, json, body, ai, code, fetchImpl, au
     } catch (e) { return json(res, [401, 409, 429, 502].includes(e.code) ? e.code : 400, { error: String(e.message || e) }), true; }
   };
   handler.close = () => { stopped = true; kick(); };
+  handler.setRouting = (r) => { routing = r || null; };
   handler.turn = turn; handler.onCmd = onCmd; handler.loop = loop; handler.state = st; handler.flush = flush;
   return handler;
 };

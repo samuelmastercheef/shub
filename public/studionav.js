@@ -19,6 +19,7 @@ const ICON = {
   agents: svg('<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9.5 13h0M14.5 13h0"/>'),
   schedules: svg('<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>'),
   browser: svg('<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.5 2.5 2.5 13.5 0 16M12 4c-2.5 2.5-2.5 13.5 0 16"/>'),
+  terminal: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>'),
   station: svg('<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/>'),
   apps: svg('<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>'),
   plugins: svg('<path d="M4 19V5M9 19V5M14 19l-2-14M17 5l3 14"/>'),
@@ -39,6 +40,7 @@ const TOOLS = [
   ['agents', 'Agent', 'agents', '/#agents', null],
   ['schedules', 'Định kỳ', 'schedules', '/#schedules', null],
   ['browser', 'Trình duyệt', null, '/browser.html', 'browser'],
+  ['terminal', 'S Terminal', null, '/terminal.html', 'terminal'],
   ['station', 'Máy trạm', null, '/station.html', 'station'],
   ['apps', 'Ứng dụng', null, '/apps.html', null],
 ];
