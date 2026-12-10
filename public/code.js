@@ -11,7 +11,7 @@ const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? 
 
 const S = { sessions: [], currentId: null, workspaces: [], wsId: store.get('scode.ws', ''), projects: [], tools: [], mode: K.cleanMode(store.get('scode.mode', 'ask')), llm: null, account: { linked: false }, busy: false, queue: [], pending: null, phase: null, turn: null, engine: null, panel: null, mentions: [], ctx: null, changes: null, compact: {}, roles: null, offline: false, saved: 0 };
 const MODE_LABEL = { auto: 'Tự động', socin: 'AI Socin', local: 'Trên máy' };
-const ENGINE_NAME = { auto: 'Tự chọn', socin: 'AI Socin (Claude)', device: 'Model trên máy', gemini: 'Gemini', jcode: 'jcode', opencode: 'OpenCode', codex: 'Codex' };
+const ENGINE_NAME = { auto: 'Tự chọn', socin: 'AI Socin (Claude)', claude: 'Claude Code', device: 'Model trên máy', gemini: 'Gemini', jcode: 'jcode', opencode: 'OpenCode', codex: 'Codex' };
 const ws = () => S.workspaces.find((w) => w.id === S.wsId) || null;
 const current = () => S.sessions.find((c) => c.id === S.currentId) || null;
 const project = (id) => S.projects.find((p) => p.id === id) || null;
@@ -103,7 +103,7 @@ function renderHead() {
   const pb = $('planBar');
   if (pb) { pb.hidden = !todos.length || !now || S.busy; if (!pb.hidden) pb.innerHTML = `<span class="pg"><i style="width:${Math.round(doneN / todos.length * 100)}%"></i></span><span>${doneN}/${todos.length}</span><b>${now ? (now.status === 'doing' ? '▶ ' : '') + esc(now.content) : 'Xong cả kế hoạch'}</b><span>Xem</span>`; }
   const e = S.engine; const ai = S.account.ai;
-  $('engine').textContent = (S.offline ? '⚡ Mất mạng · ' : '') + (e === 'socin' ? `AI Socin${ai ? ' · ' + (ai.provider_label || ai.provider) : ''}` : e === 'device' ? `Trên máy · ${S.llm ? S.llm.config.model : ''}` : e === 'gemini' ? 'Gemini' : e === 'rules' ? 'Không có model' : '') + (S.saved ? ` · thư ký gọn ${S.saved.toLocaleString('vi-VN')} token` : '');
+  $('engine').textContent = (S.offline ? '⚡ Mất mạng · ' : '') + (e === 'socin' ? `AI Socin${ai ? ' · ' + (ai.provider_label || ai.provider) : ''}` : e === 'device' ? `Trên máy · ${S.llm ? S.llm.config.model : ''}` : e === 'gemini' ? 'Gemini' : e === 'claude' ? `Claude Code${S.roles && S.roles.config.claude && S.roles.config.claude.model ? ' · ' + S.roles.config.claude.model : ''}` : e === 'rules' ? 'Không có model' : '') + (S.saved ? ` · thư ký gọn ${S.saved.toLocaleString('vi-VN')} token` : '');
   $('engine').title = S.engineWhy || '';
   $('engine').hidden = !e;
 }
@@ -589,7 +589,7 @@ $('modelBtn').onclick = async () => {
   pop.innerHTML = `<h4>Model cho Socin Code</h4><div class="modes">${['auto', 'socin', 'local'].map((m) => `<div class="opt ${l.config.mode === m ? 'on' : ''}" data-m="${m}"><b>${MODE_LABEL[m]}</b><span>${m === 'auto' ? 'AI Socin khi có mạng, mất mạng dùng model trên máy' : m === 'socin' ? 'Chỉ AI Socin (Claude/GPT/Gemini do admin cài)' : 'Chỉ chạy trên máy, mã không rời máy'}</span></div>`).join('')}</div>
     <div class="sm">AI Socin: ${S.account.linked ? (ai && ai.enabled ? `${esc(ai.provider_label || ai.provider)} · ${esc(ai.model)}` : 'doanh nghiệp chưa bật AI') : 'chưa đăng nhập (đăng nhập ở màn Trò chuyện)'}</div>
     <div class="sm">Trên máy: ${l.ready ? `<span class="tag ok">Sẵn sàng</span> ${esc(l.config.model)}` : l.installed ? `chưa có model ${esc(l.config.model)}` : 'chưa cài Ollama'} · <a href="/#model">Cài đặt model</a></div>
-    <div class="sm mut">Lập trình nhiều bước cần model mạnh: nên dùng AI Socin (Claude). Model 4B trên máy hợp với việc nhỏ, đọc và giải thích mã.</div>`;
+    <div class="sm mut">Lập trình nhiều bước cần model mạnh: nên dùng Claude (AI Socin, hoặc Claude Code bằng gói của anh: chọn ở Vai trò model → Điều phối). Model 4B trên máy hợp với việc nhỏ, đọc và giải thích mã.</div>`;
   pop.querySelectorAll('[data-m]').forEach((el) => { el.onclick = async () => { S.llm = await api('POST', '/api/ai/llm/config', { mode: el.dataset.m }); renderModelBtn(); $('modelPop').hidden = true; }; });
   pop.insertAdjacentHTML('beforeend', '<div id="rolesBox" class="roles"><p class="sm mut">Đang đọc vai trò model…</p></div>');
   renderRoles(await api('GET', '/api/roles/status?refresh=1').catch(() => null));
@@ -608,6 +608,13 @@ function teamBox(st) {
       <select id="teamRounds" title="Số lần thợ tự sửa khi test đỏ">${[0, 1, 2, 3, 4, 5].map((k) => `<option value="${k}" ${t.rounds === k ? 'selected' : ''}>tự sửa ${k} lần</option>`).join('')}</select><button class="ghost sm" id="teamSave">Lưu</button></div>
     ${m ? `<div class="sm mut">${m.ramGb} GB RAM · ${esc(p.label)} · ngữ cảnh ${Math.round(m.numCtx / 1024)}K.${p.id === 'big' ? ' Thợ + Thư ký cùng nạp (~23 GB + 18 GB) vừa bộ nhớ GPU; tránh model trên 50 GB khi chạy song song (macOS chỉ cho GPU ~75% RAM).' : ''}</div>` : ''}`;
 }
+/** Lõi Claude Code: dùng lệnh claude đã đăng nhập trên máy (gói Pro/Max hoặc khoá API), không qua máy chủ Socin. */
+function claudeBox(st) {
+  const c = (st.config.claude || {}); const list = st.claudeModels || ['', 'sonnet', 'opus', 'haiku'];
+  return `<div class="row sm"><span style="flex:1">${st.health.claude ? '✓' : '✗'} <b>Claude Code</b> ${st.health.claude ? 'đã cài' : 'chưa cài (cài rồi gõ claude để đăng nhập)'}</span>
+      <select id="ccModel" title="Model Claude Code dùng khi làm Điều phối">${[...new Set([...list, c.model || ''])].map((m) => `<option value="${esc(m)}" ${(c.model || '') === m ? 'selected' : ''}>${m ? esc(m) : 'Model mặc định'}</option>`).join('')}</select>
+      <button class="ghost sm" id="ccTest" ${st.health.claude ? '' : 'disabled'}>Thử</button></div><div class="sm mut" id="ccRes"></div>`;
+}
 function renderRoles(st) {
   const box = $('rolesBox'); if (!box) return;
   if (!st) { box.innerHTML = '<p class="sm mut">Không đọc được vai trò model.</p>'; return; }
@@ -617,9 +624,10 @@ function renderRoles(st) {
   box.innerHTML = `<h4>Vai trò model ${h.online ? '' : '<span class="tag">⚡ Mất mạng</span>'}</h4>
     ${Object.entries(st.roles).map(([id, r]) => `<div class="role"><span class="ri">${r.icon}</span><span class="rt"><b>${esc(r.label)}</b><small>${esc(r.desc)}</small><small>Đang dùng: <b>${esc(st.picks[id].label)}</b>${st.picks[id].reason ? ' · ' + esc(st.picks[id].reason) : ''}</small></span>
       <select data-role="${id}"><option value="auto">Tự chọn</option>${r.engines.map((e) => `<option value="${e}" ${st.config.roles[id] === e ? 'selected' : ''}>${esc(st.engines[e].label)}</option>`).join('')}</select></div>`).join('')}
-    <div class="sm">Lõi: ${['socin', 'device', 'gemini', 'jcode', 'opencode', 'codex'].map((e) => `${dot(h[e])}${esc(ENGINE_NAME[e])}`).join(' · ')}</div>
+    <div class="sm">Lõi: ${['socin', 'claude', 'device', 'gemini', 'jcode', 'opencode', 'codex'].map((e) => `${dot(h[e])}${esc(ENGINE_NAME[e])}`).join(' · ')}</div>
     <div class="row sm"><input id="gemKey" type="password" placeholder="${st.geminiKey ? 'Đã có khoá Gemini (nhập để đổi)' : 'Khoá Gemini (aistudio.google.com/apikey)'}" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px">
       <select id="gemModel">${st.geminiModels.map((m) => `<option ${st.config.gemini.model === m ? 'selected' : ''}>${m}</option>`).join('')}</select><button class="ghost sm" id="gemSave">Lưu</button></div>
+    ${claudeBox(st)}
     ${teamBox(st)}
     <div class="sm mut">7 ngày: đám mây ${n(u.cloud)} token · trên máy ${n(u.local)} token · thư ký tiết kiệm ${n(u.saved)} token. Chưa có jcode/Codex thì cài theo hướng dẫn của từng dự án, Socin tự nhận.</div>`;
   box.querySelectorAll('select[data-role]').forEach((el) => { el.onchange = async () => renderRoles(await api('POST', '/api/roles/config', { roles: { [el.dataset.role]: el.value } }).catch((e) => (alert(e.message), st))); });
@@ -627,6 +635,8 @@ function renderRoles(st) {
   box.querySelectorAll('select[data-dev]').forEach((el) => { el.onchange = () => saveRoles({ device: { [el.dataset.dev]: el.value } }); });
   const td = $('teamDesign'); if (td) td.onchange = () => saveRoles({ team: { design: td.checked } });
   const tv = $('teamSave'); if (tv) tv.onclick = () => saveRoles({ team: { verify: $('teamVerify').value.trim(), rounds: Number($('teamRounds').value) } });
+  const cs = $('ccModel'); if (cs) cs.onchange = () => saveRoles({ claude: { model: cs.value } });
+  const ct = $('ccTest'); if (ct) ct.onclick = async () => { ct.disabled = true; $('ccRes').textContent = 'Đang hỏi thử Claude Code…'; const r = await api('POST', '/api/roles/claude/test', {}).catch((e) => ({ ok: false, error: e.message })); $('ccRes').textContent = r.ok ? `Dùng được (model ${r.model}). Chọn "Claude Code" ở vai Điều phối để dùng gói Claude của anh.` : r.error; ct.disabled = false; };
   $('gemSave').onclick = async () => { const k = $('gemKey').value.trim(); renderRoles(await api('POST', '/api/roles/config', { gemini: { model: $('gemModel').value }, ...(k ? { geminiKey: k } : {}) }).catch((e) => (alert(e.message), st))); };
 }
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#modelPop,#modelBtn')) $('modelPop').hidden = true; });

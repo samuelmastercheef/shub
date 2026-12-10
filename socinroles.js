@@ -45,7 +45,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     }
     let device = false;
     if (models) { try { const st = await ai.llmStatus(); device = !!st.ready; } catch { device = models.length > 0; } }
-    const h = { online, socin: socinUp && (!ai.socinLinked || ai.socinLinked()), device, gemini: !!key, jcode: !!which('jcode'), opencode: !!which('opencode'), codex: !!which('codex'), codexOss: c.codex.oss };
+    const h = { online, socin: socinUp && (!ai.socinLinked || ai.socinLinked()), device, gemini: !!key, claude: !!which('claude'), jcode: !!which('jcode'), opencode: !!which('opencode'), codex: !!which('codex'), codexOss: c.codex.oss };
     healthCache = { at: Date.now(), h };
     return h;
   }
@@ -67,8 +67,53 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const ch = d.choices && d.choices[0];
     return { ok: true, content: R.fromOpenAI(ch && ch.message), usage: d.usage ? { input: d.usage.prompt_tokens, output: d.usage.completion_tokens } : null };
   }
+  // Claude Code: `claude -p` với gói Claude của người dùng. Tắt mọi công cụ sẵn có và MCP của Claude Code (--tools "", --strict-mcp-config),
+  // chạy trong thư mục trống; lệnh của Studio đi qua thẻ <tool_call> (xem RoleCore.claudeCodePrompt) để Studio vẫn hỏi trước khi sửa/chạy.
+  const CC_DIR = path.join(DIR, 'claude-lead');
+  function runClaude(args, input, timeoutSec = 300) {
+    const bin = which('claude'); if (!bin) return Promise.resolve({ code: 127, out: '', err: 'Chưa cài Claude Code (lệnh claude).' });
+    fs.mkdirSync(CC_DIR, { recursive: true });
+    return new Promise((resolve) => {
+      const p = spawn(bin, args, { cwd: CC_DIR, env: ENV, stdio: ['pipe', 'pipe', 'pipe'] });
+      let out = '', err = '', done = false;
+      const fin = (r) => { if (!done) { done = true; clearTimeout(t); resolve(r); } };
+      const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} fin({ code: 124, out, err: `Claude Code quá ${timeoutSec} giây` }); }, timeoutSec * 1000);
+      p.stdout.on('data', (d) => { out = (out + d).slice(-2000000); });
+      p.stderr.on('data', (d) => { err = (err + d).slice(-20000); });
+      p.on('error', (e) => fin({ code: 1, out, err: err + e.message }));
+      p.on('close', (code) => fin({ code: code ?? 1, out, err }));
+      p.stdin.on('error', () => {}); p.stdin.end(input);
+    });
+  }
+  /** Đọc kết quả `--output-format json` của Claude Code. Trả { ok, text, usage } hoặc { ok:false, error }. */
+  function claudeResult(r) {
+    let j = null; const s = String(r.out || '').trim();
+    try { j = JSON.parse(s); } catch { const last = s.split('\n').reverse().find((l) => /^\{/.test(l)); try { j = last ? JSON.parse(last) : null; } catch {} }
+    if (j && j.type === 'result' && !j.is_error && typeof j.result === 'string') {
+      const u = j.usage || {};
+      return { ok: true, text: j.result, usage: { input: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), output: u.output_tokens || 0 }, cost: j.total_cost_usd };
+    }
+    const msg = (j && (j.result || j.error)) || String(r.err || '').trim() || `claude thoát mã ${r.code}`;
+    const login = /log ?in|login|authenticat|api key|unauthori[sz]ed|401/i.test(String(msg));
+    return { ok: false, error: 'Claude Code: ' + String(msg).slice(0, 300) + (login ? ' · Mở Terminal, gõ claude rồi đăng nhập (gói Pro/Max hoặc khoá API), xong thử lại.' : ''), login, offline: /ENOTFOUND|ECONNREFUSED|network|fetch failed/i.test(String(msg)) };
+  }
+  const claudeArgs = (system) => { const m = config().claude.model; return ['-p', '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--system-prompt', system, ...(m ? ['--model', m] : [])]; };
+  async function callClaudeCode(messages, tools, context, profile) {
+    const picked = tools && tools.length ? AI.pickTools(tools, messages) : [];
+    const { system, prompt } = R.claudeCodePrompt(AI.trimHistory(messages), picked, systemFor(profile, context));
+    const r = claudeResult(await runClaude(claudeArgs(system), prompt));
+    if (!r.ok) return r;
+    return { ok: true, content: R.parseClaudeCode(r.text, picked.map((t) => t.name), Date.now().toString(36)), usage: r.usage };
+  }
+  /** Nút "Thử Claude Code": hỏi một câu rất ngắn để biết đã cài + đăng nhập chưa. */
+  async function testClaude() {
+    if (!which('claude')) return { ok: false, error: 'Chưa cài Claude Code. Cài: npm install -g @anthropic-ai/claude-code (hoặc theo claude.com/claude-code), rồi gõ claude để đăng nhập.' };
+    const r = claudeResult(await runClaude(claudeArgs('Trả lời đúng một từ: OK'), 'Kiểm tra kết nối', 90));
+    return r.ok ? { ok: true, text: r.text.trim().slice(0, 80), model: config().claude.model || 'mặc định' } : r;
+  }
   async function callEngine(engine, { messages, tools, context, profile, role }) {
     if (engine === 'socin') { const r = await ai.socinAgent({ messages, tools, context: profile === 'code' ? String(context || '').slice(0, 22000) : CodeCore.socinContext(String(context || '')), profile }); if (r.offline) markOffline(); return r; }
+    if (engine === 'claude') { const r = await callClaudeCode(messages, tools, context, profile); if (r.offline) markOffline(); return r; }
     if (engine === 'gemini') { const r = await callGemini(messages, tools, context, profile); if (r.offline) markOffline(); return r; }
     if (engine === 'device') { const m = role && config().device[role]; return ai.llmChat(messages, tools, context, profile === 'code' || profile === 'browser' ? profile : '', undefined, undefined, m || undefined); }
     return { ok: false, error: `${(R.ENGINES[engine] || {}).label || engine} chỉ nhận việc trọn gói (lệnh delegate_task), không trò chuyện từng bước.` };
@@ -313,7 +358,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const c = config(); const h = await health(force);
     const picks = {}; for (const r of R.ROLE_IDS) { const p = R.pick(r, c, h); picks[r] = { engine: p.engines[0] || '', label: p.engines[0] ? R.ENGINES[p.engines[0]].label : 'chưa có', reason: p.reason }; }
     const deviceModels = (ai.listModels ? await ai.listModels().catch(() => null) : null) || [];
-    return { config: c, health: h, picks, deviceModels, machine: ai.machine ? ai.machine() : null, roles: R.ROLES, engines: R.ENGINES, geminiModels: R.GEMINI_MODELS, geminiKey: !!geminiKey(), usage: R.usageSummary(usage(), 7) };
+    return { config: c, health: h, picks, deviceModels, machine: ai.machine ? ai.machine() : null, roles: R.ROLES, engines: R.ENGINES, geminiModels: R.GEMINI_MODELS, claudeModels: R.CLAUDE_MODELS, geminiKey: !!geminiKey(), usage: R.usageSummary(usage(), 7) };
   }
 
   // ---------- HTTP /api/roles/* ----------
@@ -327,11 +372,12 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       if (r === 'status' && !post) return json(res, 200, await status(u.searchParams.get('refresh') === '1')), true;
       if (r === 'config' && post) {
         const b = await body(req);
-        wj(F.cfg, R.cleanConfig({ ...config(), ...b, roles: { ...config().roles, ...(b.roles || {}) }, gemini: { ...config().gemini, ...(b.gemini || {}) }, jcode: { ...config().jcode, ...(b.jcode || {}) }, codex: { ...config().codex, ...(b.codex || {}) }, device: { ...config().device, ...(b.device || {}) }, team: { ...config().team, ...(b.team || {}) } }));
+        wj(F.cfg, R.cleanConfig({ ...config(), ...b, roles: { ...config().roles, ...(b.roles || {}) }, gemini: { ...config().gemini, ...(b.gemini || {}) }, jcode: { ...config().jcode, ...(b.jcode || {}) }, claude: { ...config().claude, ...(b.claude || {}) }, codex: { ...config().codex, ...(b.codex || {}) }, device: { ...config().device, ...(b.device || {}) }, team: { ...config().team, ...(b.team || {}) } }));
         if (typeof b.geminiKey === 'string') { const k = b.geminiKey.trim(); if (k && !/^[\w-]{20,120}$/.test(k)) bad('Khoá Gemini không đúng dạng (lấy ở aistudio.google.com/apikey).'); wj(F.keys, { ...rj(F.keys, {}), gemini: k }, 0o600); }
         healthCache = null;
         return json(res, 200, await status(true)), true;
       }
+      if (r === 'claude/test' && post) return json(res, 200, await testClaude()), true;
       if (r === 'ask' && post) { const b = await bigBody(req); return json(res, 200, await ask({ role: R.ROLES[b.role] ? b.role : 'lead', messages: Array.isArray(b.messages) ? b.messages : [], tools: Array.isArray(b.tools) ? b.tools : [], context: String(b.context || ''), profile: b.profile === 'code' ? 'code' : '' })), true; }
       if (r === 'compress' && post) { const b = await bigBody(req); return json(res, 200, await compress(Array.isArray(b.messages) ? b.messages : [], { kind: b.kind === 'chat' ? 'chat' : '', force: b.force === true })), true; }
       if (r === 'journal' && !post) return json(res, 200, { lines: journalRead(u.searchParams.get('project') || 'chung', 200) }), true;
@@ -339,6 +385,6 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       return json(res, 404, { error: 'not found' }), true;
     } catch (e) { return json(res, [413, 404].includes(e.code) ? e.code : 400, { error: String(e.message || e) }), true; }
   };
-  handler.ask = ask; handler.compress = compress; handler.delegate = delegate; handler.killDelegate = killDelegate; handler.health = health; handler.status = status; handler.journalAdd = journalAdd; handler.journalRead = journalRead;
+  handler.ask = ask; handler.compress = compress; handler.delegate = delegate; handler.killDelegate = killDelegate; handler.health = health; handler.status = status; handler.journalAdd = journalAdd; handler.journalRead = journalRead; handler.testClaude = testClaude;
   return handler;
 };
