@@ -963,7 +963,7 @@ function renderToolPop(q) {
 
 // ---------- nút Model ----------
 function renderModelBtn() { const m = S.llm ? S.llm.config.mode : 'auto'; $('modelBtn').textContent = 'Model: ' + MODE_LABEL[m]; }
-$('modelBtn').onclick = async () => { if (!$('modelPop').hidden) { $('modelPop').hidden = true; return; } $('toolPop').hidden = true; await refreshLlm(); renderModelPop(); };
+$('modelBtn').onclick = async () => { if (!$('modelPop').hidden) { $('modelPop').hidden = true; return; } $('toolPop').hidden = true; await refreshLlm(); S.web = await api('GET', '/api/ai/websearch').catch(() => null); renderModelPop(); };
 let pollT = null;
 /** Máy này (hồ sơ theo RAM), ngữ cảnh, địa chỉ Ollama (máy khác qua Tailscale), model gõ tay. */
 function machineBox(l) {
@@ -994,6 +994,7 @@ function renderModelPop() {
     <div class="modes" style="grid-template-columns:1fr 1fr">${A.LOCAL_MODELS.map((m) => `<div class="opt ${l.config.model === m.id ? 'on' : ''}" data-model="${esc(m.id)}"><b>${esc(m.label)}${m.recommended ? ' · đề xuất' : ''}${l.models.some((x) => x === m.id || x === m.id + ':latest') ? ' ✓' : ''}</b><span>${m.sizeGb} GB tải · ~${m.ramGb} GB RAM. ${esc(m.note)}</span></div>`).join('')}</div>
     ${local}${l.installing && !l.installing.running && l.installing.text ? `<div class="sm ${l.installing.ok ? '' : 'err'}">${esc(l.installing.text)}</div>` : ''}
     ${machineBox(l)}
+    ${webHtml()}
     <h4>Lễ tân</h4><div id="intakeBox" class="sm mut">Đang đọc…</div>`;
   renderIntakeBox();
   pop.querySelectorAll('[data-m]').forEach((el) => { el.onclick = async () => { S.llm = await api('POST', '/api/ai/llm/config', { mode: el.dataset.m }); renderModelBtn(); renderModelPop(); }; });
@@ -1003,6 +1004,7 @@ function renderModelPop() {
   const mu = $('llmUrlSave'); if (mu) mu.onclick = () => saveMachine({ url: $('llmUrl').value.trim() || 'http://127.0.0.1:11434' });
   const mm = $('llmModelSave'); if (mm) mm.onclick = () => { const v = $('llmModelIn').value.trim(); if (v) saveMachine({ model: v }); };
   const bind = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
+  bindWeb();
   bind('llmLogin', (e) => { e.preventDefault(); openLogin(); });
   bind('llmInstall', async () => { S.llm = await api('POST', '/api/ai/llm/install'); renderModelPop(); poll(); });
   bind('llmRecheck', async () => { await refreshLlm(); renderModelPop(); });
@@ -1024,6 +1026,28 @@ async function renderIntakeBox() {
   $('itOn').onchange = (e) => save({ on: e.target.checked });
   $('itEasy').onchange = (e) => save({ localEasy: e.target.checked });
   $('itThr').onchange = (e) => save({ autoThread: e.target.checked });
+}
+// Tìm web: AI tự gọi web_search khi cần. Nguồn Tự động = máy chủ Socin (nếu admin đã bật) rồi tới tìm ngay trên máy (mặc định DuckDuckGo, không cần khoá).
+const WEB_SRC = { auto: 'Tự động', socin: 'Chỉ qua Socin', device: 'Chỉ trên máy' };
+function webHtml() {
+  const w = S.web; if (!w) return '';
+  const p = (w.providers || []).find((x) => x.id === w.provider) || {};
+  const socinLine = !w.linked ? 'chưa đăng nhập Socin' : !w.socin ? 'không đọc được trạng thái máy chủ' : w.socin.enabled ? `máy chủ Socin đã bật (${esc(w.socin.provider || '')})` : 'admin Socin chưa bật tìm web';
+  return `<h4>Tìm web</h4><div class="sm mut">AI tự tìm trên web khi câu hỏi cần thông tin mới, không cần bật từng lần. Hiện tại: ${socinLine}.</div>
+    <div class="modes">${Object.entries(WEB_SRC).map(([k, v]) => `<div class="opt ${w.source === k ? 'on' : ''}" data-ws="${k}"><b>${v}</b><span>${k === 'auto' ? 'Socin trước, không được thì tìm trên máy' : k === 'socin' ? 'Dùng khoá tìm web của admin Socin' : 'Không qua máy chủ Socin'}</span></div>`).join('')}</div>
+    <label class="sm">Nguồn tìm trên máy <select id="wsProv">${(w.providers || []).map((x) => `<option value="${esc(x.id)}" ${x.id === w.provider ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+    <div class="sm mut">${esc(p.help || '')}</div>
+    ${p.needsKey ? `<div class="row"><input id="wsKey" type="password" autocomplete="off" placeholder="${w.has_key ? 'Đã lưu khoá (nhập để thay)' : 'Dán khoá API'}" style="flex:1"><button class="ghost sm" id="wsSaveKey">Lưu khoá</button></div>` : ''}
+    ${p.needsUrl ? `<div class="row"><input id="wsUrl" placeholder="http://127.0.0.1:8888" value="${esc(w.url || '')}" style="flex:1"><button class="ghost sm" id="wsSaveUrl">Lưu</button></div>` : ''}
+    <div class="row"><button class="ghost sm" id="wsTest">Thử tìm</button><span class="sm" id="wsMsg">${w.ready ? '' : '<span class="err">Nguồn trên máy chưa đủ cài đặt.</span>'}</span></div>`;
+}
+function bindWeb() {
+  const save = async (b) => { try { S.web = { ...S.web, ...(await api('POST', '/api/ai/websearch', b)) }; } catch (e) { alert(e.message); } renderModelPop(); };
+  $('modelPop').querySelectorAll('[data-ws]').forEach((el) => { el.onclick = () => save({ source: el.dataset.ws }); });
+  const pv = $('wsProv'); if (pv) pv.onchange = () => save({ provider: pv.value });
+  const sk = $('wsSaveKey'); if (sk) sk.onclick = () => { const v = $('wsKey').value.trim(); if (v) save({ key: v }); };
+  const su = $('wsSaveUrl'); if (su) su.onclick = () => save({ url: $('wsUrl').value.trim() });
+  const t = $('wsTest'); if (t) t.onclick = async () => { t.disabled = true; $('wsMsg').textContent = 'Đang tìm…'; try { const r = await api('POST', '/api/ai/websearch/test', { q: 'Socin' }); $('wsMsg').innerHTML = r.ok ? `✓ ${r.sources.length} kết quả: ${r.sources.slice(0, 2).map((x) => esc(x.site)).join(', ')}` : `<span class="err">${esc(r.text)}</span>`; } catch (e) { $('wsMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`; } t.disabled = false; };
 }
 function poll() { clearInterval(pollT); pollT = setInterval(async () => { await refreshLlm(); if (!$('modelPop').hidden) renderModelPop(); if (!S.llm || (!S.llm.pulling && !(S.llm.installing && S.llm.installing.running))) clearInterval(pollT); }, 1500); }
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#modelPop,#modelBtn')) $('modelPop').hidden = true; if (!e.target.closest('#toolPop,#toolsBtn')) $('toolPop').hidden = true; });
