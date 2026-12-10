@@ -177,8 +177,10 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
   /** Ngữ cảnh dự án cho một lượt: hướng dẫn + trí nhớ + đoạn tệp khớp câu hỏi + danh mục tệp/artifact (+ luồng đang mở). */
   async function contextFor(pid, query, o = {}) {
     const p = get(pid); if (!p) return { text: '', parts: [], hits: [] };
-    const hits = query ? await search(pid, query, o.budget === 'small' ? 3 : undefined) : [];
-    const text = P.contextText({ project: p, hits, budget: o.budget || 'large', threads: o.threads });
+    const budget = P.cleanBudget(o.budget); const T = P.TIERS[budget];
+    // Máy lớn lấy nhiều đoạn hơn cài đặt RAG (topK), máy nhỏ ít hơn; contextText vẫn cắt theo ngân sách ký tự.
+    const hits = query ? await search(pid, query, T.hits ? (budget === 'small' ? T.hits : Math.max(T.hits, ragCfg().topK)) : undefined) : [];
+    const text = P.contextText({ project: p, hits, budget, threads: o.threads });
     return { text, parts: P.contextParts(text), hits: hits.map((h) => ({ name: h.name, cite: h.cite, score: h.score, kw: h.kw, sem: h.sem, chars: h.text.length })) };
   }
 
@@ -237,7 +239,7 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
       const b = post ? await bigBody(req) : {};
       const pid = String(b.projectId || q('project') || '');
       if (r === 'list') return json(res, 200, { projects: all() }), true;
-      if (r === 'context') return json(res, 200, await contextFor(pid, q('q'), { budget: q('budget') === 'small' ? 'small' : 'large' })), true;
+      if (r === 'context') return json(res, 200, await contextFor(pid, q('q'), { budget: q('budget') === 'local' ? (ai.localBudget ? ai.localBudget() : 'small') : P.cleanBudget(q('budget')) })), true;
       if (r === 'search') return json(res, 200, { hits: await search(pid, q('q'), 8) }), true;
       if (r === 'rag' && !post) return json(res, 200, ragStatus(pid)), true;
       if (r === 'rag' && post) { const c = { ...ragCfg(), ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(typeof b.embedModel === 'string' ? { embedModel: b.embedModel.trim() } : {}), ...(typeof b.semantic === 'number' ? { semantic: b.semantic } : {}), ...(b.topK ? { topK: Number(b.topK) } : {}) }; wj(F.rag, c); idxCache.clear(); return json(res, 200, ragStatus(pid)), true; }

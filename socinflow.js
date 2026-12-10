@@ -110,7 +110,7 @@ module.exports = function socinFlow({ WS, json, body, ai, now = () => Date.now()
     // Ngữ cảnh dự án kiểu Claude (hướng dẫn, trí nhớ, đoạn tệp khớp việc được giao) qua socinproject; bản cũ thì hướng dẫn + ghi chú.
     let projText = '';
     if (agent.projectId) {
-      if (ai.projectContext) projText = (await ai.projectContext(agent.projectId, task, { budget: agent.model === 'local' ? 'small' : ai.budget ? ai.budget() : 'large' })).text;
+      if (ai.projectContext) projText = (await ai.projectContext(agent.projectId, task, { budget: agent.model === 'local' ? (ai.localBudget ? ai.localBudget() : 'small') : ai.budget ? ai.budget() : 'large' })).text;
       else { const proj = (ai.projects ? ai.projects() : []).find((p) => p.id === agent.projectId); projText = proj ? AI.contextText({ project: proj }) : ''; }
     }
     const context = FC.agentContext(agent, projText);
