@@ -11,7 +11,7 @@ const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? 
 
 const S = { sessions: [], currentId: null, workspaces: [], wsId: store.get('scode.ws', ''), projects: [], tools: [], mode: K.cleanMode(store.get('scode.mode', 'ask')), llm: null, account: { linked: false }, busy: false, queue: [], pending: null, phase: null, turn: null, engine: null, panel: null, mentions: [], ctx: null, changes: null, compact: {}, roles: null, offline: false, saved: 0 };
 const MODE_LABEL = { auto: 'Tự động', socin: 'AI Socin', local: 'Trên máy' };
-const ENGINE_NAME = { auto: 'Tự chọn', socin: 'AI Socin (Claude)', device: 'Model trên máy', gemini: 'Gemini', jcode: 'jcode', codex: 'Codex' };
+const ENGINE_NAME = { auto: 'Tự chọn', socin: 'AI Socin (Claude)', device: 'Model trên máy', gemini: 'Gemini', jcode: 'jcode', opencode: 'OpenCode', codex: 'Codex' };
 const ws = () => S.workspaces.find((w) => w.id === S.wsId) || null;
 const current = () => S.sessions.find((c) => c.id === S.currentId) || null;
 const project = (id) => S.projects.find((p) => p.id === id) || null;
@@ -606,7 +606,7 @@ function teamBox(st) {
     <div class="row sm"><span style="width:70px">📝 Thư ký</span>${sel('clerk', p && p.clerk)}</div>
     <div class="row sm"><input id="teamVerify" value="${esc(t.verify || '')}" placeholder="Lệnh kiểm tra mặc định, vd npm test" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px">
       <select id="teamRounds" title="Số lần thợ tự sửa khi test đỏ">${[0, 1, 2, 3, 4, 5].map((k) => `<option value="${k}" ${t.rounds === k ? 'selected' : ''}>tự sửa ${k} lần</option>`).join('')}</select><button class="ghost sm" id="teamSave">Lưu</button></div>
-    ${m ? `<div class="sm mut">${m.ramGb} GB RAM · ${esc(p.label)} · ngữ cảnh ${Math.round(m.numCtx / 1024)}K.${p.id === 'big' ? ' Hai model lớn cùng lúc (vd 52 GB + 24 GB) sát giới hạn bộ nhớ GPU của macOS (~75% RAM): để Thư ký dùng model nhỏ.' : ''}</div>` : ''}`;
+    ${m ? `<div class="sm mut">${m.ramGb} GB RAM · ${esc(p.label)} · ngữ cảnh ${Math.round(m.numCtx / 1024)}K.${p.id === 'big' ? ' Thợ + Thư ký cùng nạp (~23 GB + 18 GB) vừa bộ nhớ GPU; tránh model trên 50 GB khi chạy song song (macOS chỉ cho GPU ~75% RAM).' : ''}</div>` : ''}`;
 }
 function renderRoles(st) {
   const box = $('rolesBox'); if (!box) return;
@@ -617,7 +617,7 @@ function renderRoles(st) {
   box.innerHTML = `<h4>Vai trò model ${h.online ? '' : '<span class="tag">⚡ Mất mạng</span>'}</h4>
     ${Object.entries(st.roles).map(([id, r]) => `<div class="role"><span class="ri">${r.icon}</span><span class="rt"><b>${esc(r.label)}</b><small>${esc(r.desc)}</small><small>Đang dùng: <b>${esc(st.picks[id].label)}</b>${st.picks[id].reason ? ' · ' + esc(st.picks[id].reason) : ''}</small></span>
       <select data-role="${id}"><option value="auto">Tự chọn</option>${r.engines.map((e) => `<option value="${e}" ${st.config.roles[id] === e ? 'selected' : ''}>${esc(st.engines[e].label)}</option>`).join('')}</select></div>`).join('')}
-    <div class="sm">Lõi: ${['socin', 'device', 'gemini', 'jcode', 'codex'].map((e) => `${dot(h[e])}${esc(ENGINE_NAME[e])}`).join(' · ')}</div>
+    <div class="sm">Lõi: ${['socin', 'device', 'gemini', 'jcode', 'opencode', 'codex'].map((e) => `${dot(h[e])}${esc(ENGINE_NAME[e])}`).join(' · ')}</div>
     <div class="row sm"><input id="gemKey" type="password" placeholder="${st.geminiKey ? 'Đã có khoá Gemini (nhập để đổi)' : 'Khoá Gemini (aistudio.google.com/apikey)'}" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px">
       <select id="gemModel">${st.geminiModels.map((m) => `<option ${st.config.gemini.model === m ? 'selected' : ''}>${m}</option>`).join('')}</select><button class="ghost sm" id="gemSave">Lưu</button></div>
     ${teamBox(st)}

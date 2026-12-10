@@ -258,8 +258,8 @@ Quy tắc:
     { id: 'qwen3.5:2b', label: 'Qwen3.5 2B', sizeGb: 2.7, ramGb: 4, note: 'Nhẹ hơn, nhanh hơn, cho máy 8 GB; câu dài nhiều bước kém hơn.' },
     { id: 'gemma4:e4b', label: 'Gemma 4 E4B', sizeGb: 6.6, ramGb: 9, note: 'Phương án thay (Apache 2.0), nặng hơn, đọc được ảnh.' },
     { id: 'qwen3.5:9b', label: 'Qwen3.5 9B', sizeGb: 6.6, ramGb: 11, note: 'Mạnh nhất vừa máy 16 GB, nhưng chậm và chiếm nhiều RAM. Hợp làm Thư ký trên máy 64 GB+.' },
-    { id: 'qwen3-coder:30b', label: 'Qwen3 Coder 30B', sizeGb: 19, ramGb: 24, big: true, note: 'Thợ code cho máy 64 GB+: nhanh (~130 token/giây trên M5 Ultra), ngữ cảnh 64K.' },
-    { id: 'qwen3-coder-next', label: 'Qwen3 Coder Next', sizeGb: 52, ramGb: 60, big: true, note: 'Thợ code mạnh nhất vừa máy 96 GB. Chạy cùng model lớn khác dễ hết bộ nhớ GPU.' },
+    { id: 'qwen3.6:35b-a3b-coding', label: 'Qwen3.6 35B A3B Coding', sizeGb: 23, ramGb: 28, big: true, note: 'Thợ code chính cho máy 64 GB+: gọi lệnh tốt, ~146 token/giây trên M5 Ultra, ngữ cảnh 64K.' },
+    { id: 'qwen3-coder:30b', label: 'Qwen3 Coder 30B', sizeGb: 18, ramGb: 24, big: true, note: 'Thợ phụ / Thư ký cho máy 64 GB+: ~132 token/giây trên M5 Ultra. Chạy cùng thợ chính vẫn vừa 96 GB.' },
   ];
   const DEFAULT_LOCAL_MODEL = 'qwen3.5:4b';
   const OLLAMA_URL = 'http://127.0.0.1:11434';
@@ -269,7 +269,7 @@ Quy tắc:
   const MACHINE_PROFILES = [
     { id: 'small', label: 'Máy nhỏ (≤ 16 GB)', minRam: 0, numCtx: 16384, toolsMax: 40, worker: 'qwen3.5:4b', clerk: 'qwen3.5:4b' },
     { id: 'mid', label: 'Máy vừa (24–48 GB)', minRam: 24, numCtx: 32768, toolsMax: 60, worker: 'qwen3.5:9b', clerk: 'qwen3.5:4b' },
-    { id: 'big', label: 'Máy trạm lớn (64 GB+)', minRam: 60, numCtx: 65536, toolsMax: 80, worker: 'qwen3-coder:30b', clerk: 'qwen3.5:9b', strong: 'qwen3-coder-next' },
+    { id: 'big', label: 'Máy trạm lớn (64 GB+)', minRam: 60, numCtx: 65536, toolsMax: 80, worker: 'qwen3.6:35b-a3b-coding', clerk: 'qwen3-coder:30b' },
   ];
   function machineProfile(ramGb) {
     const r = Number(ramGb) || 0; let p = MACHINE_PROFILES[0];

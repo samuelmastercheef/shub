@@ -45,7 +45,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     }
     let device = false;
     if (models) { try { const st = await ai.llmStatus(); device = !!st.ready; } catch { device = models.length > 0; } }
-    const h = { online, socin: socinUp && (!ai.socinLinked || ai.socinLinked()), device, gemini: !!key, jcode: !!which('jcode'), codex: !!which('codex'), codexOss: c.codex.oss };
+    const h = { online, socin: socinUp && (!ai.socinLinked || ai.socinLinked()), device, gemini: !!key, jcode: !!which('jcode'), opencode: !!which('opencode'), codex: !!which('codex'), codexOss: c.codex.oss };
     healthCache = { at: Date.now(), h };
     return h;
   }
@@ -193,7 +193,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     if (!engine) return { text: 'Chưa có thợ phụ nào dùng được. Nhập khoá Gemini, cài jcode hoặc Codex, hoặc cài model trên máy.', isError: true };
     if (!R.usable(engine, h)) return { text: `${(R.ENGINES[engine] || {}).label || engine} chưa dùng được trên máy này${!h.online ? ' (đang mất mạng)' : ''}.`, isError: true };
     const scope = T.cleanScope(a.scope && (Array.isArray(a.scope) ? a.scope.length : String(a.scope).trim()) ? a.scope : w.scope);
-    const cli = engine === 'jcode' || engine === 'codex';
+    const cli = engine === 'jcode' || engine === 'codex' || engine === 'opencode';
     // model trên máy tự sửa file (agent tại máy) khi có worktree riêng + bộ lệnh mã; không thì chỉ trả mã đề xuất như trước
     const agent = engine === 'device' && !!ct && !!wt && a.isolate !== false && wt.isRepo(w.path);
     let box = null; // worktree riêng của thợ
@@ -207,10 +207,15 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       const r = await localAgent(box, { prompt, scope, verify: R.cleanVerify(a.verify) || c.team.verify, rounds: Number.isFinite(+a.rounds) ? Math.max(0, Math.min(5, Math.round(+a.rounds))) : c.team.rounds, steps: c.team.steps, model: c.device.worker, timeoutSec }, session, ct);
       ok = r.ok; text = r.text;
       record({ engine, input: r.tokensIn, output: r.tokensOut });
-    } else if (engine === 'jcode' || engine === 'codex') {
+    } else if (cli) {
       const bin = which(engine);
       let args;
-      if (engine === 'jcode') {
+      if (engine === 'opencode') {
+        // OpenCode chạy trong thư mục làm việc (worktree); model: Thợ của đội, không thì model chung ở nút Model
+        const llm = await ai.llmStatus().catch(() => null);
+        const model = c.device.worker || (llm && llm.config.model) || '';
+        args = ['run', ...(model ? ['--model', 'ollama/' + model] : []), prompt];
+      } else if (engine === 'jcode') {
         const off = !h.online; const llm = off || c.jcode.provider === 'ollama' ? (await ai.llmStatus().catch(() => null)) : null;
         const provider = off ? 'ollama' : c.jcode.provider;
         const model = off ? (llm && llm.config.model) : c.jcode.model || (provider === 'ollama' && llm ? llm.config.model : '');
@@ -222,6 +227,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       }
       const r = await runCli(bin, args, cwd, session, timeoutSec);
       if (engine === 'codex') { try { text = fs.readFileSync(extra, 'utf8').trim(); fs.unlinkSync(extra); } catch {} if (!text) text = r.out.trim().slice(-4000); }
+      else if (engine === 'opencode') text = r.out.trim().slice(-6000);
       else text = jcodeText(r.out);
       if (r.killed) { ok = false; text = `Đã dừng thợ phụ (${r.killed}).\n` + text; }
       else if (r.code !== 0) { ok = false; text = `${R.ENGINES[engine].label} thoát mã ${r.code}: ${(r.err || r.out).trim().split('\n').slice(-6).join('\n')}`; }

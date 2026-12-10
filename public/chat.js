@@ -938,7 +938,7 @@ let pollT = null;
 function machineBox(l) {
   const m = l.machine; if (!m) return '';
   const ctx = l.config.numCtx || 0; const k = (n) => Math.round(n / 1024) + 'K';
-  return `<h4>Máy này</h4><div class="sm">${m.ramGb} GB RAM · ${esc(m.profile.label)} · ngữ cảnh ${k(m.numCtx)} · tối đa ${m.toolsMax} lệnh${m.profile.id === 'big' ? ` · gợi ý thợ code <b>${esc(m.profile.worker)}</b>${m.profile.strong ? ` (mạnh hơn: ${esc(m.profile.strong)})` : ''}, thư ký <b>${esc(m.profile.clerk)}</b>` : ''}</div>
+  return `<h4>Máy này</h4><div class="sm">${m.ramGb} GB RAM · ${esc(m.profile.label)} · ngữ cảnh ${k(m.numCtx)} · tối đa ${m.toolsMax} lệnh${m.profile.id === 'big' ? ` · gợi ý thợ code <b>${esc(m.profile.worker)}</b>, thư ký <b>${esc(m.profile.clerk)}</b>` : ''}</div>
     <div class="row sm"><label>Ngữ cảnh <select id="llmCtx"><option value="0" ${!ctx ? 'selected' : ''}>Theo máy (${k(m.profile.numCtx)})</option>${(A.CTX_CHOICES || []).map((n) => `<option value="${n}" ${ctx === n ? 'selected' : ''}>${k(n)}</option>`).join('')}</select></label></div>
     <div class="row sm"><input id="llmModelIn" placeholder="Model khác (tên trong ollama list)" value="${A.LOCAL_MODELS.some((x) => x.id === l.config.model) ? '' : esc(l.config.model)}" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px"><button class="ghost sm" id="llmModelSave">Dùng</button></div>
     <div class="row sm"><input id="llmUrl" value="${esc(l.config.url || '')}" placeholder="http://127.0.0.1:11434" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px"><button class="ghost sm" id="llmUrlSave">Lưu địa chỉ</button></div>

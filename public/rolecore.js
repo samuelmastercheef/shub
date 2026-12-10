@@ -14,16 +14,17 @@
     device: { label: 'Model trên máy (Ollama)', cloud: false, chat: true, note: 'Miễn phí, mã không rời máy, chạy cả khi mất mạng' },
     gemini: { label: 'Gemini (khoá riêng)', cloud: true, chat: true, note: 'Khoá Google AI Studio của anh, có gói miễn phí theo hạn mức của Google' },
     jcode: { label: 'jcode', cloud: false, chat: false, cli: 'jcode', note: 'Lõi agent mã nguồn mở (MIT), nhận cả việc code lớn; dùng Ollama khi mất mạng' },
+    opencode: { label: 'OpenCode', cloud: false, chat: false, cli: 'opencode', note: 'Agent code mã nguồn mở (MIT) chạy bằng Ollama trên máy; Socin truyền model Thợ (ollama/<model>)' },
     codex: { label: 'Codex (OpenAI)', cloud: true, chat: false, cli: 'codex', note: 'Cần đăng nhập ChatGPT hoặc khoá API của chính anh' },
   };
   // Vai trò. order: thứ tự lõi mặc định (lõi đầu tiên dùng được sẽ được chọn).
   const ROLES = {
     lead: { label: 'Điều phối', icon: '🧭', desc: 'Hiểu yêu cầu, lập kế hoạch, sửa mã nhiều bước, quyết định giao việc cho ai.', order: ['socin', 'gemini', 'device'], engines: ['socin', 'gemini', 'device'] },
     clerk: { label: 'Thư ký', icon: '📝', desc: 'Tóm tắt lịch sử để đỡ token, ghi nhật ký dự án, soạn commit, trả lời việc nhỏ. Luôn chạy trên máy.', order: ['device'], engines: ['device', 'gemini'] },
-    worker: { label: 'Thợ phụ', icon: '🛠', desc: 'Nhận việc code được giao (viết test, sửa lặt vặt, việc lặp lại) để Claude đỡ tốn token. Model trên máy (vd Qwen3 Coder) tự sửa file trong worktree riêng và tự chạy test.', order: ['gemini', 'jcode', 'codex', 'device'], engines: ['gemini', 'jcode', 'codex', 'device', 'socin'] },
+    worker: { label: 'Thợ phụ', icon: '🛠', desc: 'Nhận việc code được giao (viết test, sửa lặt vặt, việc lặp lại) để Claude đỡ tốn token. Model trên máy (vd Qwen3 Coder) tự sửa file trong worktree riêng và tự chạy test.', order: ['gemini', 'jcode', 'opencode', 'codex', 'device'], engines: ['gemini', 'jcode', 'opencode', 'codex', 'device', 'socin'] },
   };
   const ROLE_IDS = Object.keys(ROLES);
-  const TEAM_WORKER_ORDER = ['device', 'jcode', 'codex', 'gemini'];
+  const TEAM_WORKER_ORDER = ['device', 'opencode', 'jcode', 'codex', 'gemini'];
   /** Luật cho vai Điều phối khi bật "Claude chỉ thiết kế": viết đặc tả, giao thợ tại máy, duyệt diff; tự sửa chỉ khi thợ làm hỏng nhiều lần. */
   const TEAM_RULE = [
     'CHẾ ĐỘ ĐỘI MODEL TẠI MÁY: bạn là kiến trúc sư hệ thống, KHÔNG tự viết mã trừ khi thật cần.',
@@ -72,6 +73,8 @@
     if (e.cloud && !h.online && engine !== 'codex') return false;
     // jcode chạy được khi mất mạng nếu máy có Ollama (jcode dùng Ollama làm model)
     if (engine === 'jcode') return !!h.jcode && (h.online || !!h.device);
+    // OpenCode dùng Ollama trên máy: cần có Ollama, không cần mạng
+    if (engine === 'opencode') return !!h.opencode && !!h.device;
     // Codex chạy offline được khi bật --oss (gpt-oss qua Ollama)
     if (engine === 'codex') return !!h.codex && (h.online || (!!h.codexOss && !!h.device));
     return !!h[engine];
