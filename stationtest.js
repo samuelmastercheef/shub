@@ -18,7 +18,7 @@ const until = async (fn, ms = 5000) => { for (let i = 0; i < ms / 25; i++) { con
 
 // ---- Socin giả ----
 const TOKEN = 'sts_' + 'A'.repeat(43);
-const S = { events: [], hello: null, link: null, pairs: [], unpaired: 0, revoked: false };
+const S = { events: [], hello: null, link: null, pairs: [], unpaired: 0, revoked: false, aiResults: [] };
 const sendCmd = (cmd) => S.link && S.link.write(`event: cmd\ndata: ${JSON.stringify(cmd)}\n\n`);
 const socin = http.createServer((q, r) => {
   let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => {
@@ -30,6 +30,7 @@ const socin = http.createServer((q, r) => {
     if (auth !== 'Bearer ' + TOKEN || S.revoked) return send(401, { error: 'unauthorized' });
     if (q.url === '/api/integration/station/hello') { S.hello = j; return send(200, { ok: true }); }
     if (q.url === '/api/integration/station/events') { S.events.push(...j.events); return send(200, { ok: true }); }
+    if (q.url === '/api/integration/station/ai-result') { S.aiResults.push(j); return send(200, { ok: true }); }
     if (q.url === '/api/integration/station/unpair') { S.unpaired++; return send(200, { ok: true }); }
     if (q.url === '/api/integration/station/link') { r.writeHead(200, { 'content-type': 'text/event-stream' }); r.write('retry: 5000\n\n'); r.write(`event: cmd\ndata: ${JSON.stringify({ t: 'hello', station: { id: 'st-1', name: 'Mac Studio' } })}\n\n`); S.link = r; r.on('close', () => { if (S.link === r) S.link = null; }); return; }
     send(404, {});
@@ -45,7 +46,20 @@ const TOOLS = [
   { name: 'vps_deploy', title: 'Triển khai VPS', access: 'paid', description: 'x', inputSchema: { type: 'object' } },
 ];
 const asked = [];
+// Ollama giả (chuẩn OpenAI /v1)
+const ollamaHits = [];
+const ollama = http.createServer((q, r) => { let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => {
+  const j = JSON.parse(b || '{}'); ollamaHits.push({ url: q.url, body: j });
+  const send = (code, o) => { r.writeHead(code, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
+  if (j.model === 'slow') return setTimeout(() => send(200, { choices: [{ message: { content: 'chậm' } }] }), 300);
+  if (q.url === '/v1/chat/completions') return send(200, { id: 'c1', model: j.model, choices: [{ index: 0, message: { role: 'assistant', content: 'Chào từ Ollama' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 3 } });
+  if (q.url === '/v1/embeddings') return send(200, { object: 'list', model: j.model, data: [{ index: 0, embedding: [0.1, 0.2] }] });
+  send(404, {});
+}); });
+let OLLAMA = '';
 const ai = {
+  ollamaUrl: () => OLLAMA,
+  listModels: async () => ['qwen3-coder:30b', 'bge-m3', 'slow', 'private:7b'],
   allTools: async () => TOOLS,
   projects: () => [{ id: 'p1', name: 'Socin', instructions: 'Luôn trả lời ngắn', notes: [] }],
   llmStatus: async () => ({ ready: true, config: { model: 'qwen3.5:4b' } }),
@@ -66,6 +80,7 @@ const body = (req) => new Promise((r) => { let b = ''; req.on('data', (d) => (b 
 
 (async () => {
   await new Promise((r) => socin.listen(0, '127.0.0.1', r));
+  await new Promise((r) => ollama.listen(0, '127.0.0.1', r)); OLLAMA = `http://127.0.0.1:${ollama.address().port}`;
   const BASE = `http://127.0.0.1:${socin.address().port}`;
   const h = station({ WS, cfg: {}, json, body, ai, code, proj, autoStart: false, reconnectMs: 50 });
   const hub = http.createServer(async (q, r) => { const u = new URL(q.url, 'http://x'); if (!(await h(q, r, u))) json(r, 404, {}); });
@@ -177,6 +192,37 @@ const body = (req) => new Promise((r) => { let b = ''; req.on('data', (d) => (b 
   await until(() => S.link && h.state.connected, 4000);
   ok(!!S.link, 'mất kết nối thì tự nối lại');
 
+  // nguồn AI cho cổng API AI của Socin
+  ok(S.hello.ai_source && S.hello.ai_source.on === false && S.hello.ai_source.models.length === 0, 'nguồn AI mặc định tắt, không báo model');
+  sendCmd({ t: 'ai', rid: 'airid0001', op: 'chat', body: { model: 'qwen3-coder:30b', messages: [{ role: 'user', content: 'hi' }] } });
+  await until(() => S.aiResults.length === 1);
+  ok(S.aiResults[0].status === 403 && !S.aiResults[0].ok && ollamaHits.length === 0, 'chưa bật: từ chối, không gọi Ollama');
+  ok((await api('/api/station/config', { aiMax: 9 })).s === 400, 'số lượt cùng lúc 1–4');
+  st = (await api('/api/station/config', { aiSource: true, aiMax: 1, aiModels: ['qwen3-coder:30b', 'bge-m3', 'slow'] })).j;
+  ok(st.aiSource && st.aiMax === 1, 'bật nguồn AI, chọn model');
+  await until(() => S.hello.ai_source.on);
+  ok(JSON.stringify(S.hello.ai_source.models) === JSON.stringify(['qwen3-coder:30b', 'bge-m3', 'slow']), 'báo Socin đúng model đã chọn (model không chọn thì không báo)');
+  sendCmd({ t: 'ai', rid: 'airid0002', op: 'chat', body: { model: 'qwen3-coder:30b', messages: [{ role: 'user', content: 'hi' }], stream: true, keep_alive: -1 } });
+  await until(() => S.aiResults.length === 2);
+  const r2 = S.aiResults[1];
+  ok(r2.ok && r2.rid === 'airid0002' && r2.body.choices[0].message.content === 'Chào từ Ollama', 'chạy chat bằng Ollama, gửi kết quả lên Socin');
+  ok(ollamaHits[0].url === '/v1/chat/completions' && ollamaHits[0].body.stream === false && ollamaHits[0].body.keep_alive === undefined, 'gọi /v1/chat/completions, không stream, bỏ trường điều khiển máy');
+  sendCmd({ t: 'ai', rid: 'airid0003', op: 'embed', body: { model: 'bge-m3', input: ['a'] } });
+  await until(() => S.aiResults.length === 3);
+  ok(S.aiResults[2].ok && ollamaHits[1].url === '/v1/embeddings', 'nhúng bằng /v1/embeddings');
+  sendCmd({ t: 'ai', rid: 'airid0004', op: 'chat', body: { model: 'private:7b', messages: [] } });
+  await until(() => S.aiResults.length === 4);
+  ok(S.aiResults[3].status === 404 && ollamaHits.length === 2, 'model không cho dùng: từ chối');
+  sendCmd({ t: 'ai', rid: 'airid0005', op: 'chat', body: { model: 'slow', messages: [] } });
+  await until(() => ollamaHits.length === 3);
+  sendCmd({ t: 'ai', rid: 'airid0006', op: 'chat', body: { model: 'qwen3-coder:30b', messages: [] } });
+  await until(() => S.aiResults.length === 6, 3000);
+  ok(S.aiResults.find((x) => x.rid === 'airid0006').status === 429 && S.aiResults.find((x) => x.rid === 'airid0005').ok, 'quá số lượt cùng lúc: báo bận để Socin chuyển dự phòng');
+  st = (await api('/api/station/status')).j;
+  ok(st.aiRun.served === 3 && st.aiRun.running === 0, 'đếm số yêu cầu đã phục vụ');
+  await api('/api/station/config', { aiSource: false });
+  await until(() => S.hello.ai_source.on === false);
+
   // bị gỡ trên web
   S.revoked = true; sendCmd({ t: 'revoked' });
   await until(() => !(JSON.parse(fs.readFileSync(confFile, 'utf8')).token));
@@ -194,7 +240,7 @@ const body = (req) => new Promise((r) => { let b = ''; req.on('data', (d) => (b 
   const un = await api('/api/station/unpair', {});
   ok(un.s === 200 && !un.j.paired && S.unpaired === 1, 'gỡ ghép cặp: báo Socin thu hồi khoá');
 
-  h.close(); hub.close(); if (S.link) S.link.destroy(); socin.close();
+  h.close(); hub.close(); if (S.link) S.link.destroy(); socin.close(); ollama.close();
   try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
   console.log(`\n${pass} đạt, ${fail} lỗi`); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
