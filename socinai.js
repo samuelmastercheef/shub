@@ -499,13 +499,29 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   const claudeDesktopPath = () => process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json') : process.platform === 'win32' ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json') : path.join(os.homedir(), '.config', 'Claude', 'claude_desktop_config.json');
   // Trong app desktop, process.execPath là tệp chạy Electron: cần ELECTRON_RUN_AS_NODE để chạy như Node, không mở cửa sổ app.
   const stdioEntry = () => ({ command: process.execPath, args: [path.join(ROOT, 'mcp-stdio.js')], env: { SHUB_WORKSPACE: WS, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) } });
-  const mcpPub = () => { const c = mcpCfg(); return { enabled: c.enabled, mode: c.mode, toolset: c.toolset, url: `http://127.0.0.1:${cfg.port}/mcp`, token: c.token, log: mcpLog.slice(0, 10), stdio: stdioEntry(), claudeDesktop: claudeDesktopPath(), cursor: { mcpServers: { socin: { url: `http://127.0.0.1:${cfg.port}/mcp`, headers: { Authorization: `Bearer ${c.token}` } } } } }; };
+  const mcpPub = () => { const c = mcpCfg(); return { enabled: c.enabled, mode: c.mode, toolset: c.toolset, url: `http://127.0.0.1:${cfg.port}/mcp`, token: c.token, log: mcpLog.slice(0, 10), stdio: stdioEntry(), claudeDesktop: claudeDesktopPath(), claudeCodeCmd: claudeCodeCmd(), claudeCode: !!claudeBin(), cursor: { mcpServers: { socin: { url: `http://127.0.0.1:${cfg.port}/mcp`, headers: { Authorization: `Bearer ${c.token}` } } } } }; };
   function addToClaudeDesktop() {
     const f = claudeDesktopPath(); let j = {};
     if (fs.existsSync(f)) { try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { bad('File cấu hình Claude Desktop đang lỗi JSON, sửa tay trước: ' + f); } fs.copyFileSync(f, f + '.bak-shub'); }
     j.mcpServers = { ...(j.mcpServers || {}), socin: stdioEntry() };
     fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(j, null, 2));
     return f;
+  }
+
+  // Claude Code: thêm máy chủ MCP "socin" (cầu nối stdio, phạm vi user = mọi thư mục) bằng chính lệnh `claude mcp add`.
+  // Dùng stdio thay HTTP: cấu hình không chứa mã khoá và vẫn chạy khi cổng 4777 bận phải nhảy sang cổng khác.
+  const CC_ENV = () => ({ ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin:${path.join(os.homedir(), '.local', 'bin')}:${path.join(os.homedir(), '.claude', 'local')}` });
+  const claudeBin = () => { if (process.env.SHUB_CLAUDE_BIN) return process.env.SHUB_CLAUDE_BIN; const r = spawnSync('sh', ['-c', 'command -v claude'], { encoding: 'utf8', env: CC_ENV() }); return r.status === 0 ? r.stdout.trim() : ''; };
+  const claudeCodeArgs = () => { const e = stdioEntry(); return ['mcp', 'add', 'socin', '--scope', 'user', ...Object.entries(e.env).flatMap(([k, v]) => ['-e', `${k}=${v}`]), '--', e.command, ...e.args]; };
+  const shq = (a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'\\''`)}'`);
+  const claudeCodeCmd = () => ['claude', ...claudeCodeArgs()].map(shq).join(' ');
+  function addToClaudeCode() {
+    const bin = claudeBin(); if (!bin) bad('Chưa cài Claude Code (lệnh claude). Cài xong rồi bấm lại, hoặc chép lệnh bên dưới chạy trong Terminal.');
+    const opt = { encoding: 'utf8', env: CC_ENV(), cwd: os.homedir(), timeout: 30000 };
+    spawnSync(bin, ['mcp', 'remove', 'socin', '--scope', 'user'], opt); // có bản cũ (vd HTTP dán tay) thì thay
+    const r = spawnSync(bin, claudeCodeArgs(), opt);
+    if (r.status !== 0) bad('Claude Code báo lỗi: ' + String(r.stderr || r.stdout || r.error || '').trim().slice(0, 300));
+    return String(r.stdout || '').trim().slice(0, 300);
   }
 
   // ---------- lưu trữ ----------
@@ -646,6 +662,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
         if (b.newToken) c.token = crypto.randomBytes(24).toString('base64url');
         saveMcp(c); return json(res, 200, mcpPub()), true;
       }
+      if (r === 'gateway/claude-code' && post) { ensureToken(); const c = mcpCfg(); if (!c.enabled) { c.enabled = true; saveMcp(c); } const out = addToClaudeCode(); return json(res, 200, { ok: true, out, note: 'Đã thêm "socin" vào Claude Code (mọi thư mục). Mở phiên claude mới, gõ /mcp để thấy Socin.' }), true; }
       if (r === 'gateway/claude-desktop' && post) { ensureToken(); const f = addToClaudeDesktop(); return json(res, 200, { ok: true, path: f, note: 'Khởi động lại Claude Desktop để thấy Socin.' }), true; }
       return json(res, 404, { error: 'not found' }), true;
     } catch (e) { return json(res, [401, 409, 413, 429, 502].includes(e.code) ? e.code : 400, { error: String(e.message || e) }), true; }
