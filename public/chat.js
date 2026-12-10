@@ -294,7 +294,8 @@ function renderHead() {
 function renderEngine() {
   const e = S.engine; const el = $('engine');
   const ai = S.account.ai;
-  el.textContent = e === 'socin' ? `AI Socin${ai ? ' · ' + (ai.provider_label || ai.provider) : ''}` : e === 'device' ? `Trên máy · ${S.llm ? S.llm.config.model : ''}` : e === 'rules' ? 'Bộ hiểu lệnh' : '';
+  el.textContent = e === 'socin' ? `AI Socin${S.engineModel ? ' · ' + S.engineModel : ai ? ' · ' + (ai.provider_label || ai.provider) : ''}` : e === 'device' ? `Trên máy · ${S.llm ? S.llm.config.model : ''}` : e === 'rules' ? 'Bộ hiểu lệnh' : '';
+  el.title = e === 'socin' && S.engineNote ? S.engineNote : '';
   el.hidden = !e || S.view !== 'chat';
 }
 function renderAll() { renderHead(); renderList(); if (S.view === 'chat') renderMsgs(); renderEngine(); }
@@ -697,7 +698,8 @@ async function send(text, opt = {}) {
       } finally { if (S.ctl === ctl) S.ctl = null; }
     };
     const stopped = () => { const t = A.liveVisible(S.live); S.live = ''; return { ok: true, content: [{ type: 'text', text: (t ? t + '\n\n' : '') + '(đã dừng)' }] }; };
-    const finish = (r, fallbackOk) => { if (r.aborted || abort) return stopped(); S.live = ''; return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: fallbackOk && !!r.fallback, error: r.error || 'lỗi' }; };
+    // AI Socin hết hạn mức (429), quá tải (5xx) hay mất mạng thì cũng chuyển sang model trên máy (máy chủ cũ chỉ báo fallback khi lỗi tạm).
+    const finish = (r, fallbackOk) => { if (r.aborted || abort) return stopped(); S.live = ''; if (r.ok) { S.engineModel = r.switched && r.model ? r.model : ''; S.engineNote = r.switched || ''; } return r.ok ? { ok: true, content: r.content } : { ok: false, fallback: fallbackOk && (!!r.fallback || !!r.offline || r.status === 429 || Number(r.status) >= 500), error: r.error || 'lỗi' }; };
     const cmp = () => (S.chats.find((x) => x.id === chatId) || {}).compact; // phần cũ đã nén thì gửi bản tóm tắt thay cho phần đó
     const socin = S.account.linked && pref !== 'local' ? async (messages) => finish(await ask('/api/ai/socin', { messages: A.trimHistory(CC.forModel(messages, cmp())), tools: apiTools, context }), true) : null;
     const device = llm && llm.ready && pref !== 'socin' ? async (messages) => finish(await ask('/api/ai/llm/chat', { messages: CC.forModel(messages, cmp()), tools: apiTools, context }), false) : null;

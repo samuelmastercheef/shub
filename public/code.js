@@ -613,6 +613,17 @@ function teamBox(st) {
     <div class="sm mut" id="teamLessonsBox" hidden></div>
     ${m ? `<div class="sm mut">${m.ramGb} GB RAM · ${esc(p.label)} · ngữ cảnh ${Math.round(m.numCtx / 1024)}K.${p.id === 'big' ? ' Thợ + Thư ký cùng nạp (~23 GB + 18 GB) vừa bộ nhớ GPU; tránh model trên 50 GB khi chạy song song (macOS chỉ cho GPU ~75% RAM).' : ''}</div>` : ''}`;
 }
+/** Dự phòng giữa các lõi: lõi vừa lỗi tạm nghỉ (lượt sau dùng lõi kế), nhật ký lần chuyển gần nhất. */
+function failoverBox(st) {
+  const cool = st.cooling || []; const sw = (st.switches || []).slice(0, 5);
+  const name = (e) => esc(((st.engines || {})[e] || {}).label || e || '—');
+  const t = (ms) => new Date(ms).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  if (!cool.length && !sw.length) return '<div class="sm mut">Dự phòng: lõi lỗi (hết hạn mức, khoá sai, quá tải, mất mạng) sẽ tạm nghỉ và tự chuyển sang lõi kế. Chưa có lần chuyển nào.</div>';
+  return `<h4>Dự phòng</h4>
+    ${cool.map((c) => `<div class="sm">⏸ <b>${esc(c.label)}</b> nghỉ còn ${Math.max(1, Math.round(c.secondsLeft / 60))} phút · ${esc(c.why)}</div>`).join('')}
+    ${sw.map((x) => `<div class="sm mut">${t(x.at)} · ${esc((st.roles[x.role] || {}).label || x.role)}: ${name(x.from)} → ${x.to ? name(x.to) : 'dừng'} · ${esc(x.why)}</div>`).join('')}
+    ${cool.length ? '<button class="ghost sm" id="coolReset">Thử lại ngay</button>' : ''}`;
+}
 /** Lõi Claude Code: dùng lệnh claude đã đăng nhập trên máy (gói Pro/Max hoặc khoá API), không qua máy chủ Socin. */
 function claudeBox(st) {
   const c = (st.config.claude || {}); const list = st.claudeModels || ['', 'sonnet', 'opus', 'haiku'];
@@ -632,6 +643,7 @@ function renderRoles(st) {
     <div class="sm">Lõi: ${['socin', 'claude', 'device', 'gemini', 'jcode', 'opencode', 'codex'].map((e) => `${dot(h[e])}${esc(ENGINE_NAME[e])}`).join(' · ')}</div>
     <div class="row sm"><input id="gemKey" type="password" placeholder="${st.geminiKey ? 'Đã có khoá Gemini (nhập để đổi)' : 'Khoá Gemini (aistudio.google.com/apikey)'}" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px">
       <select id="gemModel">${st.geminiModels.map((m) => `<option ${st.config.gemini.model === m ? 'selected' : ''}>${m}</option>`).join('')}</select><button class="ghost sm" id="gemSave">Lưu</button></div>
+    ${failoverBox(st)}
     ${claudeBox(st)}
     ${teamBox(st)}
     <div class="sm mut">7 ngày: đám mây ${n(u.cloud)} token · trên máy ${n(u.local)} token · thư ký tiết kiệm ${n(u.saved)} token. Chưa có jcode/Codex thì cài theo hướng dẫn của từng dự án, Socin tự nhận.</div>`;
@@ -652,6 +664,7 @@ function renderRoles(st) {
   const tv = $('teamSave'); if (tv) tv.onclick = () => saveRoles({ team: { verify: $('teamVerify').value.trim(), rounds: Number($('teamRounds').value) } });
   const cs = $('ccModel'); if (cs) cs.onchange = () => saveRoles({ claude: { model: cs.value } });
   const ct = $('ccTest'); if (ct) ct.onclick = async () => { ct.disabled = true; $('ccRes').textContent = 'Đang hỏi thử Claude Code…'; const r = await api('POST', '/api/roles/claude/test', {}).catch((e) => ({ ok: false, error: e.message })); $('ccRes').textContent = r.ok ? `Dùng được (model ${r.model}). Chọn "Claude Code" ở vai Điều phối để dùng gói Claude của anh.` : r.error; ct.disabled = false; };
+  const cr = $('coolReset'); if (cr) cr.onclick = async () => renderRoles(await api('POST', '/api/roles/cool/reset', {}).catch((e) => (alert(e.message), st)));
   $('gemSave').onclick = async () => { const k = $('gemKey').value.trim(); renderRoles(await api('POST', '/api/roles/config', { gemini: { model: $('gemModel').value }, ...(k ? { geminiKey: k } : {}) }).catch((e) => (alert(e.message), st))); };
 }
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#modelPop,#modelBtn')) $('modelPop').hidden = true; });

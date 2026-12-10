@@ -19,7 +19,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
   const DIR = path.join(WS, 'socin-studio');
   const JDIR = path.join(DIR, 'journal');
   fs.mkdirSync(JDIR, { recursive: true });
-  const F = { cfg: path.join(DIR, 'roles.json'), keys: path.join(DIR, 'roles-keys.json'), usage: path.join(DIR, 'roles-usage.json') };
+  const F = { cfg: path.join(DIR, 'roles.json'), keys: path.join(DIR, 'roles-keys.json'), usage: path.join(DIR, 'roles-usage.json'), switches: path.join(DIR, 'roles-switches.json') };
   const rj = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   const wj = (f, v, mode) => { fs.writeFileSync(f, JSON.stringify(v), mode ? { mode } : undefined); if (mode) try { fs.chmodSync(f, mode); } catch {} };
   const doFetch = fetchImpl || fetch;
@@ -34,6 +34,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
 
   // ---------- sức khoẻ các lõi (lưu 15 giây) ----------
   let healthCache = null;
+  let cool = {}; // lõi đang tạm nghỉ sau khi lỗi: { engine: { cls, fails, until, at, error } }
   async function health(force) {
     if (!force && healthCache && Date.now() - healthCache.at < 15000) return healthCache.h;
     const c = config(); const key = geminiKey();
@@ -47,8 +48,14 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     if (models) { try { const st = await ai.llmStatus(); device = !!st.ready; } catch { device = models.length > 0; } }
     const h = { online, socin: socinUp && (!ai.socinLinked || ai.socinLinked()), device, gemini: !!key, claude: !!which('claude'), jcode: !!which('jcode'), opencode: !!which('opencode'), codex: !!which('codex'), codexOss: c.codex.oss };
     healthCache = { at: Date.now(), h };
+    // Có mạng lại: lõi đám mây đang nghỉ vì mất kết nối được thử lại ngay (lỗi khoá/hạn mức vẫn nghỉ đủ giờ)
+    if (online) for (const [e, x] of Object.entries(cool)) if (x.cls === 'network' && h[e]) cool = R.noteOk(cool, e);
     return h;
   }
+  // ---------- lõi đang tạm nghỉ + nhật ký lần chuyển ----------
+  // Lõi vừa lỗi (hết hạn mức, khoá sai, quá tải, mất kết nối) được cho nghỉ để lượt sau dùng ngay lõi kế; nhật ký giữ 50 lần chuyển gần nhất.
+  const switches = () => { const v = rj(F.switches, []); return Array.isArray(v) ? v : []; };
+  const logSwitch = (x) => { try { wj(F.switches, [{ at: Date.now(), ...x }, ...switches()].slice(0, 50)); } catch {} };
   const markOffline = () => { if (healthCache) healthCache.h = { ...healthCache.h, online: false, socin: false }; };
 
   // ---------- gọi từng lõi ----------
@@ -122,7 +129,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
   /** Hỏi theo vai: thử lần lượt các lõi dùng được. Trả { ok, content, engine, offline, reason, tried }. */
   async function ask({ role = 'lead', messages = [], tools = [], context = '', profile = '' }) {
     const h = await health();
-    const p = R.pick(role, config(), h);
+    const p = R.pick(role, config(), h, cool);
     if (!p.engines.length) return { ok: false, offline: p.offline, error: p.offline ? 'Mất mạng và chưa có model trên máy. Cài Ollama và tải model ở nút Model để làm việc offline.' : 'Chưa có lõi nào dùng được cho vai này. Đăng nhập Socin, nhập khoá Gemini hoặc cài model trên máy.' };
     // Claude chỉ thiết kế: vai Điều phối ở Socin Code nhận thêm luật chia việc cho thợ tại máy
     if (role === 'lead' && profile === 'code' && config().team.design) context = R.TEAM_RULE + (context ? '\n\n' + context : '');
@@ -130,7 +137,16 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     for (const e of p.engines) {
       const r = await callEngine(e, { messages, tools, context, profile, role });
       tried.push({ engine: e, ok: !!r.ok, error: r.ok ? '' : r.error });
+      if (!r.ok && !r.aborted) {
+        const before = cool[e]; cool = R.noteFail(cool, e, r);
+        if (cool[e] !== before) { // lõi bị cho nghỉ (lỗi do nội dung thì không): ghi lần chuyển
+          const stop = e === 'socin' && r.fallback === false && !r.offline && r.status && r.status < 500;
+          const next = stop ? '' : p.engines[p.engines.indexOf(e) + 1] || '';
+          logSwitch({ role, from: e, to: next, why: `${R.COOL_LABEL[cool[e].cls]}: ${String(r.error || '').slice(0, 160)}`, coolS: Math.round((cool[e].until - Date.now()) / 1000) });
+        }
+      }
       if (r.ok) {
+        cool = R.noteOk(cool, e);
         const inTok = (r.usage && (r.usage.input || r.usage.input_tokens)) || R.historyTokens(messages) + R.tokens(context);
         const outTok = (r.usage && (r.usage.output || r.usage.output_tokens)) || R.historyTokens([{ content: r.content }]);
         record({ engine: e, input: inTok, output: outTok });
@@ -263,7 +279,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const n = Math.max(1, Math.min(3, Number.isFinite(+a.attempts) && +a.attempts > 0 ? Math.round(+a.attempts) : c.team.attempts));
     const canIso = !!wt && a.isolate !== false && wt.isRepo(w.path);
     let r;
-    const pool = !canIso || n < 2 ? [] : a.engine && a.engine !== 'auto' ? [String(a.engine)] : R.pick('worker', c, h).engines.filter((e) => (e === 'device' ? !!ct : ['jcode', 'opencode', 'codex'].includes(e)));
+    const pool = !canIso || n < 2 ? [] : a.engine && a.engine !== 'auto' ? [String(a.engine)] : R.pick('worker', c, h, cool).engines.filter((e) => (e === 'device' ? !!ct : ['jcode', 'opencode', 'codex'].includes(e)));
     if (pool.length) {
       const runs = await Promise.all(Array.from({ length: n }, (_, i) => delegateOne(w, { ...a, engine: pool[i % pool.length], name: `${a.name ? a.name + ' · ' : ''}bản ${i + 1}`, isolate: true }, `${session}#b${i}`, wt, ct).catch((e) => ({ text: String(e.message || e), isError: true }))));
       const info = runs.map((x) => ({ id: x.worker, state: x.state || 'error', verified: x.verified, size: x.worker && x.state === 'ready' ? R.diffSize(wt.diff(w.id, x.worker)) : 0 }));
@@ -297,7 +313,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const task = String(a.task || '').trim(); if (!task) return { text: 'Thiếu nội dung việc (task).', isError: true };
     const h = await health(); const c = config();
     let engine = String(a.engine || 'auto');
-    if (engine === 'auto') engine = R.pick('worker', c, h).engines[0] || '';
+    if (engine === 'auto') engine = R.pick('worker', c, h, cool).engines[0] || '';
     if (!engine) return { text: 'Chưa có thợ phụ nào dùng được. Nhập khoá Gemini, cài jcode hoặc Codex, hoặc cài model trên máy.', isError: true };
     if (!R.usable(engine, h)) return { text: `${(R.ENGINES[engine] || {}).label || engine} chưa dùng được trên máy này${!h.online ? ' (đang mất mạng)' : ''}.`, isError: true };
     const scope = T.cleanScope(a.scope && (Array.isArray(a.scope) ? a.scope.length : String(a.scope).trim()) ? a.scope : w.scope);
@@ -431,9 +447,11 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
 
   async function status(force) {
     const c = config(); const h = await health(force);
-    const picks = {}; for (const r of R.ROLE_IDS) { const p = R.pick(r, c, h); picks[r] = { engine: p.engines[0] || '', label: p.engines[0] ? R.ENGINES[p.engines[0]].label : 'chưa có', reason: p.reason }; }
+    const picks = {}; for (const r of R.ROLE_IDS) { const p = R.pick(r, c, h, cool); picks[r] = { engine: p.engines[0] || '', label: p.engines[0] ? R.ENGINES[p.engines[0]].label : 'chưa có', reason: p.reason }; }
     const deviceModels = (ai.listModels ? await ai.listModels().catch(() => null) : null) || [];
-    return { config: c, health: h, picks, deviceModels, machine: ai.machine ? ai.machine() : null, roles: R.ROLES, engines: R.ENGINES, geminiModels: R.GEMINI_MODELS, claudeModels: R.CLAUDE_MODELS, geminiKey: !!geminiKey(), usage: R.usageSummary(usage(), 7) };
+    return { config: c, health: h, picks, deviceModels, machine: ai.machine ? ai.machine() : null, roles: R.ROLES, engines: R.ENGINES, geminiModels: R.GEMINI_MODELS, claudeModels: R.CLAUDE_MODELS, geminiKey: !!geminiKey(), usage: R.usageSummary(usage(), 7),
+      cooling: Object.entries(cool).filter(([e]) => R.cooling(cool, e)).map(([e, x]) => ({ engine: e, label: (R.ENGINES[e] || {}).label || e, why: R.COOL_LABEL[x.cls], error: x.error, secondsLeft: Math.round((x.until - Date.now()) / 1000) })),
+      switches: switches().slice(0, 20) };
   }
 
   // ---------- HTTP /api/roles/* ----------
@@ -455,6 +473,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       if (r === 'lessons' && !post) { const p = String(u.searchParams.get('path') || ''); if (!path.isAbsolute(p)) bad('Thiếu đường dẫn thư mục.'); const w = { path: p }; return json(res, 200, { lines: lessonsRead(w).slice(-100) }), true; }
       if (r === 'lessons' && post) { const b = await body(req); if (!path.isAbsolute(String(b.path || ''))) bad('Thiếu đường dẫn thư mục.'); return json(res, 200, lessons({ path: b.path }, { action: b.action === 'clear' ? 'clear' : 'add', text: b.text })), true; }
       if (r === 'claude/test' && post) return json(res, 200, await testClaude()), true;
+      if (r === 'cool/reset' && post) { cool = {}; return json(res, 200, await status()), true; }
       if (r === 'ask' && post) { const b = await bigBody(req); return json(res, 200, await ask({ role: R.ROLES[b.role] ? b.role : 'lead', messages: Array.isArray(b.messages) ? b.messages : [], tools: Array.isArray(b.tools) ? b.tools : [], context: String(b.context || ''), profile: b.profile === 'code' ? 'code' : '' })), true; }
       if (r === 'compress' && post) { const b = await bigBody(req); return json(res, 200, await compress(Array.isArray(b.messages) ? b.messages : [], { kind: b.kind === 'chat' ? 'chat' : '', force: b.force === true })), true; }
       if (r === 'journal' && !post) return json(res, 200, { lines: journalRead(u.searchParams.get('project') || 'chung', 200) }), true;

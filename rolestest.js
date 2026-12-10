@@ -26,6 +26,15 @@ const a = (s) => ({ role: 'assistant', content: txt(s) });
   ok(/chưa dùng được/.test(R.pick('lead', { roles: { lead: 'gemini' } }, { ...all, gemini: false }).reason), 'lõi chọn tay chưa dùng được thì báo lý do');
   ok(R.cleanConfig({ roles: { lead: 'xx' }, compressAt: 5, gemini: { model: 'a b' } }).roles.lead === 'auto' && R.cleanConfig({ compressAt: 5 }).compressAt === 3000 && R.cleanConfig({ gemini: { model: 'a b' } }).gemini.model === 'gemini-2.5-flash', 'làm sạch cấu hình');
 
+  // ---- lõi lỗi thì tạm nghỉ ----
+  ok(R.failClass({ status: 429 }) === 'quota' && R.failClass({ status: 401 }) === 'auth' && R.failClass({ offline: true }) === 'network' && R.failClass({ status: 529 }) === 'server' && R.failClass({ error: 'Not logged in' }) === 'auth' && R.failClass({ status: 400, error: 'Thiếu tin nhắn' }) === 'other', 'phân loại lỗi lõi');
+  let cl = R.noteFail({}, 'socin', { status: 429, error: 'hết hạn mức' }, 1000);
+  ok(cl.socin.until === 1000 + 600000 && R.cooling(cl, 'socin', 2000), 'AI Socin hết hạn mức: nghỉ 10 phút');
+  ok(R.pick('lead', {}, all, cl, 2000).engines.join() === 'gemini,device,socin' && /tạm nghỉ/.test(R.pick('lead', {}, all, cl, 2000).reason), 'lõi đang nghỉ xếp cuối, lý do nói rõ');
+  ok(R.pick('lead', {}, all, cl, 1000 + 600001).engines[0] === 'socin', 'hết giờ nghỉ: quay về lõi chính');
+  ok(R.noteFail({}, 'gemini', { status: 400, error: 'yêu cầu sai' }).gemini === undefined, 'lỗi do yêu cầu không cho nghỉ');
+  ok(R.coolMs('server', 1) === 60000 && R.coolMs('server', 3) === 240000 && R.coolMs('network', 9) === 900000, 'mất kết nối/quá tải: nghỉ 1 phút tăng dần tới 15 phút');
+
   // ---- nén lịch sử ----
   const long = []; for (let i = 0; i < 20; i++) { long.push(u('việc ' + i + ' ' + 'x'.repeat(3000))); long.push({ role: 'assistant', content: [{ type: 'tool_use', id: 't' + i, name: 'read_file', input: { path: 'a' + i + '.js' } }] }); long.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 't' + i, content: txt('nội dung') }] }); long.push(a('xong ' + i)); }
   const plan = R.compressPlan(long, {});
@@ -75,7 +84,10 @@ const a = (s) => ({ role: 'assistant', content: txt(s) });
   ok(r.ok && r.engine === 'device' && /chuyển sang/.test(r.reason) && calls.map((c) => c[0]).join() === 'socin,device', 'AI Socin rớt mạng giữa chừng: tự chuyển sang model trên máy');
   r = await roles.ask({ role: 'lead', messages: [u('chào')] });
   ok(r.ok && r.engine === 'device' && r.offline, 'sau khi rớt mạng: đi thẳng model trên máy, báo đang offline');
+  let st2 = await roles.status();
+  ok(st2.cooling.some((x) => x.engine === 'socin') && st2.switches[0].from === 'socin' && st2.switches[0].to === 'device' && st2.switches[0].role === 'lead', 'trạng thái: AI Socin đang nghỉ + nhật ký lần chuyển sang máy');
   socinFails = false; socinUp = true; await roles.health(true);
+  ok(!(await roles.status()).cooling.some((x) => x.engine === 'socin'), 'có mạng lại: AI Socin hết nghỉ ngay');
   fs.writeFileSync(path.join(WS, 'socin-studio', 'roles-keys.json'), JSON.stringify({ gemini: 'k'.repeat(30) }));
   fs.writeFileSync(path.join(WS, 'socin-studio', 'roles.json'), JSON.stringify({ roles: { lead: 'gemini' } }));
   await roles.health(true);

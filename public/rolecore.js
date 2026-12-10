@@ -89,8 +89,39 @@
     return !!h[engine];
   }
 
-  /** Danh sách lõi theo thứ tự thử cho một vai. Mất mạng: chỉ lõi trên máy. Trả { engines, offline, reason }. */
-  function pick(role, config, health) {
+  // ---------- sức khoẻ lõi: lõi vừa lỗi thì tạm nghỉ, lượt sau dùng lõi kế ----------
+  // Lỗi mạng/quá tải nghỉ 1 phút tăng dần tới 15 phút; hết hạn mức 10 phút; khoá sai 30 phút. Hết giờ nghỉ thì thử lại một lượt.
+  const MIN = 60000;
+  /** Phân loại kết quả lỗi của một lõi: { status, offline, error } → auth | quota | network | server | other. */
+  function failClass(r) {
+    const x = r || {}; const st = Number(x.status) || 0; const msg = String(x.error || '');
+    if (st === 401 || st === 403 || /từ chối khoá|khoá sai|chưa đăng nhập|not logged in|unauthori[sz]ed|invalid api key/i.test(msg)) return 'auth';
+    if (st === 429 || /hạn mức|giới hạn tốc độ|rate limit|quota/i.test(msg)) return 'quota';
+    if (x.offline || /kết nối|mất mạng|timeout|quá thời gian|ECONNREFUSED|fetch failed/i.test(msg)) return 'network';
+    if (st >= 500 || /quá tải|overloaded|tạm lỗi/i.test(msg)) return 'server';
+    return 'other';
+  }
+  function coolMs(cls, fails) {
+    if (cls === 'other') return 0; // lỗi do nội dung/yêu cầu: lõi vẫn khoẻ, không cho nghỉ
+    if (cls === 'auth') return 30 * MIN;
+    if (cls === 'quota') return 10 * MIN;
+    return Math.min(15 * MIN, MIN * Math.pow(2, Math.max(0, (fails || 1) - 1)));
+  }
+  const COOL_LABEL = { auth: 'khoá sai / chưa đăng nhập', quota: 'hết hạn mức', network: 'mất kết nối / quá thời gian', server: 'quá tải', other: 'lỗi' };
+  /** Ghi một lần lỗi của lõi vào bảng sức khoẻ (trả bảng mới, không sửa bảng cũ). */
+  function noteFail(cool, engine, r, now = Date.now()) {
+    const c = { ...(cool || {}) }; const prev = c[engine]; const cls = failClass(r); const fails = (prev ? prev.fails : 0) + 1;
+    if (!coolMs(cls, fails)) return c;
+    c[engine] = { cls, fails, until: now + coolMs(cls, fails), at: now, error: String((r && r.error) || '').slice(0, 200) };
+    return c;
+  }
+  function noteOk(cool, engine) { const c = { ...(cool || {}) }; delete c[engine]; return c; }
+  const cooling = (cool, engine, now = Date.now()) => !!(cool && cool[engine] && cool[engine].until > now);
+  /** Xếp lõi đang nghỉ xuống cuối (vẫn giữ làm phương án cuối nếu mọi lõi đều nghỉ). */
+  const byHealth = (engines, cool, now = Date.now()) => [...engines.filter((e) => !cooling(cool, e, now)), ...engines.filter((e) => cooling(cool, e, now))];
+
+  /** Danh sách lõi theo thứ tự thử cho một vai. Mất mạng: chỉ lõi trên máy. cool: bảng sức khoẻ (lõi đang nghỉ xếp cuối). Trả { engines, offline, reason }. */
+  function pick(role, config, health, cool, now = Date.now()) {
     const R = ROLES[role] || ROLES.lead; const c = cleanConfig(config); const h = health || {};
     const chosen = c.roles[role] || 'auto';
     // Đội model tại máy (Claude chỉ thiết kế): thợ tại máy nhận việc trước, rồi jcode/Codex, cuối cùng mới Gemini
@@ -99,9 +130,11 @@
     // Vai Điều phối và Thư ký cần trò chuyện từng bước (gọi lệnh) nên bỏ lõi chỉ nhận việc trọn gói (jcode, codex)
     if (role !== 'worker') list = list.filter((e) => ENGINES[e].chat);
     const offline = !h.online;
-    const ok = list.filter((e) => usable(e, h));
+    const ok0 = list.filter((e) => usable(e, h));
+    const ok = byHealth(ok0, cool, now);
     let reason = '';
     if (offline && c.offlineAuto) reason = 'Mất mạng: chuyển sang lõi trên máy.';
+    else if (ok0[0] && ok[0] !== ok0[0]) { const x = cool[ok0[0]]; reason = `${ENGINES[ok0[0]].label} đang tạm nghỉ (${COOL_LABEL[x.cls] || 'lỗi'}, còn ${Math.max(1, Math.round((x.until - now) / MIN))} phút), tạm dùng ${ENGINES[ok[0]].label}.`; }
     else if (chosen !== 'auto' && ok[0] !== chosen) reason = `${ENGINES[chosen].label} chưa dùng được, tạm dùng ${ok[0] ? ENGINES[ok[0]].label : 'lõi khác'}.`;
     return { engines: offline && !c.offlineAuto ? [] : ok, offline, reason };
   }
@@ -361,5 +394,5 @@
     return `- ${ts} · ${who}: ${tag}${String(text).replace(/\s+/g, ' ').trim().slice(0, 600)}`;
   }
 
-  return { ENGINES, ROLES, ROLE_IDS, GEMINI_MODELS, CLAUDE_MODELS, CC_TOOL_RULE, claudeCodePrompt, parseClaudeCode, REVIEW_OPTS, diffSize, pickBest, reviewEngine, reviewPrompt, parseReview, lessonLine, relevantLessons, DEFAULTS, TEAM_RULE, WORKER_SYSTEM, TEAM_WORKER_ORDER, cleanVerify, cleanConfig, usable, pick, tokens, msgText, historyTokens, safeCut, compressPlan, compressPrompt, roughSummary, applySummary, classify, workerPrompt, toOpenAI, toOpenAITools, fromOpenAI, addUsage, usageSummary, journalLine };
+  return { failClass, coolMs, COOL_LABEL, noteFail, noteOk, cooling, byHealth, ENGINES, ROLES, ROLE_IDS, GEMINI_MODELS, CLAUDE_MODELS, CC_TOOL_RULE, claudeCodePrompt, parseClaudeCode, REVIEW_OPTS, diffSize, pickBest, reviewEngine, reviewPrompt, parseReview, lessonLine, relevantLessons, DEFAULTS, TEAM_RULE, WORKER_SYSTEM, TEAM_WORKER_ORDER, cleanVerify, cleanConfig, usable, pick, tokens, msgText, historyTokens, safeCut, compressPlan, compressPrompt, roughSummary, applySummary, classify, workerPrompt, toOpenAI, toOpenAITools, fromOpenAI, addUsage, usageSummary, journalLine };
 });
