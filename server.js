@@ -34,12 +34,14 @@ const DEFAULT_APPS = [
   { id: 'chat', name: 'S Chat', icon: '💬', type: 'launch', command: 'open -a "S Chat"', desc: 'Chat Telegram đa tài khoản' },
   { id: 'vpn', name: 'S VPN', icon: '🔒', type: 'launch', command: 'open -a "S VPN"', desc: 'VPN riêng WireGuard' },
   { id: 'clean', name: 'S Clean', icon: '🧹', type: 'launch', command: 'open -a "S Clean"', desc: 'Dọn dẹp MacBook' },
-  { id: 'terminal', name: 'Terminal Socin', icon: '⌨️', type: 'launch', command: 'open -a "Terminal Socin"', desc: 'Terminal riêng có menu lệnh nhanh' },
+  { id: 'terminal', name: 'S Terminal', icon: '⌨️', type: 'internal', path: '/terminal.html', desc: 'Terminal ngay trong Studio: nhiều phiên, menu lệnh nhanh, AI chạy lệnh khi bạn đồng ý' },
 ];
 const APPS = Array.isArray(cfg.apps) && cfg.apps.length ? [...cfg.apps] : [...DEFAULT_APPS];
 if (!APPS.some((a) => a.id === 'vps')) APPS.splice(2, 0, DEFAULT_APPS.find((a) => a.id === 'vps'));
 if (!APPS.some((a) => a.id === 'ci')) { const i = APPS.findIndex((a) => a.id === 'test'); APPS.splice(i >= 0 ? i : 0, 0, DEFAULT_APPS.find((a) => a.id === 'ci')); }
 for (const id of ['github', 'files', 'claude', 'creator', 'xpub', 'zoom', 'remote', 'sgame', 'browser', 'skills']) if (!APPS.some((a) => a.id === id)) { const i = APPS.findIndex((a) => a.id === 'vps'); APPS.splice(i >= 0 ? i + 1 : APPS.length, 0, DEFAULT_APPS.find((a) => a.id === id)); }
+// App "Terminal Socin" riêng trên Mac đã thay bằng S Terminal trong Studio: đổi mục mặc định cũ (config.json chép từ bản trước) sang trang mới.
+{ const i = APPS.findIndex((a) => a.id === 'terminal' && a.type === 'launch' && /Terminal Socin/.test(String(a.command || ''))); if (i >= 0) APPS[i] = DEFAULT_APPS.find((a) => a.id === 'terminal'); }
 const appById = (id) => APPS.find((a) => a.id === id);
 const WS = expand(cfg.workspace);
 const REPOS = path.join(WS, 'repos');
@@ -396,6 +398,8 @@ const browserHandle = require('./socinbrowser')({ WS, json, body, ai: aiHandle }
 // Điều khiển ứng dụng máy tính qua agent-desktop (tuỳ chọn, mặc định tắt, mỗi thao tác hỏi người dùng)
 const desktopHandle = require('./socindesktop')({ WS, json, body, ai: aiHandle });
 // Thư viện plugin: plugins/<id>/socin-plugin.json; lệnh plugin cất trong thư viện, AI gọi khi cần (socin_find, socin_run)
+// S Terminal: terminal trong Studio (nhóm Công cụ), lệnh terminal_run cho AI luôn hỏi trước
+const termHandle = require('./socinterminal')({ WS, json, body, ai: aiHandle });
 const pluginsHandle = require('./plugins')({ WS, ROOT, json, body, ai: aiHandle });
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -426,6 +430,7 @@ const server = http.createServer(async (req, res) => {
     if (await stationHandle(req, res, u)) return;
     if (await browserHandle(req, res, u)) return;
     if (await desktopHandle(req, res, u)) return;
+    if (await termHandle(req, res, u)) return;
     if (await projHandle(req, res, u)) return;
     if (await threadHandle(req, res, u)) return;
     if (await importHandle(req, res, u)) return;
