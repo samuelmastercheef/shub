@@ -45,7 +45,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     }
     let device = false;
     if (models) { try { const st = await ai.llmStatus(); device = !!st.ready; } catch { device = models.length > 0; } }
-    const h = { online, socin: socinUp && (!ai.socinLinked || ai.socinLinked()), device, gemini: !!key, jcode: !!which('jcode'), opencode: !!which('opencode'), codex: !!which('codex'), codexOss: c.codex.oss };
+    const h = { online, socin: socinUp && (!ai.socinLinked || ai.socinLinked()), device, gemini: !!key, claude: !!which('claude'), jcode: !!which('jcode'), opencode: !!which('opencode'), codex: !!which('codex'), codexOss: c.codex.oss };
     healthCache = { at: Date.now(), h };
     return h;
   }
@@ -68,8 +68,53 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const ch = d.choices && d.choices[0];
     return { ok: true, content: R.fromOpenAI(ch && ch.message), usage: d.usage ? { input: d.usage.prompt_tokens, output: d.usage.completion_tokens } : null };
   }
+  // Claude Code: `claude -p` với gói Claude của người dùng. Tắt mọi công cụ sẵn có và MCP của Claude Code (--tools "", --strict-mcp-config),
+  // chạy trong thư mục trống; lệnh của Studio đi qua thẻ <tool_call> (xem RoleCore.claudeCodePrompt) để Studio vẫn hỏi trước khi sửa/chạy.
+  const CC_DIR = path.join(DIR, 'claude-lead');
+  function runClaude(args, input, timeoutSec = 300) {
+    const bin = which('claude'); if (!bin) return Promise.resolve({ code: 127, out: '', err: 'Chưa cài Claude Code (lệnh claude).' });
+    fs.mkdirSync(CC_DIR, { recursive: true });
+    return new Promise((resolve) => {
+      const p = spawn(bin, args, { cwd: CC_DIR, env: ENV, stdio: ['pipe', 'pipe', 'pipe'] });
+      let out = '', err = '', done = false;
+      const fin = (r) => { if (!done) { done = true; clearTimeout(t); resolve(r); } };
+      const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} fin({ code: 124, out, err: `Claude Code quá ${timeoutSec} giây` }); }, timeoutSec * 1000);
+      p.stdout.on('data', (d) => { out = (out + d).slice(-2000000); });
+      p.stderr.on('data', (d) => { err = (err + d).slice(-20000); });
+      p.on('error', (e) => fin({ code: 1, out, err: err + e.message }));
+      p.on('close', (code) => fin({ code: code ?? 1, out, err }));
+      p.stdin.on('error', () => {}); p.stdin.end(input);
+    });
+  }
+  /** Đọc kết quả `--output-format json` của Claude Code. Trả { ok, text, usage } hoặc { ok:false, error }. */
+  function claudeResult(r) {
+    let j = null; const s = String(r.out || '').trim();
+    try { j = JSON.parse(s); } catch { const last = s.split('\n').reverse().find((l) => /^\{/.test(l)); try { j = last ? JSON.parse(last) : null; } catch {} }
+    if (j && j.type === 'result' && !j.is_error && typeof j.result === 'string') {
+      const u = j.usage || {};
+      return { ok: true, text: j.result, usage: { input: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), output: u.output_tokens || 0 }, cost: j.total_cost_usd };
+    }
+    const msg = (j && (j.result || j.error)) || String(r.err || '').trim() || `claude thoát mã ${r.code}`;
+    const login = /log ?in|login|authenticat|api key|unauthori[sz]ed|401/i.test(String(msg));
+    return { ok: false, error: 'Claude Code: ' + String(msg).slice(0, 300) + (login ? ' · Mở Terminal, gõ claude rồi đăng nhập (gói Pro/Max hoặc khoá API), xong thử lại.' : ''), login, offline: /ENOTFOUND|ECONNREFUSED|network|fetch failed/i.test(String(msg)) };
+  }
+  const claudeArgs = (system) => { const m = config().claude.model; return ['-p', '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--system-prompt', system, ...(m ? ['--model', m] : [])]; };
+  async function callClaudeCode(messages, tools, context, profile) {
+    const picked = tools && tools.length ? AI.pickTools(tools, messages) : [];
+    const { system, prompt } = R.claudeCodePrompt(AI.trimHistory(messages), picked, systemFor(profile, context));
+    const r = claudeResult(await runClaude(claudeArgs(system), prompt));
+    if (!r.ok) return r;
+    return { ok: true, content: R.parseClaudeCode(r.text, picked.map((t) => t.name), Date.now().toString(36)), usage: r.usage };
+  }
+  /** Nút "Thử Claude Code": hỏi một câu rất ngắn để biết đã cài + đăng nhập chưa. */
+  async function testClaude() {
+    if (!which('claude')) return { ok: false, error: 'Chưa cài Claude Code. Cài: npm install -g @anthropic-ai/claude-code (hoặc theo claude.com/claude-code), rồi gõ claude để đăng nhập.' };
+    const r = claudeResult(await runClaude(claudeArgs('Trả lời đúng một từ: OK'), 'Kiểm tra kết nối', 90));
+    return r.ok ? { ok: true, text: r.text.trim().slice(0, 80), model: config().claude.model || 'mặc định' } : r;
+  }
   async function callEngine(engine, { messages, tools, context, profile, role }) {
     if (engine === 'socin') { const r = await ai.socinAgent({ messages, tools, context: profile === 'code' ? String(context || '').slice(0, 22000) : CodeCore.socinContext(String(context || '')), profile }); if (r.offline) markOffline(); return r; }
+    if (engine === 'claude') { const r = await callClaudeCode(messages, tools, context, profile); if (r.offline) markOffline(); return r; }
     if (engine === 'gemini') { const r = await callGemini(messages, tools, context, profile); if (r.offline) markOffline(); return r; }
     if (engine === 'device') { const m = role && config().device[role]; return ai.llmChat(messages, tools, context, profile === 'code' || profile === 'browser' ? profile : '', undefined, undefined, m || undefined); }
     return { ok: false, error: `${(R.ENGINES[engine] || {}).label || engine} chỉ nhận việc trọn gói (lệnh delegate_task), không trò chuyện từng bước.` };
@@ -144,6 +189,30 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     return journalRead(project, 20);
   }
 
+  // ---------- trí nhớ đội: bài học theo dự án (lỗi đã sửa, soát chéo nhắc, ghi chú của Điều phối) ----------
+  const LDIR = path.join(DIR, 'team-lessons');
+  const lkey = (w) => { const p = String((w && w.path) || 'chung'); return (path.basename(p).replace(/[^\w.-]/g, '_').slice(0, 40) || 'chung') + '-' + require('crypto').createHash('sha1').update(p).digest('hex').slice(0, 8); };
+  const lfile = (w) => path.join(LDIR, lkey(w) + '.md');
+  const lessonsRead = (w) => { try { return fs.readFileSync(lfile(w), 'utf8').split('\n').filter((l) => l.startsWith('- ')); } catch { return []; } };
+  function lessonAdd(w, entry) {
+    if (!config().team.memory && entry.kind !== 'note') return;
+    const t = String(entry.text || '').trim(); if (!t) return;
+    fs.mkdirSync(LDIR, { recursive: true }); const f = lfile(w);
+    const line = R.lessonLine(entry);
+    const have = lessonsRead(w); if (have.some((l) => l.slice(13) === line.slice(13))) return; // trùng nội dung thì bỏ
+    if (!fs.existsSync(f)) fs.writeFileSync(f, `# Bài học của đội · ${String((w && w.path) || 'chung')}\n\n`);
+    fs.appendFileSync(f, line + '\n');
+    if (have.length > 400) { const head = fs.readFileSync(f, 'utf8').split('\n').slice(0, 2); fs.writeFileSync(f, [...head, ...lessonsRead(w).slice(-300), ''].join('\n')); }
+  }
+  /** Lệnh team_lessons của Điều phối: xem bài học liên quan hoặc ghi thêm một bài học. */
+  function lessons(w, a) {
+    const x = a || {};
+    if (x.action === 'add') { const t = String(x.text || '').trim(); if (!t) return { text: 'Thiếu nội dung bài học (text).', isError: true }; lessonAdd(w, { kind: 'note', text: t }); return { text: 'Đã ghi vào trí nhớ đội. Lần sau thợ nhận việc liên quan sẽ đọc.' }; }
+    if (x.action === 'clear') { try { fs.unlinkSync(lfile(w)); } catch {} return { text: 'Đã xoá trí nhớ đội của thư mục này.' }; }
+    const all = lessonsRead(w); const rel = x.query ? R.relevantLessons(all, x.query, 30) : all.slice(-30);
+    return { text: rel.length ? `${rel.length}/${all.length} bài học:\n${rel.join('\n')}` : 'Chưa có bài học nào cho thư mục này.' };
+  }
+
   // ---------- thợ phụ dòng lệnh (jcode, Codex) ----------
   const running = new Map();
   function runCli(bin, args, cwd, session, timeoutSec) {
@@ -180,11 +249,50 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       const ov = T.overlaps(tasks);
       if (tasks.length > 1 && ov.length) return { text: `Các gói chạy song song phải có phạm vi riêng, không chồng nhau: ${ov.map(([i, j, why]) => `gói ${i + 1} và ${j + 1} (${why})`).join('; ')}. Chia lại scope rồi giao.`, isError: true };
       if (tasks.length > 1 && !wt) return { text: 'Chạy song song cần worktree riêng (chỉ có trong Socin Code).', isError: true };
-      const res = await Promise.all(tasks.map((t, i) => delegateOne(w, { ...t, timeout: a.timeout, rounds: a.rounds, isolate: true }, `${session}#${i}`, wt, ct).catch((e) => ({ text: String(e.message || e), isError: true }))));
+      const res = await Promise.all(tasks.map((t, i) => strongOne(w, { ...t, timeout: a.timeout, rounds: a.rounds, verify: a.verify, isolate: true, attempts: 1 }, `${session}#${i}`, wt, ct).catch((e) => ({ text: String(e.message || e), isError: true }))));
       const okN = res.filter((r) => !r.isError).length;
       return { text: `[${tasks.length} thợ chạy song song · ${okN} xong]\n\n` + res.map((r, i) => `── Gói ${i + 1}${tasks[i].name ? ' · ' + tasks[i].name : ''} (phạm vi ${T.scopeText(tasks[i].scope)})\n${r.text}`).join('\n\n') + '\n\nBước tiếp: kiểm định từng gói (list_workers id, chạy test) rồi apply_worker.', isError: okN === 0 };
     }
-    return delegateOne(w, a, session, wt, ct);
+    return strongOne(w, a, session, wt, ct);
+  }
+  /**
+   * Một gói việc theo kiểu "đội mạnh hơn": thử nhiều bản song song (mỗi bản một worktree, xoay vòng các thợ tự sửa file được),
+   * giữ bản qua kiểm tra và gọn nhất, bỏ các bản còn lại; rồi nhờ một model khác soát chéo diff.
+   */
+  async function strongOne(w, a, session, wt, ct) {
+    const c = config(); const h = await health();
+    const n = Math.max(1, Math.min(3, Number.isFinite(+a.attempts) && +a.attempts > 0 ? Math.round(+a.attempts) : c.team.attempts));
+    const canIso = !!wt && a.isolate !== false && wt.isRepo(w.path);
+    let r;
+    const pool = !canIso || n < 2 ? [] : a.engine && a.engine !== 'auto' ? [String(a.engine)] : R.pick('worker', c, h).engines.filter((e) => (e === 'device' ? !!ct : ['jcode', 'opencode', 'codex'].includes(e)));
+    if (pool.length) {
+      const runs = await Promise.all(Array.from({ length: n }, (_, i) => delegateOne(w, { ...a, engine: pool[i % pool.length], name: `${a.name ? a.name + ' · ' : ''}bản ${i + 1}`, isolate: true }, `${session}#b${i}`, wt, ct).catch((e) => ({ text: String(e.message || e), isError: true }))));
+      const info = runs.map((x) => ({ id: x.worker, state: x.state || 'error', verified: x.verified, size: x.worker && x.state === 'ready' ? R.diffSize(wt.diff(w.id, x.worker)) : 0 }));
+      const p = R.pickBest(info);
+      for (const [i, x] of info.entries()) if (i !== p.best && x.id && x.state === 'ready') { try { wt.discard(w, x.id); } catch {} }
+      const line = (x, i) => `bản ${i + 1} (${(R.ENGINES[x.engine] || {}).label || 'thợ'}): ${info[i].state === 'ready' ? `${info[i].size} dòng đổi, ${x.verified === true ? 'qua kiểm tra' : x.verified === false ? 'kiểm tra đỏ' : 'chưa kiểm'}` : info[i].state === 'empty' ? 'không thay đổi' : 'lỗi'}`;
+      const sum = `[Thử ${n} bản song song] ${runs.map(line).join(' · ')}\n${p.why}`;
+      if (p.best < 0) return { text: `${sum}\n\n${runs.map((x, i) => `── Bản ${i + 1}\n${String(x.text).slice(0, 3000)}`).join('\n\n')}`, isError: true };
+      r = { ...runs[p.best], text: `${sum} Các bản khác đã bỏ.\n\n${runs[p.best].text}` };
+    } else r = await delegateOne(w, a, session, wt, ct);
+    if (r.worker && r.state === 'ready' && !r.isError) r = await crossReview(w, a, r, wt);
+    return r;
+  }
+  /** Soát chéo: model khác thợ đọc diff, kết luận ĐẠT / CẦN SỬA; ý cần sửa ghi vào trí nhớ đội. */
+  async function crossReview(w, a, r, wt) {
+    const c = config(); const h = await health();
+    const sameModel = r.engine === 'device' && (c.device.clerk || '') === (c.device.worker || '');
+    const e = R.reviewEngine(c, h, r.engine, sameModel); if (!e) return r;
+    const d = wt.diff(w.id, r.worker); if (!d.trim()) return r;
+    const label = R.ENGINES[e].label + (e === 'device' && c.device.clerk ? ' · ' + c.device.clerk : '');
+    const prompt = R.reviewPrompt(a.task, d, r.verified == null ? '' : `${r.verifyCmd || ''} → ${r.verified ? 'qua' : 'còn đỏ'}`);
+    const x = await callEngine(e, { messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [], context: '', profile: '', role: e === 'device' ? 'clerk' : undefined });
+    if (!x.ok) return { ...r, text: `${r.text}\n\n[Soát chéo · ${label}] không chạy được: ${x.error}` };
+    const t = (x.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+    record({ engine: e, input: (x.usage && x.usage.input) || R.tokens(prompt), output: (x.usage && x.usage.output) || R.tokens(t) });
+    const v = R.parseReview(t);
+    for (const i of v.issues) lessonAdd(w, { kind: 'review', text: i });
+    return { ...r, review: v, reviewer: e, text: `${r.text}\n\n[Soát chéo · ${label}] ${v.pass ? 'ĐẠT' : 'CẦN SỬA'}${v.issues.length ? '\n' + v.issues.map((i) => '- ' + i).join('\n') : ''}${v.pass ? '' : '\nKiểm định: sửa theo các ý trên (giao lại thợ kèm ý soát, hoặc tự sửa) trước khi apply_worker.'}` };
   }
   async function delegateOne(w, a, session, wt, ct) {
     const task = String(a.task || '').trim(); if (!task) return { text: 'Thiếu nội dung việc (task).', isError: true };
@@ -200,13 +308,17 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     let box = null; // worktree riêng của thợ
     if ((cli || agent) && wt && a.isolate !== false && wt.isRepo(w.path)) { try { box = wt.create(w, { task, engine, scope, name: a.name }); } catch (e) { return { text: String(e.message || e), isError: true }; } }
     const cwd = box ? box.path : w.path;
-    const prompt = [R.workerPrompt(task, { files: Array.isArray(a.files) ? a.files.map(String) : [], context: a.context }), T.scopeRule(scope)].filter(Boolean).join('\n');
+    const lessonList = c.team.memory ? R.relevantLessons(lessonsRead(w), task + ' ' + T.scopeText(scope), 10) : [];
+    const prompt = [R.workerPrompt(task, { files: Array.isArray(a.files) ? a.files.map(String) : [], context: a.context, lessons: lessonList }), T.scopeRule(scope)].filter(Boolean).join('\n');
+    const verifyCmd = R.cleanVerify(a.verify) || c.team.verify;
+    let verified = null; // true/false khi có lệnh kiểm tra, null khi không kiểm
     const before = gitShort(cwd);
     const timeoutSec = Math.max(60, Math.min(1800, Number(a.timeout) || 900));
     let text = '', ok = true, extra = '';
     if (agent) {
-      const r = await localAgent(box, { prompt, scope, verify: R.cleanVerify(a.verify) || c.team.verify, rounds: Number.isFinite(+a.rounds) ? Math.max(0, Math.min(5, Math.round(+a.rounds))) : c.team.rounds, steps: c.team.steps, model: c.device.worker, timeoutSec }, session, ct);
-      ok = r.ok; text = r.text;
+      const r = await localAgent(box, { prompt, scope, verify: verifyCmd, rounds: Number.isFinite(+a.rounds) ? Math.max(0, Math.min(5, Math.round(+a.rounds))) : c.team.rounds, steps: c.team.steps, model: c.device.worker, timeoutSec }, session, ct);
+      ok = r.ok; text = r.text; if (r.verified !== undefined) verified = r.verified;
+      if (r.fixed) lessonAdd(w, { kind: 'fix', text: `${r.fixed} (việc: ${task.slice(0, 120)})` });
       record({ engine, input: r.tokensIn, output: r.tokensOut });
     } else if (cli) {
       const bin = which(engine);
@@ -233,6 +345,13 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       if (r.killed) { ok = false; text = `Đã dừng thợ phụ (${r.killed}).\n` + text; }
       else if (r.code !== 0) { ok = false; text = `${R.ENGINES[engine].label} thoát mã ${r.code}: ${(r.err || r.out).trim().split('\n').slice(-6).join('\n')}`; }
       record({ engine, input: R.tokens(prompt), output: R.tokens(text) });
+      // thợ dòng lệnh trong worktree riêng: Socin tự chạy lệnh kiểm tra để biết bản này có qua không
+      if (ok && box && verifyCmd) {
+        const v = await runCli('/bin/bash', ['-c', verifyCmd], box.path, session + '-v', Math.max(30, Math.min(600, timeoutSec)));
+        verified = v.code === 0 && !v.killed;
+        const vout = (v.out + (v.err ? '\n' + v.err : '')).trim();
+        text += `\nKiểm tra: ${verified ? '✓' : '✗'} ${verifyCmd} → ${v.killed ? 'dừng (' + v.killed + ')' : 'mã thoát ' + v.code}${verified ? '' : '\n' + vout.split('\n').slice(-15).join('\n')}`;
+      }
     } else {
       // Lõi trò chuyện (Gemini, model trên máy, AI Socin) làm thợ phụ: chỉ trả lời/đề xuất mã, Điều phối sẽ tự sửa file.
       const r = await callEngine(engine, { messages: [{ role: 'user', content: [{ type: 'text', text: prompt + '\nTrả về mã đề xuất (khối ``` kèm đường dẫn file), không tự sửa file.' }] }], tools: [], context: '', profile: 'code' });
@@ -246,7 +365,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       const rev = x.reverted && x.reverted.length ? `\nĐã trả lại ${x.reverted.length} file sửa ngoài phạm vi (${T.scopeText(scope)}): ${x.reverted.join(', ')}` : '';
       const tail = x.state === 'ready' ? `\nWorktree riêng: nhánh ${x.branch}, id ${x.id}, ${x.files.length} file: ${x.files.join(', ')}${rev}\n${x.stat || ''}\nThư mục dự án CHƯA đổi. Kiểm định: list_workers {"id":"${x.id}"} rồi apply_worker để gộp.`
         : x.state === 'empty' ? `\nThợ không để lại thay đổi nào trong phạm vi${rev}. Đã dọn worktree.` : `\nWorktree lỗi: ${x.error || ''}. Đã dọn.`;
-      return { text: `${head}\n${String(text).slice(0, 16000)}${tail}`, isError: !ok || x.state === 'error', engine, worker: x.id };
+      return { text: `${head}\n${String(text).slice(0, 16000)}${tail}`, isError: !ok || x.state === 'error', engine, worker: x.id, state: x.state, verified, verifyCmd };
     }
     const after = gitShort(cwd);
     const changed = after !== null && after !== before ? `\nFile thay đổi (git status):\n${after || '(không còn thay đổi)'}` : '';
@@ -267,7 +386,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const ac = new AbortController(); const deadline = Date.now() + timeoutSec * 1000;
     const key = session + '#agent'; running.set(key, { kill2: () => ac.abort() });
     const messages = [{ role: 'user', content: [{ type: 'text', text: prompt + (verify ? `\nSau khi bạn xong, Socin sẽ chạy: ${verify}` : '') }] }];
-    let tokensIn = 0, tokensOut = 0, step = 0, edits = 0, round = 0, last = '', checks = [];
+    let tokensIn = 0, tokensOut = 0, step = 0, edits = 0, round = 0, last = '', checks = [], firstFail = '';
     const sid = 'tho-' + box.id;
     try {
       for (;;) {
@@ -298,9 +417,10 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
         const out = (v.out + (v.err ? '\n' + v.err : '')).trim();
         const pass = v.code === 0 && !v.killed;
         checks.push(`${pass ? '✓' : '✗'} lần ${round + 1}: ${verify} → ${v.killed ? 'dừng (' + v.killed + ')' : 'mã thoát ' + v.code}`);
+        if (!pass && !firstFail) firstFail = out.split('\n').map((l) => l.trim()).filter((l) => /error|lỗi|fail|assert|expected|✗|not ok/i.test(l)).slice(0, 2).join(' | ').slice(0, 300) || out.split('\n').map((l) => l.trim()).filter(Boolean).slice(-1).join('').slice(0, 300) || `${verify} mã thoát ${v.code}`;
         if (pass || round >= rounds || step >= steps || ac.signal.aborted || Date.now() > deadline) {
           const tail = pass ? '' : '\n' + out.split('\n').slice(-25).join('\n');
-          return { ok: true, verified: pass, text: `${last || '(thợ không ghi chú)'}\n\n[${step} bước · ${edits} lần sửa]\nKiểm tra:\n${checks.join('\n')}${tail ? '\nLỗi còn lại:' + tail : ''}${pass ? '' : '\nTEST CÒN ĐỎ: kiểm định kỹ, sửa tiếp hoặc giao lại với đặc tả rõ hơn.'}`, tokensIn, tokensOut };
+          return { ok: true, verified: pass, fixed: pass && firstFail ? `Test đỏ "${firstFail}" → thợ đã tự sửa qua` : '', text: `${last || '(thợ không ghi chú)'}\n\n[${step} bước · ${edits} lần sửa]\nKiểm tra:\n${checks.join('\n')}${tail ? '\nLỗi còn lại:' + tail : ''}${pass ? '' : '\nTEST CÒN ĐỎ: kiểm định kỹ, sửa tiếp hoặc giao lại với đặc tả rõ hơn.'}`, tokensIn, tokensOut };
         }
         round++; last = '';
         messages.push({ role: 'user', content: [{ type: 'text', text: `Lệnh kiểm tra "${verify}" còn lỗi (mã thoát ${v.code}). Đọc lỗi, sửa tiếp trong phạm vi được giao:\n${out.slice(-6000)}` }] });
@@ -393,7 +513,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const c = config(); const h = await health(force);
     const picks = {}; for (const r of R.ROLE_IDS) { const p = R.pick(r, c, h); picks[r] = { engine: p.engines[0] || '', label: p.engines[0] ? R.ENGINES[p.engines[0]].label : 'chưa có', reason: p.reason }; }
     const deviceModels = (ai.listModels ? await ai.listModels().catch(() => null) : null) || [];
-    return { config: c, health: h, picks, deviceModels, machine: ai.machine ? ai.machine() : null, roles: R.ROLES, engines: R.ENGINES, geminiModels: R.GEMINI_MODELS, geminiPrice: R.GEMINI_PRICE, geminiKey: !!geminiKey(), usage: R.usageSummary(usage(), 7) };
+    return { config: c, health: h, picks, deviceModels, machine: ai.machine ? ai.machine() : null, roles: R.ROLES, engines: R.ENGINES, geminiModels: R.GEMINI_MODELS, geminiPrice: R.GEMINI_PRICE, claudeModels: R.CLAUDE_MODELS, geminiKey: !!geminiKey(), usage: R.usageSummary(usage(), 7) };
   }
 
   // ---------- HTTP /api/roles/* ----------
@@ -407,11 +527,14 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       if (r === 'status' && !post) return json(res, 200, await status(u.searchParams.get('refresh') === '1')), true;
       if (r === 'config' && post) {
         const b = await body(req);
-        wj(F.cfg, R.cleanConfig({ ...config(), ...b, roles: { ...config().roles, ...(b.roles || {}) }, gemini: { ...config().gemini, ...(b.gemini || {}) }, jcode: { ...config().jcode, ...(b.jcode || {}) }, codex: { ...config().codex, ...(b.codex || {}) }, device: { ...config().device, ...(b.device || {}) }, team: { ...config().team, ...(b.team || {}) } }));
+        wj(F.cfg, R.cleanConfig({ ...config(), ...b, roles: { ...config().roles, ...(b.roles || {}) }, gemini: { ...config().gemini, ...(b.gemini || {}) }, jcode: { ...config().jcode, ...(b.jcode || {}) }, claude: { ...config().claude, ...(b.claude || {}) }, codex: { ...config().codex, ...(b.codex || {}) }, device: { ...config().device, ...(b.device || {}) }, team: { ...config().team, ...(b.team || {}) } }));
         if (typeof b.geminiKey === 'string') { const k = b.geminiKey.trim(); if (k && !/^[\w-]{20,120}$/.test(k)) bad('Khoá Gemini không đúng dạng (lấy ở aistudio.google.com/apikey).'); wj(F.keys, { ...rj(F.keys, {}), gemini: k }, 0o600); }
         healthCache = null;
         return json(res, 200, await status(true)), true;
       }
+      if (r === 'lessons' && !post) { const p = String(u.searchParams.get('path') || ''); if (!path.isAbsolute(p)) bad('Thiếu đường dẫn thư mục.'); const w = { path: p }; return json(res, 200, { lines: lessonsRead(w).slice(-100) }), true; }
+      if (r === 'lessons' && post) { const b = await body(req); if (!path.isAbsolute(String(b.path || ''))) bad('Thiếu đường dẫn thư mục.'); return json(res, 200, lessons({ path: b.path }, { action: b.action === 'clear' ? 'clear' : 'add', text: b.text })), true; }
+      if (r === 'claude/test' && post) return json(res, 200, await testClaude()), true;
       if (r === 'ask' && post) { const b = await bigBody(req); return json(res, 200, await ask({ role: R.ROLES[b.role] ? b.role : 'lead', messages: Array.isArray(b.messages) ? b.messages : [], tools: Array.isArray(b.tools) ? b.tools : [], context: String(b.context || ''), profile: b.profile === 'code' ? 'code' : '' })), true; }
       if (r === 'compress' && post) { const b = await bigBody(req); return json(res, 200, await compress(Array.isArray(b.messages) ? b.messages : [], { kind: b.kind === 'chat' ? 'chat' : '', force: b.force === true })), true; }
       if (r === 'journal' && !post) return json(res, 200, { lines: journalRead(u.searchParams.get('project') || 'chung', 200) }), true;
@@ -419,6 +542,6 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       return json(res, 404, { error: 'not found' }), true;
     } catch (e) { return json(res, [413, 404].includes(e.code) ? e.code : 400, { error: String(e.message || e) }), true; }
   };
-  handler.ask = ask; handler.wideRead = wideRead; handler.securityReview = securityReview; handler.gatherWide = gatherWide; handler.compress = compress; handler.delegate = delegate; handler.killDelegate = killDelegate; handler.health = health; handler.status = status; handler.journalAdd = journalAdd; handler.journalRead = journalRead;
+  handler.ask = ask; handler.wideRead = wideRead; handler.securityReview = securityReview; handler.gatherWide = gatherWide; handler.compress = compress; handler.delegate = delegate; handler.killDelegate = killDelegate; handler.health = health; handler.status = status; handler.journalAdd = journalAdd; handler.journalRead = journalRead; handler.testClaude = testClaude; handler.lessons = lessons; handler.lessonsRead = lessonsRead; handler.attempts = () => config().team.attempts;
   return handler;
 };
