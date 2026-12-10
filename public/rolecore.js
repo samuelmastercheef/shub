@@ -14,18 +14,43 @@
     device: { label: 'Model trên máy (Ollama)', cloud: false, chat: true, note: 'Miễn phí, mã không rời máy, chạy cả khi mất mạng' },
     gemini: { label: 'Gemini (khoá riêng)', cloud: true, chat: true, note: 'Khoá Google AI Studio của anh, có gói miễn phí theo hạn mức của Google' },
     jcode: { label: 'jcode', cloud: false, chat: false, cli: 'jcode', note: 'Lõi agent mã nguồn mở (MIT), nhận cả việc code lớn; dùng Ollama khi mất mạng' },
+    opencode: { label: 'OpenCode', cloud: false, chat: false, cli: 'opencode', note: 'Agent code mã nguồn mở (MIT) chạy bằng Ollama trên máy; Socin truyền model Thợ (ollama/<model>)' },
     codex: { label: 'Codex (OpenAI)', cloud: true, chat: false, cli: 'codex', note: 'Cần đăng nhập ChatGPT hoặc khoá API của chính anh' },
   };
   // Vai trò. order: thứ tự lõi mặc định (lõi đầu tiên dùng được sẽ được chọn).
   const ROLES = {
     lead: { label: 'Điều phối', icon: '🧭', desc: 'Hiểu yêu cầu, lập kế hoạch, sửa mã nhiều bước, quyết định giao việc cho ai.', order: ['socin', 'gemini', 'device'], engines: ['socin', 'gemini', 'device'] },
     clerk: { label: 'Thư ký', icon: '📝', desc: 'Tóm tắt lịch sử để đỡ token, ghi nhật ký dự án, soạn commit, trả lời việc nhỏ. Luôn chạy trên máy.', order: ['device'], engines: ['device', 'gemini'] },
-    worker: { label: 'Thợ phụ', icon: '🛠', desc: 'Nhận việc code được giao (viết test, sửa lặt vặt, việc lặp lại) để Claude đỡ tốn token.', order: ['gemini', 'jcode', 'codex', 'device'], engines: ['gemini', 'jcode', 'codex', 'device', 'socin'] },
+    worker: { label: 'Thợ phụ', icon: '🛠', desc: 'Nhận việc code được giao (viết test, sửa lặt vặt, việc lặp lại) để Claude đỡ tốn token. Model trên máy (vd Qwen3 Coder) tự sửa file trong worktree riêng và tự chạy test.', order: ['gemini', 'jcode', 'opencode', 'codex', 'device'], engines: ['gemini', 'jcode', 'opencode', 'codex', 'device', 'socin'] },
   };
   const ROLE_IDS = Object.keys(ROLES);
+  const TEAM_WORKER_ORDER = ['device', 'opencode', 'jcode', 'codex', 'gemini'];
+  /** Luật cho vai Điều phối khi bật "Claude chỉ thiết kế": viết đặc tả, giao thợ tại máy, duyệt diff; tự sửa chỉ khi thợ làm hỏng nhiều lần. */
+  const TEAM_RULE = [
+    'CHẾ ĐỘ ĐỘI MODEL TẠI MÁY: bạn là kiến trúc sư hệ thống, KHÔNG tự viết mã trừ khi thật cần.',
+    '1. Đọc mã đủ để hiểu (list_files, read_file, search), rồi chia việc thành gói nhỏ: mỗi gói 1 mục tiêu, ít file, phạm vi (scope) rõ.',
+    '2. Mỗi gói giao bằng delegate_task (engine auto = thợ trên máy) kèm ĐẶC TẢ: file cần sửa, hàm/hành vi mong muốn, ràng buộc, tiêu chí xong, và verify = lệnh test kiểm được gói đó (vd "node mathtest.js", "npm test -- auth").',
+    '3. Gói độc lập thì giao song song bằng tasks (tối đa 4, scope không chồng nhau).',
+    '4. Thợ xong: đọc diff (list_workers id), chạy test nếu cần, rồi apply_worker gộp hoặc bỏ và giao lại với đặc tả rõ hơn.',
+    '5. Thợ trên máy hỏng 2 lần cùng một gói, hoặc việc cần sửa nhiều file liên quan chặt: tự làm và nói rõ lý do.',
+    'Trả lời người dùng ngắn: đã chia mấy gói, gói nào xong, test ra sao, còn gì.',
+  ].join('\n');
+  /** Lời nhắc hệ thống cho thợ code tại máy (model Ollama tự sửa file trong worktree riêng). */
+  const WORKER_SYSTEM = [
+    'Bạn là thợ code chạy trên máy, nhận một gói việc từ kiến trúc sư (Claude). Làm việc trong một worktree git riêng.',
+    'Dùng lệnh: list_files, search, read_file để hiểu mã; edit_file (old_string phải khớp từng ký tự, đọc file trước) hoặc write_file để sửa.',
+    'Chỉ sửa file trong phạm vi được giao, sửa ít nhất có thể, giữ phong cách mã sẵn có. Không đọc .env hay khoá bí mật.',
+    'Không có lệnh chạy terminal: Socin tự chạy lệnh kiểm tra sau khi bạn xong và gửi lại lỗi nếu có.',
+    'Xong thì dừng gọi lệnh và trả lời ngắn bằng tiếng Việt: đã sửa file nào, vì sao, còn điều gì chưa chắc.',
+  ].join('\n');
 
   const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'];
-  const DEFAULTS = { roles: { lead: 'auto', clerk: 'auto', worker: 'auto' }, gemini: { model: 'gemini-2.5-flash' }, jcode: { provider: 'auto', model: '' }, codex: { oss: false }, compressAt: 12000, keepRecent: 8, offlineAuto: true };
+  // device: model Ollama riêng cho từng vai ('' = model chung ở nút Model). team: đội model tại máy
+  // (design = Claude chỉ thiết kế + duyệt, thợ tại máy code; verify = lệnh kiểm tra mặc định; rounds = số lần thợ tự sửa khi test đỏ; steps = số bước tối đa).
+  const DEFAULTS = { roles: { lead: 'auto', clerk: 'auto', worker: 'auto' }, gemini: { model: 'gemini-2.5-flash' }, jcode: { provider: 'auto', model: '' }, codex: { oss: false }, device: { lead: '', clerk: '', worker: '' }, team: { design: false, verify: '', rounds: 2, steps: 40 }, compressAt: 12000, keepRecent: 8, offlineAuto: true };
+  const MODEL_RE = /^[\w.:\/-]{2,80}$/;
+  /** Lệnh kiểm tra: một dòng, không ký tự điều khiển, tối đa 300 ký tự (người dùng vẫn duyệt khi giao việc). */
+  const cleanVerify = (v) => { const t = String(v || '').trim(); return t && t.length <= 300 && !/[\r\n\0]/.test(t) ? t : ''; };
 
   /** Làm sạch cấu hình vai trò (lưu ở <workspace>/socin-studio/roles.json; khoá Gemini lưu riêng mode 600). */
   function cleanConfig(c) {
@@ -36,7 +61,10 @@
     const gm = x.gemini && typeof x.gemini.model === 'string' && /^[\w.-]{3,60}$/.test(x.gemini.model) ? x.gemini.model : DEFAULTS.gemini.model;
     const jp = x.jcode && typeof x.jcode.provider === 'string' && /^[\w-]{2,40}$/.test(x.jcode.provider) ? x.jcode.provider : 'auto';
     const jm = x.jcode && typeof x.jcode.model === 'string' && /^[\w.:\/-]{0,80}$/.test(x.jcode.model) ? x.jcode.model : '';
-    return { roles, gemini: { model: gm }, jcode: { provider: jp, model: jm }, codex: { oss: !!(x.codex && x.codex.oss) }, compressAt: num(x.compressAt, 3000, 200000, DEFAULTS.compressAt), keepRecent: num(x.keepRecent, 2, 40, DEFAULTS.keepRecent), offlineAuto: x.offlineAuto !== false };
+    const dv = {}; for (const r of ROLE_IDS) { const v = x.device && x.device[r]; dv[r] = typeof v === 'string' && MODEL_RE.test(v) ? v : ''; }
+    const tm = x.team && typeof x.team === 'object' ? x.team : {};
+    const team = { design: !!tm.design, verify: cleanVerify(tm.verify), rounds: num(tm.rounds, 0, 5, DEFAULTS.team.rounds), steps: num(tm.steps, 5, 120, DEFAULTS.team.steps) };
+    return { roles, gemini: { model: gm }, jcode: { provider: jp, model: jm }, codex: { oss: !!(x.codex && x.codex.oss) }, device: dv, team, compressAt: num(x.compressAt, 3000, 200000, DEFAULTS.compressAt), keepRecent: num(x.keepRecent, 2, 40, DEFAULTS.keepRecent), offlineAuto: x.offlineAuto !== false };
   }
 
   /** Lõi nào đang dùng được. health: { online, socin, device, gemini, jcode, codex } (true/false). */
@@ -45,6 +73,8 @@
     if (e.cloud && !h.online && engine !== 'codex') return false;
     // jcode chạy được khi mất mạng nếu máy có Ollama (jcode dùng Ollama làm model)
     if (engine === 'jcode') return !!h.jcode && (h.online || !!h.device);
+    // OpenCode dùng Ollama trên máy: cần có Ollama, không cần mạng
+    if (engine === 'opencode') return !!h.opencode && !!h.device;
     // Codex chạy offline được khi bật --oss (gpt-oss qua Ollama)
     if (engine === 'codex') return !!h.codex && (h.online || (!!h.codexOss && !!h.device));
     return !!h[engine];
@@ -54,7 +84,9 @@
   function pick(role, config, health) {
     const R = ROLES[role] || ROLES.lead; const c = cleanConfig(config); const h = health || {};
     const chosen = c.roles[role] || 'auto';
-    let list = chosen === 'auto' ? R.order.slice() : [chosen, ...R.order.filter((e) => e !== chosen)];
+    // Đội model tại máy (Claude chỉ thiết kế): thợ tại máy nhận việc trước, rồi jcode/Codex, cuối cùng mới Gemini
+    const order = role === 'worker' && c.team.design ? TEAM_WORKER_ORDER : R.order;
+    let list = chosen === 'auto' ? order.slice() : [chosen, ...order.filter((e) => e !== chosen)];
     // Vai Điều phối và Thư ký cần trò chuyện từng bước (gọi lệnh) nên bỏ lõi chỉ nhận việc trọn gói (jcode, codex)
     if (role !== 'worker') list = list.filter((e) => ENGINES[e].chat);
     const offline = !h.online;
@@ -208,5 +240,5 @@
     return `- ${ts} · ${who}: ${tag}${String(text).replace(/\s+/g, ' ').trim().slice(0, 600)}`;
   }
 
-  return { ENGINES, ROLES, ROLE_IDS, GEMINI_MODELS, DEFAULTS, cleanConfig, usable, pick, tokens, msgText, historyTokens, safeCut, compressPlan, compressPrompt, roughSummary, applySummary, classify, workerPrompt, toOpenAI, toOpenAITools, fromOpenAI, addUsage, usageSummary, journalLine };
+  return { ENGINES, ROLES, ROLE_IDS, GEMINI_MODELS, DEFAULTS, TEAM_RULE, WORKER_SYSTEM, TEAM_WORKER_ORDER, cleanVerify, cleanConfig, usable, pick, tokens, msgText, historyTokens, safeCut, compressPlan, compressPrompt, roughSummary, applySummary, classify, workerPrompt, toOpenAI, toOpenAITools, fromOpenAI, addUsage, usageSummary, journalLine };
 });

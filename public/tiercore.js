@@ -59,7 +59,7 @@
   function cleanTasks(raw) {
     const list = Array.isArray(raw) ? raw : [];
     return list.map((t) => (t && typeof t === 'object' ? t : { task: t }))
-      .map((t) => ({ task: String(t.task || '').trim().slice(0, 8000), engine: String(t.engine || 'auto'), scope: cleanScope(t.scope), files: Array.isArray(t.files) ? t.files.map(String).slice(0, 30) : [], name: String(t.name || '').trim().slice(0, 40) }))
+      .map((t) => ({ task: String(t.task || '').trim().slice(0, 8000), engine: String(t.engine || 'auto'), scope: cleanScope(t.scope), files: Array.isArray(t.files) ? t.files.map(String).slice(0, 30) : [], name: String(t.name || '').trim().slice(0, 40), ...(t.verify ? { verify: String(t.verify).trim().slice(0, 300) } : {}) }))
       .filter((t) => t.task).slice(0, LIMITS.workers);
   }
   /** Hai gói song song không được chồng phạm vi (nếu không sẽ giẫm file của nhau khi gộp). */
