@@ -16,6 +16,6 @@
     { "id": "chat", "name": "S Chat", "icon": "💬", "type": "launch", "command": "open -a \"S Chat\"", "desc": "Chat Telegram đa tài khoản" },
     { "id": "vpn", "name": "S VPN", "icon": "🔒", "type": "launch", "command": "open -a \"S VPN\"", "desc": "VPN riêng WireGuard" },
     { "id": "clean", "name": "S Clean", "icon": "🧹", "type": "launch", "command": "open -a \"S Clean\"", "desc": "Dọn dẹp MacBook" },
-    { "id": "terminal", "name": "Terminal Socin", "icon": "⌨️", "type": "launch", "command": "open -a \"Terminal Socin\"", "desc": "Terminal riêng có menu lệnh nhanh" }
+    { "id": "terminal", "name": "S Terminal", "icon": "⌨️", "type": "internal", "path": "/terminal.html", "desc": "Terminal ngay trong Studio: nhiều phiên, menu lệnh nhanh" }
   ]
 }
