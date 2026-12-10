@@ -392,7 +392,7 @@ aiHandle.proj = projHandle; aiHandle.projectContext = projHandle.contextFor;
 const threadHandle = require('./socinthreads')({ WS, json, body, ai: aiHandle, proj: projHandle, flow: flowHandle });
 // Nhập dự án từ AI khác (Claude, ChatGPT, Gemini, dán tay)
 const importHandle = require('./socinimport')({ json, ai: aiHandle, proj: projHandle, threads: threadHandle });
-const stationHandle = require('./station')({ WS, cfg, json, body, ai: aiHandle, code: codeHandle });
+const stationHandle = require('./station')({ WS, cfg, json, body, ai: aiHandle, code: codeHandle, proj: projHandle });
 // Tiện ích Socin trên Chrome/Edge (extension/socin-browser): ghép cặp, hỏi model, nhận việc từ chat/Agent/Flow/MCP
 const browserHandle = require('./socinbrowser')({ WS, json, body, ai: aiHandle });
 // Điều khiển ứng dụng máy tính qua agent-desktop (tuỳ chọn, mặc định tắt, mỗi thao tác hỏi người dùng)

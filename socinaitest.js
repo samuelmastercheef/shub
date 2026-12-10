@@ -99,7 +99,7 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
   const SOCIN = 'http://127.0.0.1:' + socin.address().port; const MCPURL = `http://127.0.0.1:${fakeMcp.address().port}/mcp`;
   const cfgFile = path.join(T, 'config.json');
   fs.writeFileSync(cfgFile, JSON.stringify({ port: P, workspace: WS }));
-  srv = spawn(process.execPath, ['server.js'], { cwd: __dirname, env: { ...process.env, SHUB_CONFIG: cfgFile, SDRAW_USERDATA: path.join(T, 'no-sdraw') }, stdio: ['ignore', 'pipe', 'inherit'] });
+  srv = spawn(process.execPath, ['server.js'], { cwd: __dirname, env: { ...process.env, SHUB_CONFIG: cfgFile, SDRAW_USERDATA: path.join(T, 'no-sdraw'), SHUB_GEMINI_HOME: path.join(T, 'gh'), CODEX_HOME: path.join(T, 'codex') }, stdio: ['ignore', 'pipe', 'inherit'] });
   for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 200)); if ((await req('/api/env').catch(() => ({}))).s === 200) break; }
   try {
     const home = await req('/'); ok(home.s === 200 && /Socin Studio/.test(home.t) && /chat\.js/.test(home.t), 'trang chính là Socin Studio');
@@ -190,6 +190,13 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
     ok(gw.enabled && gw.token.length >= 24 && /\/mcp$/.test(gw.url), 'bật cổng MCP, sinh mã khoá');
     ok((await req('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize' })).s === 401, 'cổng MCP cần mã khoá');
     ok(/^claude mcp add socin --scope user -e SHUB_WORKSPACE=\S+ -- \S+ \S*mcp-stdio\.js$/.test(gw.claudeCodeCmd) && !gw.claudeCodeCmd.includes(gw.token), 'lệnh cài cho Claude Code: stdio, phạm vi user, không chứa mã khoá');
+    fs.mkdirSync(path.join(T, 'gh', '.gemini'), { recursive: true }); fs.writeFileSync(path.join(T, 'gh', '.gemini', 'settings.json'), JSON.stringify({ theme: 'Dracula', mcpServers: { khac: { command: 'x' } } }));
+    const gm = (await req('/api/ai/gateway/gemini', {})).j; const gj = JSON.parse(fs.readFileSync(path.join(T, 'gh', '.gemini', 'settings.json'), 'utf8'));
+    ok(gm.ok && gj.theme === 'Dracula' && gj.mcpServers.khac && /mcp-stdio\.js$/.test(gj.mcpServers.socin.args[0]) && gj.mcpServers.socin.env.SHUB_WORKSPACE && !JSON.stringify(gj).includes(gw.token) && fs.existsSync(path.join(T, 'gh', '.gemini', 'settings.json.bak-shub')), 'Thêm vào Gemini CLI: giữ cấu hình cũ, stdio, không chứa mã khoá, có sao lưu');
+    fs.mkdirSync(path.join(T, 'codex'), { recursive: true }); fs.writeFileSync(path.join(T, 'codex', 'config.toml'), 'model = "gpt-5"\n\n[mcp_servers.socin]\ncommand = "cu"\n\n[mcp_servers.socin.env]\nA = "1"\n\n[mcp_servers.khac]\ncommand = "y"\n');
+    await req('/api/ai/gateway/codex', {}); const cx = (await req('/api/ai/gateway/codex', {})).j; const ct = fs.readFileSync(path.join(T, 'codex', 'config.toml'), 'utf8');
+    ok(cx.ok && /^model = "gpt-5"/.test(ct) && /\[mcp_servers\.khac\]\ncommand = "y"/.test(ct) && (ct.match(/\[mcp_servers\.socin\]/g) || []).length === 1 && !ct.includes('"cu"') && !ct.includes('mcp_servers.socin.env') && /args = \[".*mcp-stdio\.js"\]/.test(ct) && /env = \{ SHUB_WORKSPACE = "/.test(ct) && !ct.includes(gw.token), 'Thêm vào Codex: thay bảng socin cũ (kể cả bảng con), giữ phần khác, bấm 2 lần không nhân đôi');
+    const gw2 = (await req('/api/ai/gateway')).j; ok(gw2.gemini.added && gw2.codex.added, 'cổng MCP báo đã nối Gemini CLI + Codex');
     const H = { Authorization: 'Bearer ' + gw.token };
     const ini = await req('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, H);
     ok(ini.j.result.serverInfo.name === 'socin-hub', 'initialize qua cổng MCP');
