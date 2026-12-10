@@ -102,7 +102,7 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
     ix.vecLoaded = model; ix.vecCount = n; return n;
   }
   async function embed(texts, model, timeout = 120000) {
-    const r = await doFetch(ollamaUrl + '/api/embed', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model, input: texts, keep_alive: '10m' }), signal: AbortSignal.timeout(timeout) });
+    const r = await doFetch((typeof ollamaUrl === 'function' ? ollamaUrl() : ollamaUrl) + '/api/embed', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model, input: texts, keep_alive: '10m' }), signal: AbortSignal.timeout(timeout) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !Array.isArray(d.embeddings)) throw new Error(d.error || 'Ollama embed trả ' + r.status);
     return d.embeddings;

@@ -282,20 +282,26 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
 
   // ---------- model trên máy (Ollama) ----------
   const llmCfg = () => AI.cleanLlmConfig(rj(F.llm, {}));
+  const ollamaUrl = () => llmCfg().url;
+  const ramGb = () => Math.round(os.totalmem() / 1024 ** 3);
+  /** Máy này: RAM, hồ sơ (nhỏ/vừa/máy trạm lớn), ngữ cảnh và số lệnh dùng thật. */
+  const machine = () => { const lim = AI.llmLimits(llmCfg(), ramGb()); return { ramGb: ramGb(), arch: os.arch(), profile: lim.profile, numCtx: lim.numCtx, toolsMax: lim.toolsMax }; };
   let pulling = null; let ollamaProc = null; let installJob = null;
   const hasBin = (b) => spawnSync('sh', ['-c', `command -v ${b}`], { encoding: 'utf8', env: { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` } }).status === 0;
   const appPath = () => ['/Applications/Ollama.app', path.join(os.homedir(), 'Applications', 'Ollama.app')].find((p) => fs.existsSync(p)) || '';
   const ollamaBin = () => { for (const p of ['/opt/homebrew/bin/ollama', '/usr/local/bin/ollama']) if (fs.existsSync(p)) return p; if (hasBin('ollama')) return 'ollama'; const a = appPath(); return a ? path.join(a, 'Contents', 'Resources', 'ollama') : ''; };
   async function listModels() {
-    try { const r = await doFetch(`${AI.OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(2000) }); if (!r.ok) return null; const d = await r.json(); return (d.models || []).map((m) => String(m.name || '')).filter(Boolean); } catch { return null; }
+    try { const r = await doFetch(`${ollamaUrl()}/api/tags`, { signal: AbortSignal.timeout(2000) }); if (!r.ok) return null; const d = await r.json(); return (d.models || []).map((m) => String(m.name || '')).filter(Boolean); } catch { return null; }
   }
   async function llmStatus() {
     const config = llmCfg(); const models = await listModels();
     const has = (models || []).some((m) => m === config.model || m === config.model + ':latest');
-    return { config, installed: models !== null || !!ollamaBin(), running: models !== null, models: models || [], ready: models !== null && has, pulling, installing: installJob, brew: hasBin('brew'), choices: AI.LOCAL_MODELS };
+    const remote = !AI.isLocalUrl(config.url);
+    return { config, remote, machine: machine(), installed: remote || models !== null || !!ollamaBin(), running: models !== null, models: models || [], ready: models !== null && has, pulling, installing: installJob, brew: hasBin('brew'), choices: AI.LOCAL_MODELS };
   }
   async function startOllama() {
     if (await listModels()) return;
+    if (!AI.isLocalUrl(ollamaUrl())) bad(`Không tới được Ollama ở ${ollamaUrl()}. Kiểm tra máy đó đang bật, Ollama nghe ngoài 127.0.0.1 (OLLAMA_HOST=0.0.0.0) và cùng mạng (Tailscale).`);
     const a = appPath();
     if (a && process.platform === 'darwin') spawn('open', ['-ga', a], { stdio: 'ignore', detached: true }).unref();
     else { const b = ollamaBin(); if (!b) bad('Chưa cài Ollama. Bấm "Cài Ollama" trước.'); if (!ollamaProc || ollamaProc.exitCode !== null) { ollamaProc = spawn(b, ['serve'], { stdio: 'ignore', detached: true, env: { ...process.env, OLLAMA_HOST: '127.0.0.1:11434' } }); ollamaProc.unref(); } }
@@ -316,7 +322,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     pulling = { model, percent: 0, text: 'Bắt đầu tải' };
     (async () => {
       try {
-        const r = await doFetch(`${AI.OLLAMA_URL}/api/pull`, { method: 'POST', body: JSON.stringify({ model, stream: true }) });
+        const r = await doFetch(`${ollamaUrl()}/api/pull`, { method: 'POST', body: JSON.stringify({ model, stream: true }) });
         if (!r.ok || !r.body) throw new Error('Ollama trả về ' + r.status);
         const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = '';
         for (;;) {
@@ -344,23 +350,26 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
     return cur && typeof cur.brief === 'string' ? cur.brief : '';
   }
   /** Một lượt model trên máy (Ollama). onDelta: hỏi kiểu stream, báo từng đoạn chữ (trả lời chạy chữ dần). signal: người dùng bấm Dừng. */
-  async function llmChat(messages, tools, context, profile, onDelta, signal, model) {
-    const c = llmCfg(); if (model) c.model = AI.cleanLlmConfig({ model }).model; // model riêng cho một việc (vd S Creator viết kịch bản)
+  /** opts: { system (lời nhắc riêng, vd thợ code tại máy; bỏ luật cốt lõi Socin cho gọn), timeoutMs }. */
+  async function llmChat(messages, tools, context, profile, onDelta, signal, model, opts = {}) {
+    const c = llmCfg(); if (model) c.model = AI.cleanLlmConfig({ model }).model; // model riêng cho một việc / một vai (S Creator, Thư ký, Thợ)
+    const url = c.url; const lim = AI.llmLimits(c, ramGb());
     try {
       await startOllama();
-      const brief = await knowledgeBrief();
+      const brief = opts.system ? '' : await knowledgeBrief();
       const ctx = [brief ? 'Luật cốt lõi của Socin (phải theo):\n' + brief : '', context || ''].filter(Boolean).join('\n\n');
-      const body = AI.ollamaBody(c.model, messages, tools, ctx, profile === 'code' ? CodeCore.CODE_SYSTEM : profile === 'browser' ? BROWSER_SYSTEM : undefined);
-      const names = new Set(AI.localTools(tools).map((t) => t.name));
-      const sig = anySignal(signal, 180000);
+      const body = AI.ollamaBody(c.model, messages, tools, ctx, opts.system || (profile === 'code' ? CodeCore.CODE_SYSTEM : profile === 'browser' ? BROWSER_SYSTEM : undefined), { numCtx: lim.numCtx, toolsMax: lim.toolsMax });
+      const names = new Set(AI.localTools(tools, lim.toolsMax).map((t) => t.name));
+      // model lớn (30B–80B) nạp lần đầu có thể mất cả phút
+      const sig = anySignal(signal, opts.timeoutMs || (lim.profile.id === 'big' ? 600000 : 180000));
       if (onDelta) {
-        const r = await doFetch(`${AI.OLLAMA_URL}/api/chat`, { method: 'POST', body: JSON.stringify({ ...body, stream: true }), signal: sig });
+        const r = await doFetch(`${url}/api/chat`, { method: 'POST', body: JSON.stringify({ ...body, stream: true }), signal: sig });
         if (!r.ok) { const d = await r.json().catch(() => ({})); return { ok: false, error: d.error || 'Ollama trả về ' + r.status }; }
         const acc = AI.ollamaStreamAcc();
         await readLines(r, (line) => { const t = acc.push(line); if (t) onDelta(t); });
         return { ok: true, content: AI.fromOllama(acc.message(), names) };
       }
-      const r = await doFetch(`${AI.OLLAMA_URL}/api/chat`, { method: 'POST', body: JSON.stringify(body), signal: sig });
+      const r = await doFetch(`${url}/api/chat`, { method: 'POST', body: JSON.stringify(body), signal: sig });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) return { ok: false, error: d.error || 'Ollama trả về ' + r.status };
       return { ok: true, content: AI.fromOllama(d.message, names) };
@@ -644,7 +653,7 @@ module.exports = function socinAi({ WS, cfg, json, body, ROOT, fetchImpl, pageFe
   handler.onListen = (port) => { try { wj(F.run, { url: `http://127.0.0.1:${port}/mcp`, pid: process.pid }, 0o600); } catch {} };
   /** Ngân sách ngữ cảnh dự án: model nhỏ trên máy (chế độ Trên máy, hoặc chưa đăng nhập Socin) thì gọn hơn. */
   handler.budget = () => (llmCfg().mode === 'local' || !socinLink() ? 'small' : 'large');
-  handler.callTool = callTool; handler.allTools = allTools; handler.setGate = (g) => { gate = g; }; handler.policies = policies; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
+  handler.callTool = callTool; handler.allTools = allTools; handler.setGate = (g) => { gate = g; }; handler.policies = policies; handler.ask = ask; handler.socinAgent = socinAgent; handler.socinPing = socinPing; handler.socinLinked = () => !!socinLink(); handler.ollamaUrl = ollamaUrl; handler.machine = machine; handler.llmChat = llmChat; handler.listModels = listModels; handler.llmStatus = llmStatus; handler.register = register; handler.projects = projects; handler.rpc = rpc; handler.mcp = mcp;
   return handler;
 };
 module.exports.PLUGINS_OFFLINE = PLUGINS_OFFLINE;
