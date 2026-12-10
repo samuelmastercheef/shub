@@ -5,7 +5,8 @@ const { spawn } = require('child_process'); const http = require('http'); const 
 const term = require('./socinterminal.js'); const C = term.core;
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : (fail++, console.log('FAIL', m)); if (c) console.log('ok  ', m); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubterm-')); const WS = path.join(T, 'ws'); fs.mkdirSync(WS);
+// realpath: trên macOS os.tmpdir() là /var/folders/… còn pwd trả /private/var/folders/…
+const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shubterm-'))); const WS = path.join(T, 'ws'); fs.mkdirSync(WS);
 
 // ---------- lõi ----------
 {
@@ -36,6 +37,11 @@ async function unit() {
   e = await h.run('main', 'pwd').done; ok(e.out.trim() === path.join(T, 'sub'), 'lệnh sau chạy ở thư mục mới');
   e = await h.run('main', 'cd ..').done; ok(h.sessions.get('main').cwd === T && e.code === 0, 'cd đơn giản xử lý không cần shell');
   e = await h.run('main', 'cd khong-co').done; ok(e.code === 1 && /không có thư mục/.test(e.out), 'cd sai báo lỗi');
+  // thư mục đi qua symlink (giống /var → /private/var trên macOS): cwd lưu là đường dẫn thật, khớp pwd
+  fs.symlinkSync(path.join(T, 'sub'), path.join(T, 'lienket'));
+  e = await h.run('main', `cd ${path.join(T, 'lienket')}`).done; ok(h.sessions.get('main').cwd === path.join(T, 'sub'), 'cd qua symlink lưu đường dẫn thật');
+  e = await h.run('main', 'pwd -P').done; ok(e.out.trim() === h.sessions.get('main').cwd, 'pwd khớp thư mục đã lưu');
+  e = await h.run('main', `cd ${T}`).done;
   e = await h.run('main', 'echo lỗi >&2; exit 3').done; ok(e.code === 3 && e.out.includes('lỗi'), 'mã thoát và stderr');
 
   // lệnh chờ nhập: gửi chữ vào
@@ -58,7 +64,7 @@ async function unit() {
   const n = (await call('/api/term/new', { from: 'main' })).data; ok(n.cwd === T, 'phiên mới cùng thư mục');
   ok((await call('/api/term/rename', { id: n.id, name: 'Server' })).data.name === 'Server', 'đổi tên phiên');
   ok((await call('/api/term/close', { id: 'main' })).code === 400, 'không đóng được phiên Chính');
-  ok((await call('/api/term/cd', { id: n.id, dir: '~' })).data.cwd === os.homedir(), 'đổi thư mục ~');
+  ok((await call('/api/term/cd', { id: n.id, dir: '~' })).data.cwd === fs.realpathSync(os.homedir()), 'đổi thư mục ~');
   // lệnh nhanh lưu và đọc lại khi khởi động lại
   await call('/api/term/quick', { quick: [{ group: 'Của tôi', label: 'Xem', cmd: 'ls -la' }] });
   const h2 = term({ WS, json, body, ai: null, shell: '/bin/sh' });
