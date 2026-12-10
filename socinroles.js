@@ -45,7 +45,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     }
     let device = false;
     if (models) { try { const st = await ai.llmStatus(); device = !!st.ready; } catch { device = models.length > 0; } }
-    const h = { online, socin: socinUp && (!ai.socinLinked || ai.socinLinked()), device, gemini: !!key, jcode: !!which('jcode'), codex: !!which('codex'), codexOss: c.codex.oss };
+    const h = { online, socin: socinUp && (!ai.socinLinked || ai.socinLinked()), device, gemini: !!key, jcode: !!which('jcode'), opencode: !!which('opencode'), codex: !!which('codex'), codexOss: c.codex.oss };
     healthCache = { at: Date.now(), h };
     return h;
   }
@@ -68,10 +68,10 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const ch = d.choices && d.choices[0];
     return { ok: true, content: R.fromOpenAI(ch && ch.message), usage: d.usage ? { input: d.usage.prompt_tokens, output: d.usage.completion_tokens } : null };
   }
-  async function callEngine(engine, { messages, tools, context, profile }) {
+  async function callEngine(engine, { messages, tools, context, profile, role }) {
     if (engine === 'socin') { const r = await ai.socinAgent({ messages, tools, context: profile === 'code' ? String(context || '').slice(0, 22000) : CodeCore.socinContext(String(context || '')), profile }); if (r.offline) markOffline(); return r; }
     if (engine === 'gemini') { const r = await callGemini(messages, tools, context, profile); if (r.offline) markOffline(); return r; }
-    if (engine === 'device') return ai.llmChat(messages, tools, context, profile === 'code' || profile === 'browser' ? profile : '');
+    if (engine === 'device') { const m = role && config().device[role]; return ai.llmChat(messages, tools, context, profile === 'code' || profile === 'browser' ? profile : '', undefined, undefined, m || undefined); }
     return { ok: false, error: `${(R.ENGINES[engine] || {}).label || engine} chỉ nhận việc trọn gói (lệnh delegate_task), không trò chuyện từng bước.` };
   }
 
@@ -80,9 +80,11 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const h = await health();
     const p = R.pick(role, config(), h);
     if (!p.engines.length) return { ok: false, offline: p.offline, error: p.offline ? 'Mất mạng và chưa có model trên máy. Cài Ollama và tải model ở nút Model để làm việc offline.' : 'Chưa có lõi nào dùng được cho vai này. Đăng nhập Socin, nhập khoá Gemini hoặc cài model trên máy.' };
+    // Claude chỉ thiết kế: vai Điều phối ở Socin Code nhận thêm luật chia việc cho thợ tại máy
+    if (role === 'lead' && profile === 'code' && config().team.design) context = R.TEAM_RULE + (context ? '\n\n' + context : '');
     const tried = [];
     for (const e of p.engines) {
-      const r = await callEngine(e, { messages, tools, context, profile });
+      const r = await callEngine(e, { messages, tools, context, profile, role });
       tried.push({ engine: e, ok: !!r.ok, error: r.ok ? '' : r.error });
       if (r.ok) {
         const inTok = (r.usage && (r.usage.input || r.usage.input_tokens)) || R.historyTokens(messages) + R.tokens(context);
@@ -106,7 +108,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const h = await health();
     const clerk = R.pick('clerk', c, h).engines[0];
     if (clerk) {
-      const r = await callEngine(clerk, { messages: [{ role: 'user', content: [{ type: 'text', text: R.compressPrompt(old, opts.kind) }] }], tools: [], context: '', profile: '' });
+      const r = await callEngine(clerk, { messages: [{ role: 'user', content: [{ type: 'text', text: R.compressPrompt(old, opts.kind) }] }], tools: [], context: '', profile: '', role: 'clerk' });
       const t = r.ok ? (r.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim() : '';
       if (t) { summary = t; by = clerk; record({ engine: clerk, input: R.historyTokens(old), output: R.tokens(t) }); }
     }
@@ -133,7 +135,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     let text = '';
     if (clerk) {
       const prompt = 'Ghi nhật ký dự án cho lượt làm việc dưới đây, 1 đến 3 dòng, mỗi dòng bắt đầu bằng XONG:, DỞ: hoặc RỦI RO:, tiếng Việt, ngắn.\n\n' + recent.map((m) => `${m.role === 'user' ? 'NGƯỜI DÙNG' : 'TRỢ LÝ'}: ${R.msgText(m).replace(/\s+/g, ' ').slice(0, 800)}`).join('\n');
-      const r = await callEngine(clerk, { messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [], context: '', profile: '' });
+      const r = await callEngine(clerk, { messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [], context: '', profile: '', role: 'clerk' });
       if (r.ok) text = (r.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
     }
     const lines = text.split('\n').map((l) => l.trim().replace(/^[-*•]\s*/, '')).filter((l) => /^(XONG|DỞ|RỦI RO)\s*:/i.test(l)).slice(0, 3);
@@ -171,20 +173,20 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
    * Giao việc cho thợ phụ. w: thư mục dự án (của Socin Code), wt: socinworktree (worktree riêng). Trả { text, isError }.
    * a.tasks (mảng gói có scope) → các thợ chạy song song, mỗi thợ một worktree; không thì một gói a.task.
    */
-  async function delegate(w, a, session, wt) {
+  async function delegate(w, a, session, wt, ct) {
     if (Array.isArray(a.tasks) && a.tasks.length) {
       const tasks = T.cleanTasks(a.tasks);
       if (!tasks.length) return { text: 'tasks trống.', isError: true };
       const ov = T.overlaps(tasks);
       if (tasks.length > 1 && ov.length) return { text: `Các gói chạy song song phải có phạm vi riêng, không chồng nhau: ${ov.map(([i, j, why]) => `gói ${i + 1} và ${j + 1} (${why})`).join('; ')}. Chia lại scope rồi giao.`, isError: true };
       if (tasks.length > 1 && !wt) return { text: 'Chạy song song cần worktree riêng (chỉ có trong Socin Code).', isError: true };
-      const res = await Promise.all(tasks.map((t, i) => delegateOne(w, { ...t, timeout: a.timeout, isolate: true }, `${session}#${i}`, wt).catch((e) => ({ text: String(e.message || e), isError: true }))));
+      const res = await Promise.all(tasks.map((t, i) => delegateOne(w, { ...t, timeout: a.timeout, rounds: a.rounds, isolate: true }, `${session}#${i}`, wt, ct).catch((e) => ({ text: String(e.message || e), isError: true }))));
       const okN = res.filter((r) => !r.isError).length;
       return { text: `[${tasks.length} thợ chạy song song · ${okN} xong]\n\n` + res.map((r, i) => `── Gói ${i + 1}${tasks[i].name ? ' · ' + tasks[i].name : ''} (phạm vi ${T.scopeText(tasks[i].scope)})\n${r.text}`).join('\n\n') + '\n\nBước tiếp: kiểm định từng gói (list_workers id, chạy test) rồi apply_worker.', isError: okN === 0 };
     }
-    return delegateOne(w, a, session, wt);
+    return delegateOne(w, a, session, wt, ct);
   }
-  async function delegateOne(w, a, session, wt) {
+  async function delegateOne(w, a, session, wt, ct) {
     const task = String(a.task || '').trim(); if (!task) return { text: 'Thiếu nội dung việc (task).', isError: true };
     const h = await health(); const c = config();
     let engine = String(a.engine || 'auto');
@@ -192,18 +194,29 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     if (!engine) return { text: 'Chưa có thợ phụ nào dùng được. Nhập khoá Gemini, cài jcode hoặc Codex, hoặc cài model trên máy.', isError: true };
     if (!R.usable(engine, h)) return { text: `${(R.ENGINES[engine] || {}).label || engine} chưa dùng được trên máy này${!h.online ? ' (đang mất mạng)' : ''}.`, isError: true };
     const scope = T.cleanScope(a.scope && (Array.isArray(a.scope) ? a.scope.length : String(a.scope).trim()) ? a.scope : w.scope);
-    const cli = engine === 'jcode' || engine === 'codex';
+    const cli = engine === 'jcode' || engine === 'codex' || engine === 'opencode';
+    // model trên máy tự sửa file (agent tại máy) khi có worktree riêng + bộ lệnh mã; không thì chỉ trả mã đề xuất như trước
+    const agent = engine === 'device' && !!ct && !!wt && a.isolate !== false && wt.isRepo(w.path);
     let box = null; // worktree riêng của thợ
-    if (cli && wt && a.isolate !== false && wt.isRepo(w.path)) { try { box = wt.create(w, { task, engine, scope, name: a.name }); } catch (e) { return { text: String(e.message || e), isError: true }; } }
+    if ((cli || agent) && wt && a.isolate !== false && wt.isRepo(w.path)) { try { box = wt.create(w, { task, engine, scope, name: a.name }); } catch (e) { return { text: String(e.message || e), isError: true }; } }
     const cwd = box ? box.path : w.path;
     const prompt = [R.workerPrompt(task, { files: Array.isArray(a.files) ? a.files.map(String) : [], context: a.context }), T.scopeRule(scope)].filter(Boolean).join('\n');
     const before = gitShort(cwd);
     const timeoutSec = Math.max(60, Math.min(1800, Number(a.timeout) || 900));
     let text = '', ok = true, extra = '';
-    if (engine === 'jcode' || engine === 'codex') {
+    if (agent) {
+      const r = await localAgent(box, { prompt, scope, verify: R.cleanVerify(a.verify) || c.team.verify, rounds: Number.isFinite(+a.rounds) ? Math.max(0, Math.min(5, Math.round(+a.rounds))) : c.team.rounds, steps: c.team.steps, model: c.device.worker, timeoutSec }, session, ct);
+      ok = r.ok; text = r.text;
+      record({ engine, input: r.tokensIn, output: r.tokensOut });
+    } else if (cli) {
       const bin = which(engine);
       let args;
-      if (engine === 'jcode') {
+      if (engine === 'opencode') {
+        // OpenCode chạy trong thư mục làm việc (worktree); model: Thợ của đội, không thì model chung ở nút Model
+        const llm = await ai.llmStatus().catch(() => null);
+        const model = c.device.worker || (llm && llm.config.model) || '';
+        args = ['run', ...(model ? ['--model', 'ollama/' + model] : []), prompt];
+      } else if (engine === 'jcode') {
         const off = !h.online; const llm = off || c.jcode.provider === 'ollama' ? (await ai.llmStatus().catch(() => null)) : null;
         const provider = off ? 'ollama' : c.jcode.provider;
         const model = off ? (llm && llm.config.model) : c.jcode.model || (provider === 'ollama' && llm ? llm.config.model : '');
@@ -215,6 +228,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       }
       const r = await runCli(bin, args, cwd, session, timeoutSec);
       if (engine === 'codex') { try { text = fs.readFileSync(extra, 'utf8').trim(); fs.unlinkSync(extra); } catch {} if (!text) text = r.out.trim().slice(-4000); }
+      else if (engine === 'opencode') text = r.out.trim().slice(-6000);
       else text = jcodeText(r.out);
       if (r.killed) { ok = false; text = `Đã dừng thợ phụ (${r.killed}).\n` + text; }
       else if (r.code !== 0) { ok = false; text = `${R.ENGINES[engine].label} thoát mã ${r.code}: ${(r.err || r.out).trim().split('\n').slice(-6).join('\n')}`; }
@@ -239,6 +253,60 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     let warn = '';
     if (cli && scope.length && after) { const was = new Set(String(before || '').split('\n').filter(Boolean)); const files = after.split('\n').filter((l) => l && !was.has(l)).map((l) => l.slice(3).replace(/^"|"$/g, '').split(' -> ').pop()); const out = T.outOfScope(files, scope); if (out.length) warn = `\nCẢNH BÁO: thợ sửa ngoài phạm vi (${T.scopeText(scope)}): ${out.join(', ')}. Không chạy trong worktree riêng nên chưa trả lại tự động: xem git_diff và hoàn tác nếu cần.`; }
     return { text: `${head}\n${String(text).slice(0, 20000)}${changed}${warn}`, isError: !ok, engine };
+  }
+  /**
+   * Thợ code tại máy: model Ollama (vd Qwen3 Coder) gọi lệnh đọc/tìm/sửa file trong worktree riêng, vòng lặp tới khi xong
+   * hoặc hết số bước; rồi Socin chạy lệnh kiểm tra (verify), đỏ thì gửi lỗi lại cho thợ sửa tiếp (rounds lần).
+   * Không có lệnh terminal cho model: chỉ lệnh verify người dùng đã duyệt mới được chạy.
+   */
+  const AGENT_TOOLS = ['list_files', 'read_file', 'search', 'edit_file', 'write_file'];
+  async function localAgent(box, { prompt, scope, verify, rounds, steps, model, timeoutSec }, session, ct) {
+    let real = box.path; try { real = fs.realpathSync(box.path); } catch {}
+    const wb = { id: 'wt-' + box.id, name: box.name || box.id, path: real, scope };
+    const tools = ct.defs(AGENT_TOOLS);
+    const ac = new AbortController(); const deadline = Date.now() + timeoutSec * 1000;
+    const key = session + '#agent'; running.set(key, { kill2: () => ac.abort() });
+    const messages = [{ role: 'user', content: [{ type: 'text', text: prompt + (verify ? `\nSau khi bạn xong, Socin sẽ chạy: ${verify}` : '') }] }];
+    let tokensIn = 0, tokensOut = 0, step = 0, edits = 0, round = 0, last = '', checks = [];
+    const sid = 'tho-' + box.id;
+    try {
+      for (;;) {
+        // một lượt làm việc của thợ: gọi lệnh tới khi trả lời chữ
+        while (step < steps) {
+          if (ac.signal.aborted) return { ok: false, text: 'Đã dừng thợ trên máy (người dùng bấm Dừng).', tokensIn, tokensOut };
+          if (Date.now() > deadline) return { ok: false, text: `Thợ trên máy quá ${timeoutSec} giây (${step} bước, ${edits} lần sửa).`, tokensIn, tokensOut };
+          step++;
+          tokensIn += R.historyTokens(messages);
+          const r = await ai.llmChat(messages, tools, '', 'code', undefined, ac.signal, model || undefined, { system: R.WORKER_SYSTEM, timeoutMs: Math.max(30000, deadline - Date.now()) });
+          if (!r.ok) return { ok: false, text: `Model trên máy lỗi ở bước ${step}: ${r.error}`, tokensIn, tokensOut };
+          const content = r.content || []; tokensOut += R.historyTokens([{ content }]);
+          messages.push({ role: 'assistant', content });
+          const uses = content.filter((b) => b.type === 'tool_use');
+          if (!uses.length) { last = content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim(); break; }
+          const results = [];
+          for (const u of uses) {
+            const x = AGENT_TOOLS.includes(u.name) ? await ct.run(wb, u.name, u.input, sid) : { text: `Thợ trên máy không có lệnh ${u.name}. Dùng: ${AGENT_TOOLS.join(', ')}.`, isError: true };
+            if (!x.isError && (u.name === 'edit_file' || u.name === 'write_file')) edits++;
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: [{ type: 'text', text: String(x.text || '').slice(0, 12000) }], ...(x.isError ? { is_error: true } : {}) });
+          }
+          messages.push({ role: 'user', content: results });
+        }
+        if (step >= steps && !last) last = `(hết ${steps} bước)`;
+        if (!verify) break;
+        // tự kiểm: chạy lệnh test trong worktree của thợ
+        const v = await runCli('/bin/bash', ['-c', verify], real, key + '-v', Math.max(30, Math.min(600, Math.round((deadline - Date.now()) / 1000))));
+        const out = (v.out + (v.err ? '\n' + v.err : '')).trim();
+        const pass = v.code === 0 && !v.killed;
+        checks.push(`${pass ? '✓' : '✗'} lần ${round + 1}: ${verify} → ${v.killed ? 'dừng (' + v.killed + ')' : 'mã thoát ' + v.code}`);
+        if (pass || round >= rounds || step >= steps || ac.signal.aborted || Date.now() > deadline) {
+          const tail = pass ? '' : '\n' + out.split('\n').slice(-25).join('\n');
+          return { ok: true, verified: pass, text: `${last || '(thợ không ghi chú)'}\n\n[${step} bước · ${edits} lần sửa]\nKiểm tra:\n${checks.join('\n')}${tail ? '\nLỗi còn lại:' + tail : ''}${pass ? '' : '\nTEST CÒN ĐỎ: kiểm định kỹ, sửa tiếp hoặc giao lại với đặc tả rõ hơn.'}`, tokensIn, tokensOut };
+        }
+        round++; last = '';
+        messages.push({ role: 'user', content: [{ type: 'text', text: `Lệnh kiểm tra "${verify}" còn lỗi (mã thoát ${v.code}). Đọc lỗi, sửa tiếp trong phạm vi được giao:\n${out.slice(-6000)}` }] });
+      }
+      return { ok: true, text: `${last || '(thợ không ghi chú)'}\n\n[${step} bước · ${edits} lần sửa · không có lệnh kiểm tra]`, tokensIn, tokensOut };
+    } finally { if (running.get(key) && running.get(key).kill2) running.delete(key); }
   }
   const killDelegate = (session) => { const s = String(session || ''); let n = 0; for (const [k, p] of running) if (k === s || k.startsWith(s + '#')) { p.kill2('người dùng bấm Dừng'); n++; } return n > 0; };
 
@@ -324,7 +392,8 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
   async function status(force) {
     const c = config(); const h = await health(force);
     const picks = {}; for (const r of R.ROLE_IDS) { const p = R.pick(r, c, h); picks[r] = { engine: p.engines[0] || '', label: p.engines[0] ? R.ENGINES[p.engines[0]].label : 'chưa có', reason: p.reason }; }
-    return { config: c, health: h, picks, roles: R.ROLES, engines: R.ENGINES, geminiModels: R.GEMINI_MODELS, geminiPrice: R.GEMINI_PRICE, geminiKey: !!geminiKey(), usage: R.usageSummary(usage(), 7) };
+    const deviceModels = (ai.listModels ? await ai.listModels().catch(() => null) : null) || [];
+    return { config: c, health: h, picks, deviceModels, machine: ai.machine ? ai.machine() : null, roles: R.ROLES, engines: R.ENGINES, geminiModels: R.GEMINI_MODELS, geminiPrice: R.GEMINI_PRICE, geminiKey: !!geminiKey(), usage: R.usageSummary(usage(), 7) };
   }
 
   // ---------- HTTP /api/roles/* ----------
@@ -338,7 +407,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       if (r === 'status' && !post) return json(res, 200, await status(u.searchParams.get('refresh') === '1')), true;
       if (r === 'config' && post) {
         const b = await body(req);
-        wj(F.cfg, R.cleanConfig({ ...config(), ...b, roles: { ...config().roles, ...(b.roles || {}) }, gemini: { ...config().gemini, ...(b.gemini || {}) }, jcode: { ...config().jcode, ...(b.jcode || {}) }, codex: { ...config().codex, ...(b.codex || {}) } }));
+        wj(F.cfg, R.cleanConfig({ ...config(), ...b, roles: { ...config().roles, ...(b.roles || {}) }, gemini: { ...config().gemini, ...(b.gemini || {}) }, jcode: { ...config().jcode, ...(b.jcode || {}) }, codex: { ...config().codex, ...(b.codex || {}) }, device: { ...config().device, ...(b.device || {}) }, team: { ...config().team, ...(b.team || {}) } }));
         if (typeof b.geminiKey === 'string') { const k = b.geminiKey.trim(); if (k && !/^[\w-]{20,120}$/.test(k)) bad('Khoá Gemini không đúng dạng (lấy ở aistudio.google.com/apikey).'); wj(F.keys, { ...rj(F.keys, {}), gemini: k }, 0o600); }
         healthCache = null;
         return json(res, 200, await status(true)), true;

@@ -388,7 +388,7 @@ ciHandle.setSecurityReviewer(rolesHandle.securityReview);
 // Trí nhớ về người dùng (chung cho mọi cuộc trò chuyện): thư ký tự rút, người dùng xem/sửa/xoá
 const memoryHandle = require('./socinmemory')({ WS, json, body, ai: aiHandle, roles: rolesHandle });
 // Ngữ cảnh dự án kiểu Claude (hướng dẫn, trí nhớ, tệp, artifacts), luồng chạy song song và việc định kỳ
-const projHandle = require('./socinproject')({ WS, json, ai: aiHandle });
+const projHandle = require('./socinproject')({ WS, json, ai: aiHandle, ollamaUrl: () => aiHandle.ollamaUrl() });
 aiHandle.proj = projHandle; aiHandle.projectContext = projHandle.contextFor;
 const threadHandle = require('./socinthreads')({ WS, json, body, ai: aiHandle, proj: projHandle, flow: flowHandle });
 // Nhập dự án từ AI khác (Claude, ChatGPT, Gemini, dán tay)

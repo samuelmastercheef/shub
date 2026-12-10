@@ -11,7 +11,7 @@ const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? 
 
 const S = { sessions: [], currentId: null, workspaces: [], wsId: store.get('scode.ws', ''), projects: [], tools: [], mode: K.cleanMode(store.get('scode.mode', 'ask')), llm: null, account: { linked: false }, busy: false, queue: [], pending: null, phase: null, turn: null, engine: null, panel: null, mentions: [], ctx: null, changes: null, compact: {}, roles: null, offline: false, saved: 0 };
 const MODE_LABEL = { auto: 'Tự động', socin: 'AI Socin', local: 'Trên máy' };
-const ENGINE_NAME = { auto: 'Tự chọn', socin: 'AI Socin (Claude)', device: 'Model trên máy', gemini: 'Gemini', jcode: 'jcode', codex: 'Codex' };
+const ENGINE_NAME = { auto: 'Tự chọn', socin: 'AI Socin (Claude)', device: 'Model trên máy', gemini: 'Gemini', jcode: 'jcode', opencode: 'OpenCode', codex: 'Codex' };
 const ws = () => S.workspaces.find((w) => w.id === S.wsId) || null;
 const current = () => S.sessions.find((c) => c.id === S.currentId) || null;
 const project = (id) => S.projects.find((p) => p.id === id) || null;
@@ -195,9 +195,9 @@ function askHtml(p) {
   else if (pv.kind === 'wide') { what = 'Gửi mã dự án cho Gemini đọc?'; body = `<div class="term"><div class="th"><span>🔭</span><code>${esc(pv.paths && pv.paths.length ? pv.paths.join(', ') : 'Cả dự án (bỏ .env, khoá, build)')}</code></div><pre>${esc(pv.question)}\n\nMã được gửi sang Google. Chỉ nên dùng khoá Gemini trả phí (gói miễn phí Google dùng dữ liệu để cải thiện sản phẩm).</pre></div>`; }
   else if (pv.kind === 'delegate' && pv.tasks && pv.tasks.length) {
     what = `Giao ${pv.tasks.length} gói cho ${pv.tasks.length} thợ chạy song song (mỗi thợ một worktree riêng)?`;
-    body = pv.tasks.map((t, i) => `<div class="term"><div class="th"><span>🛠</span><code>${esc((t.name || 'Gói ' + (i + 1)) + ' · ' + (ENGINE_NAME[t.engine] || 'Tự chọn'))}</code></div><div class="sm mut" style="padding:2px 10px">Phạm vi: ${esc(t.scope.join(', ') || 'cả dự án')}</div><pre>${esc(t.task)}</pre></div>`).join('') + (pv.overlap && pv.overlap.length ? `<p class="err sm">Phạm vi chồng nhau (${esc(pv.overlap.join('; '))}): Socin Code sẽ từ chối, bảo agent chia lại.</p>` : '');
+    body = pv.tasks.map((t, i) => `<div class="term"><div class="th"><span>🛠</span><code>${esc((t.name || 'Gói ' + (i + 1)) + ' · ' + (ENGINE_NAME[t.engine] || 'Tự chọn'))}</code></div><div class="sm mut" style="padding:2px 10px">Phạm vi: ${esc(t.scope.join(', ') || 'cả dự án')}</div><pre>${esc(t.task)}</pre>${t.verify ? `<div class="sm mut" style="padding:2px 10px">Kiểm tra: <code>${esc(t.verify)}</code></div>` : ''}</div>`).join('') + (pv.overlap && pv.overlap.length ? `<p class="err sm">Phạm vi chồng nhau (${esc(pv.overlap.join('; '))}): Socin Code sẽ từ chối, bảo agent chia lại.</p>` : '');
   }
-  else if (pv.kind === 'delegate') { what = 'Giao việc này cho thợ phụ?'; body = `<div class="term"><div class="th"><span>🛠</span><code>${esc(ENGINE_NAME[pv.engine] || 'Tự chọn theo Vai trò')}</code></div><div class="sm mut" style="padding:2px 10px">Phạm vi: ${esc((pv.scope || []).join(', ') || 'cả dự án')}${pv.isolate ? ' · jcode/Codex chạy trong worktree riêng, chưa đụng thư mục dự án' : ''}</div><pre>${esc(pv.task)}</pre></div>`; }
+  else if (pv.kind === 'delegate') { what = 'Giao việc này cho thợ phụ?'; body = `<div class="term"><div class="th"><span>🛠</span><code>${esc(ENGINE_NAME[pv.engine] || 'Tự chọn theo Vai trò')}</code></div><div class="sm mut" style="padding:2px 10px">Phạm vi: ${esc((pv.scope || []).join(', ') || 'cả dự án')}${pv.isolate ? ' · thợ chạy trong worktree riêng, chưa đụng thư mục dự án' : ''}</div><pre>${esc(pv.task)}</pre>${pv.verify ? `<div class="sm mut" style="padding:2px 10px">Lệnh kiểm tra sau khi xong: <code>${esc(pv.verify)}</code></div>` : ''}</div>`; }
   else if (pv.kind === 'query') { what = 'Chạy truy vấn chỉ đọc này?'; body = `<div class="term"><div class="th"><span>🗄</span><code>${esc(pv.db)}</code></div><pre>${esc(pv.sql)}</pre></div><p class="sm mut">Kết quả (tối đa 200 dòng) sẽ gửi cho AI. Câu lệnh ghi bị chặn, kết nối mở chỉ đọc.</p>`; always = 'Có, và không hỏi lại truy vấn trong phiên này'; }
   else if (pv.kind === 'worker') { what = pv.action === 'discard' ? `Bỏ việc của thợ ${pv.name || pv.id}?` : `Gộp việc của thợ ${pv.name || pv.id} vào thư mục dự án?`; body = `<div class="sm mut">Nhánh <code>${esc(pv.branch)}</code> · ${pv.files.length} file: ${esc(pv.files.join(', '))}</div>${pv.diff ? String(pv.diff).split(/^diff --git /m).filter(Boolean).map((d) => `<div class="fcard"><div class="fh"><span class="fn">${esc((/ b\/(.+)\n/.exec(d) || [])[1] || '')}</span></div>${diffHtml(d.slice(d.indexOf('\n@@') + 1))}</div>`).join('') : ''}`; }
   else if (pv.kind === 'commit') { what = 'Tạo commit này?'; body = `<div class="term"><div class="th"><span>$</span><code>git commit -m "${esc(pv.message)}"</code></div>${pv.status ? `<pre>${esc(pv.status)}</pre>` : ''}</div>`; }
@@ -597,6 +597,19 @@ $('modelBtn').onclick = async () => {
   renderRoles(await api('GET', '/api/roles/status?refresh=1').catch(() => null));
 };
 // ---------- Vai trò model: Điều phối / Thư ký / Thợ phụ ----------
+/** Đội model tại máy: model Ollama riêng cho từng vai, bật "Claude chỉ thiết kế", lệnh kiểm tra mặc định. */
+function teamBox(st) {
+  const c = st.config; const t = c.team || {}; const dv = c.device || {}; const list = st.deviceModels || []; const m = st.machine;
+  const sel = (role, hint) => `<select data-dev="${role}"><option value="">Model chung${hint ? ' (gợi ý ' + esc(hint) + ')' : ''}</option>${[...new Set([...list, dv[role]].filter(Boolean))].map((x) => `<option ${dv[role] === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+  const p = m && m.profile;
+  return `<h4>Đội model tại máy</h4>
+    <label class="sm" style="display:flex;gap:6px;align-items:flex-start"><input type="checkbox" id="teamDesign" ${t.design ? 'checked' : ''}><span><b>Claude chỉ thiết kế</b>: Claude viết đặc tả, chia gói, duyệt diff; thợ trên máy sửa file trong worktree riêng và tự chạy test.</span></label>
+    <div class="row sm"><span style="width:70px">🛠 Thợ</span>${sel('worker', p && p.worker)}</div>
+    <div class="row sm"><span style="width:70px">📝 Thư ký</span>${sel('clerk', p && p.clerk)}</div>
+    <div class="row sm"><input id="teamVerify" value="${esc(t.verify || '')}" placeholder="Lệnh kiểm tra mặc định, vd npm test" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px">
+      <select id="teamRounds" title="Số lần thợ tự sửa khi test đỏ">${[0, 1, 2, 3, 4, 5].map((k) => `<option value="${k}" ${t.rounds === k ? 'selected' : ''}>tự sửa ${k} lần</option>`).join('')}</select><button class="ghost sm" id="teamSave">Lưu</button></div>
+    ${m ? `<div class="sm mut">${m.ramGb} GB RAM · ${esc(p.label)} · ngữ cảnh ${Math.round(m.numCtx / 1024)}K.${p.id === 'big' ? ' Thợ + Thư ký cùng nạp (~23 GB + 18 GB) vừa bộ nhớ GPU; tránh model trên 50 GB khi chạy song song (macOS chỉ cho GPU ~75% RAM).' : ''}</div>` : ''}`;
+}
 function renderRoles(st) {
   const box = $('rolesBox'); if (!box) return;
   if (!st) { box.innerHTML = '<p class="sm mut">Không đọc được vai trò model.</p>'; return; }
@@ -606,14 +619,19 @@ function renderRoles(st) {
   box.innerHTML = `<h4>Vai trò model ${h.online ? '' : '<span class="tag">⚡ Mất mạng</span>'}</h4>
     ${Object.entries(st.roles).map(([id, r]) => `<div class="role"><span class="ri">${r.icon}</span><span class="rt"><b>${esc(r.label)}</b><small>${esc(r.desc)}</small><small>Đang dùng: <b>${esc(st.picks[id].label)}</b>${st.picks[id].reason ? ' · ' + esc(st.picks[id].reason) : ''}</small></span>
       <select data-role="${id}"><option value="auto">Tự chọn</option>${r.engines.map((e) => `<option value="${e}" ${st.config.roles[id] === e ? 'selected' : ''}>${esc(st.engines[e].label)}</option>`).join('')}</select></div>`).join('')}
-    <div class="sm">Lõi: ${['socin', 'device', 'gemini', 'jcode', 'codex'].map((e) => `${dot(h[e])}${esc(ENGINE_NAME[e])}`).join(' · ')}</div>
+    <div class="sm">Lõi: ${['socin', 'device', 'gemini', 'jcode', 'opencode', 'codex'].map((e) => `${dot(h[e])}${esc(ENGINE_NAME[e])}`).join(' · ')}</div>
     <div class="row sm"><input id="gemKey" type="password" placeholder="${st.geminiKey ? 'Đã có khoá Gemini (nhập để đổi)' : 'Khoá Gemini (aistudio.google.com/apikey)'}" style="flex:1;min-width:150px;padding:5px 8px;font-size:12.5px">
       <select id="gemModel">${st.geminiModels.map((m) => `<option ${st.config.gemini.model === m ? 'selected' : ''}>${m}</option>`).join('')}</select><button class="ghost sm" id="gemSave">Lưu</button></div>
     <div class="row sm"><span class="mut">Đọc rộng (&gt;${n(st.config.gemini.wideAt)} token):</span><select id="gemWide">${st.geminiModels.map((m) => `<option ${st.config.gemini.wideModel === m ? 'selected' : ''}>${m}</option>`).join('')}</select>
       <span class="mut">Rà bảo mật PR:</span><select id="gemReview">${st.geminiModels.map((m) => `<option ${st.config.gemini.reviewModel === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
     <div class="sm mut">Gemini đọc cả repo cho Claude (lệnh wide_read, luôn hỏi trước) và rà bảo mật PR ở Socin Kiểm định (bật trong Socin CI). Dùng khoá trả phí: gói miễn phí Google dùng dữ liệu để cải thiện sản phẩm.</div>
+    ${teamBox(st)}
     <div class="sm mut">7 ngày: đám mây ${n(u.cloud)} token · trên máy ${n(u.local)} token · thư ký tiết kiệm ${n(u.saved)} token. Chưa có jcode/Codex thì cài theo hướng dẫn của từng dự án, Socin tự nhận.</div>`;
   box.querySelectorAll('select[data-role]').forEach((el) => { el.onchange = async () => renderRoles(await api('POST', '/api/roles/config', { roles: { [el.dataset.role]: el.value } }).catch((e) => (alert(e.message), st))); });
+  const saveRoles = async (patch) => renderRoles(await api('POST', '/api/roles/config', patch).catch((e) => (alert(e.message), st)));
+  box.querySelectorAll('select[data-dev]').forEach((el) => { el.onchange = () => saveRoles({ device: { [el.dataset.dev]: el.value } }); });
+  const td = $('teamDesign'); if (td) td.onchange = () => saveRoles({ team: { design: td.checked } });
+  const tv = $('teamSave'); if (tv) tv.onclick = () => saveRoles({ team: { verify: $('teamVerify').value.trim(), rounds: Number($('teamRounds').value) } });
   $('gemSave').onclick = async () => { const k = $('gemKey').value.trim(); renderRoles(await api('POST', '/api/roles/config', { gemini: { model: $('gemModel').value, wideModel: $('gemWide').value, reviewModel: $('gemReview').value }, ...(k ? { geminiKey: k } : {}) }).catch((e) => (alert(e.message), st))); };
 }
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#modelPop,#modelBtn')) $('modelPop').hidden = true; });

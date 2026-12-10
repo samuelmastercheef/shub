@@ -257,19 +257,50 @@ Quy tắc:
     { id: 'qwen3.5:4b', label: 'Qwen3.5 4B', sizeGb: 3.4, ramGb: 6, recommended: true, note: 'Đề xuất cho máy 16 GB: gọi lệnh tốt, hiểu tiếng Việt khá, đọc được ảnh.' },
     { id: 'qwen3.5:2b', label: 'Qwen3.5 2B', sizeGb: 2.7, ramGb: 4, note: 'Nhẹ hơn, nhanh hơn, cho máy 8 GB; câu dài nhiều bước kém hơn.' },
     { id: 'gemma4:e4b', label: 'Gemma 4 E4B', sizeGb: 6.6, ramGb: 9, note: 'Phương án thay (Apache 2.0), nặng hơn, đọc được ảnh.' },
-    { id: 'qwen3.5:9b', label: 'Qwen3.5 9B', sizeGb: 6.6, ramGb: 11, note: 'Mạnh nhất vừa máy 16 GB, nhưng chậm và chiếm nhiều RAM.' },
+    { id: 'qwen3.5:9b', label: 'Qwen3.5 9B', sizeGb: 6.6, ramGb: 11, note: 'Mạnh nhất vừa máy 16 GB, nhưng chậm và chiếm nhiều RAM. Hợp làm Thư ký trên máy 64 GB+.' },
+    { id: 'qwen3.6:35b-a3b-coding', label: 'Qwen3.6 35B A3B Coding', sizeGb: 23, ramGb: 28, big: true, note: 'Thợ code chính cho máy 64 GB+: gọi lệnh tốt, ~146 token/giây trên M5 Ultra, ngữ cảnh 64K.' },
+    { id: 'qwen3-coder:30b', label: 'Qwen3 Coder 30B', sizeGb: 18, ramGb: 24, big: true, note: 'Thợ phụ / Thư ký cho máy 64 GB+: ~132 token/giây trên M5 Ultra. Chạy cùng thợ chính vẫn vừa 96 GB.' },
   ];
   const DEFAULT_LOCAL_MODEL = 'qwen3.5:4b';
   const OLLAMA_URL = 'http://127.0.0.1:11434';
   const LOCAL_NUM_CTX = 16384;
-  /** Tự động: có mạng và đã đăng nhập Socin thì dùng AI Socin, không thì model trên máy. */
+  const CTX_CHOICES = [8192, 16384, 32768, 65536, 131072];
+  /** Hồ sơ máy theo RAM: ngữ cảnh, số lệnh đưa cho model, model gợi ý cho từng vai (đội model tại máy). */
+  const MACHINE_PROFILES = [
+    { id: 'small', label: 'Máy nhỏ (≤ 16 GB)', minRam: 0, numCtx: 16384, toolsMax: 40, worker: 'qwen3.5:4b', clerk: 'qwen3.5:4b' },
+    { id: 'mid', label: 'Máy vừa (24–48 GB)', minRam: 24, numCtx: 32768, toolsMax: 60, worker: 'qwen3.5:9b', clerk: 'qwen3.5:4b' },
+    { id: 'big', label: 'Máy trạm lớn (64 GB+)', minRam: 60, numCtx: 65536, toolsMax: 80, worker: 'qwen3.6:35b-a3b-coding', clerk: 'qwen3-coder:30b' },
+  ];
+  function machineProfile(ramGb) {
+    const r = Number(ramGb) || 0; let p = MACHINE_PROFILES[0];
+    for (const x of MACHINE_PROFILES) if (r >= x.minRam) p = x;
+    return p;
+  }
+  const isLocalUrl = (u) => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(u || ''));
+  /** Địa chỉ Ollama: máy này hoặc máy khác trong mạng (vd Mac Studio qua Tailscale). Chỉ http(s)://máy[:cổng], không đường dẫn, không tài khoản. */
+  function cleanOllamaUrl(v) {
+    const u = String(v || '').trim().replace(/\/+$/, '');
+    return /^https?:\/\/[a-z0-9.-]{1,253}(:\d{2,5})?$/i.test(u) || /^https?:\/\/\[[0-9a-f:]+\](:\d{2,5})?$/i.test(u) ? u : OLLAMA_URL;
+  }
+  const MODEL_RE = /^[a-z0-9._:/-]{2,80}$/i;
+  /** Tự động: có mạng và đã đăng nhập Socin thì dùng AI Socin, không thì model trên máy.
+   *  numCtx/toolsMax = 0: theo hồ sơ máy. url: địa chỉ Ollama. */
   function cleanLlmConfig(v) {
     const o = isObj(v) ? v : {};
     const mode = o.mode === 'socin' || o.mode === 'local' ? o.mode : 'auto';
-    const model = typeof o.model === 'string' && /^[a-z0-9._:/-]{2,80}$/i.test(o.model) ? o.model : DEFAULT_LOCAL_MODEL;
-    return { mode, model };
+    const model = typeof o.model === 'string' && MODEL_RE.test(o.model) ? o.model : DEFAULT_LOCAL_MODEL;
+    const n = Math.round(Number(o.numCtx) || 0);
+    const numCtx = n ? Math.max(4096, Math.min(262144, n)) : 0;
+    const tm = Math.round(Number(o.toolsMax) || 0);
+    const toolsMax = tm ? Math.max(10, Math.min(200, tm)) : 0;
+    return { mode, model, numCtx, toolsMax, url: cleanOllamaUrl(o.url) };
   }
-  /** Model nhỏ: giữ tối đa 40 lệnh (lệnh S Hub trước), mô tả rút ngắn. */
+  /** Ngữ cảnh và số lệnh dùng thật: cấu hình tay, không thì theo hồ sơ máy. */
+  function llmLimits(config, ramGb) {
+    const c = cleanLlmConfig(config); const p = machineProfile(ramGb);
+    return { numCtx: c.numCtx || p.numCtx, toolsMax: c.toolsMax || p.toolsMax, profile: p };
+  }
+  /** Model nhỏ: giữ tối đa 40 lệnh (lệnh S Hub trước), mô tả rút ngắn. Máy lớn cho nhiều hơn (hồ sơ máy). */
   function localTools(tools, max = 40) {
     const core = tools.filter((t) => !/^mcp_/.test(t.name));
     const rest = tools.filter((t) => /^mcp_/.test(t.name));
@@ -379,12 +410,14 @@ Quy tắc:
   }
 
   /** system: lời nhắc hệ thống khác (Socin Code); mặc định trợ lý Socin AI. */
-  function ollamaBody(model, messages, tools, context, system) {
+  /** opts: { numCtx, toolsMax, maxMessages } (máy lớn: ngữ cảnh 64K, nhiều lệnh hơn, giữ nhiều tin hơn). */
+  function ollamaBody(model, messages, tools, context, system, opts = {}) {
+    const numCtx = Number(opts.numCtx) || LOCAL_NUM_CTX;
     return {
       model, stream: false, think: false, keep_alive: '10m',
-      options: { num_ctx: LOCAL_NUM_CTX, temperature: 0.2 },
-      messages: toOllama(messages, context, system ? 30 : 24, system || SYSTEM),
-      tools: localTools(tools).map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })),
+      options: { num_ctx: numCtx, temperature: 0.2 },
+      messages: toOllama(messages, context, opts.maxMessages || (system ? (numCtx >= 65536 ? 60 : 30) : 24), system || SYSTEM),
+      tools: localTools(tools, opts.toolsMax || 40).map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })),
     };
   }
 
@@ -445,5 +478,5 @@ Quy tắc:
   }
 
   return { LIMITS, SYSTEM, MODES, pickTools, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, POLICIES, canAlways, decide, cleanPolicies, cleanGrants, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn, unwrapRun, capText, RUN_CAP,
-    LOCAL_MODELS, DEFAULT_LOCAL_MODEL, OLLAMA_URL, LOCAL_NUM_CTX, cleanLlmConfig, localTools, toOllama, fromOllama, ollamaBody, ollamaStreamAcc, liveVisible, streamPost, cleanChats, cleanProjects, contextText };
+    LOCAL_MODELS, DEFAULT_LOCAL_MODEL, OLLAMA_URL, LOCAL_NUM_CTX, CTX_CHOICES, MACHINE_PROFILES, machineProfile, isLocalUrl, cleanOllamaUrl, llmLimits, cleanLlmConfig, localTools, toOllama, fromOllama, ollamaBody, ollamaStreamAcc, liveVisible, streamPost, cleanChats, cleanProjects, contextText };
 });
