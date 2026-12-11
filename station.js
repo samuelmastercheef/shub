@@ -16,6 +16,7 @@ const VERSION = process.env.SOCIN_STUDIO_VERSION || '1.0.0'; // app desktop truy
 const RANK = { read: 0, edit: 1, full: 2 };
 const ASK_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_SESSIONS = 50;
+const AI_MODEL_RE = /^[A-Za-z0-9@._\-:\/]{2,100}$/; // tên model Ollama (vd qwen3-coder:30b, bge-m3)
 
 /** Đọc luồng SSE: trả về hàm nhận từng mảnh chữ, gọi onEvent(event, dataObj) khi đủ một sự kiện. Thuần, để test. */
 function sseParser(onEvent) {
@@ -71,7 +72,8 @@ module.exports = function station({ WS, cfg, json, body, ai, code, proj, fetchIm
   const conf = () => {
     const c = rj(F.conf, {});
     return { baseUrl: typeof c.baseUrl === 'string' ? c.baseUrl : '', token: typeof c.token === 'string' && /^sts_[A-Za-z0-9_-]{30,80}$/.test(c.token) ? c.token : '', stationId: c.stationId || '', name: c.name || '', user: c.user || '',
-      enabled: c.enabled !== false, maxMode: RANK[c.maxMode] !== undefined ? c.maxMode : 'edit', allowCode: c.allowCode !== false };
+      enabled: c.enabled !== false, maxMode: RANK[c.maxMode] !== undefined ? c.maxMode : 'edit', allowCode: c.allowCode !== false,
+      aiSource: c.aiSource === true, aiMax: Math.max(1, Math.min(4, Math.round(Number(c.aiMax) || 2))), aiModels: Array.isArray(c.aiModels) ? c.aiModels.filter((m) => typeof m === 'string' && AI_MODEL_RE.test(m)).slice(0, 30) : [] };
   };
   const saveConf = (patch) => wj(F.conf, { ...conf(), ...patch }, 0o600);
   const hostname = () => (os.hostname() || 'máy tính').replace(/\.local$/i, '').slice(0, 60);
@@ -260,11 +262,57 @@ module.exports = function station({ WS, cfg, json, body, ai, code, proj, fetchIm
     };
   }
 
+  // ---------- nguồn AI cho cổng API AI của Socin ----------
+  // Socin gửi yêu cầu kiểu OpenAI (chat/nhúng) của dự án khác xuống qua kết nối máy trạm; máy này chạy bằng Ollama tại máy rồi gửi kết quả lên.
+  // Mặc định tắt. Chỉ model đã cài và được chọn; không có lệnh, file hay ngữ cảnh dự án nào của máy này đi kèm.
+  const aiRun = { n: 0, served: 0, failed: 0, last: null };
+  async function aiModelsNow(c) {
+    const have = ai && ai.listModels ? await ai.listModels().catch(() => null) : null;
+    if (!have) return [];
+    return c.aiModels.length ? have.filter((m) => c.aiModels.includes(m)) : have;
+  }
+  async function aiSourceInfo(c) { return { on: c.aiSource, models: c.aiSource ? (await aiModelsNow(c)).slice(0, 30) : [], max: c.aiMax }; }
+  async function postAiResult(c, rid, r) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const x = await doFetch(c.baseUrl + '/api/integration/station/ai-result', { method: 'POST', headers: { authorization: 'Bearer ' + c.token, 'content-type': 'application/json' }, body: JSON.stringify({ rid, ...r }), signal: AbortSignal.timeout(20000) });
+        if (x.ok || x.status === 404 || x.status === 401) return;
+      } catch {}
+      await new Promise((res) => setTimeout(res, 300 * (attempt + 1)));
+    }
+  }
+  async function aiCmd(cmd) {
+    const c = conf(); const rid = String(cmd.rid || ''); if (!/^[A-Za-z0-9_-]{4,64}$/.test(rid)) return;
+    const fail = (status, message) => postAiResult(c, rid, { ok: false, status, body: { error: { message } } });
+    if (!c.aiSource) return fail(403, 'Máy trạm chưa bật "Cho Socin dùng model trên máy này"');
+    const op = cmd.op === 'embed' ? 'embed' : 'chat';
+    const b = cmd.body && typeof cmd.body === 'object' && !Array.isArray(cmd.body) ? { ...cmd.body } : {};
+    const model = String(b.model || '');
+    if (!(await aiModelsNow(c)).includes(model)) return fail(404, `Máy trạm không có model ${model} (hoặc chưa cho dùng)`);
+    if (aiRun.n >= c.aiMax) return fail(429, 'Máy trạm đang bận');
+    aiRun.n++; const t0 = Date.now();
+    try {
+      delete b.stream; delete b.keep_alive; delete b.options;
+      const url = (ai && ai.ollamaUrl ? ai.ollamaUrl() : 'http://127.0.0.1:11434') + (op === 'chat' ? '/v1/chat/completions' : '/v1/embeddings');
+      const r = await doFetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(op === 'chat' ? { ...b, stream: false } : b), signal: AbortSignal.timeout(600000) });
+      const j = await r.json().catch(() => ({}));
+      await postAiResult(c, rid, { ok: r.ok, status: r.status, body: j && typeof j === 'object' && !Array.isArray(j) ? j : {} });
+      if (r.ok) aiRun.served++; else aiRun.failed++;
+      aiRun.last = { at: Date.now(), model, op, ok: r.ok, ms: Date.now() - t0 };
+      if (!r.ok) note(`Cổng API AI: ${model} trả lỗi ${r.status}${j && j.error ? ' (' + String(j.error.message || j.error).slice(0, 120) + ')' : ''}`, 'error');
+    } catch (e) {
+      aiRun.failed++; aiRun.last = { at: Date.now(), model, op, ok: false, ms: Date.now() - t0 };
+      await fail(502, /abort|timeout/i.test(String(e && e.name)) ? 'Ollama quá thời gian' : 'Không gọi được Ollama trên máy trạm');
+      note('Cổng API AI: không gọi được Ollama (' + (e.message || e) + ')', 'error');
+    } finally { aiRun.n--; }
+  }
+
   // ---------- lệnh từ Socin ----------
   function onCmd(ev, cmd) {
     if (ev !== 'cmd' || !cmd || typeof cmd !== 'object') return;
     if (cmd.t === 'hello' && cmd.station) { saveConf({ stationId: cmd.station.id, name: cmd.station.name }); return; }
     if (cmd.t === 'send') { turn(cmd).catch(() => {}); return; }
+    if (cmd.t === 'ai') { aiCmd(cmd).catch(() => {}); return; }
     if (cmd.t === 'decide') { const a = asks.get(String(cmd.rid || '')); if (a && a.sid === cmd.sid) a.resolve(['once', 'always', 'deny'].includes(cmd.decision) ? cmd.decision : 'deny', cmd.by); return; }
     if (cmd.t === 'stop') { const b = busy.get(String(cmd.sid || '')); if (b) { b.stop = true; denyAll(cmd.sid); note('Người dùng bấm Dừng'); } return; }
     if (cmd.t === 'forget') { delete sessions[cmd.sid]; persist(); return; }
@@ -286,7 +334,7 @@ module.exports = function station({ WS, cfg, json, body, ai, code, proj, fetchIm
     const code0 = code && code.workspaces ? code.workspaces() : [];
     const llm = await ai.llmStatus().catch(() => null);
     const r = await doFetch(c.baseUrl + '/api/integration/station/hello', { method: 'POST', headers: { authorization: 'Bearer ' + c.token, 'content-type': 'application/json' }, signal: AbortSignal.timeout(15000),
-      body: JSON.stringify({ hostname: hostname(), os: osName(), version: VERSION, max_mode: c.maxMode, allow_code: c.allowCode, workspaces: code0.map((w) => ({ id: w.id, name: w.name })), projects: (ai.projects() || []).map((p) => ({ id: p.id, name: p.name })), models: { socin: !!(rj(F.creator, {}).socin || {}).token, local: llm && llm.ready ? llm.config.model : '' } }) });
+      body: JSON.stringify({ hostname: hostname(), os: osName(), version: VERSION, max_mode: c.maxMode, allow_code: c.allowCode, workspaces: code0.map((w) => ({ id: w.id, name: w.name })), projects: (ai.projects() || []).map((p) => ({ id: p.id, name: p.name })), models: { socin: !!(rj(F.creator, {}).socin || {}).token, local: llm && llm.ready ? llm.config.model : '' }, ai_source: await aiSourceInfo(c) }) });
     if (r.status === 401) { revoked('Khoá máy trạm không còn hiệu lực.'); return false; }
     if (!r.ok) throw new Error('Socin trả ' + r.status);
     return true;
@@ -336,7 +384,7 @@ module.exports = function station({ WS, cfg, json, body, ai, code, proj, fetchIm
   }
   const deviceInfo = (name) => ({ name: String(name || '').trim().slice(0, 60) || hostname(), hostname: hostname(), os: osName(), version: VERSION });
 
-  const pub = () => { const c = conf(); return { paired: !!c.token, enabled: c.enabled, connected: st.connected, since: st.since, lastError: st.lastError, name: c.name || hostname(), user: c.user, baseUrl: c.baseUrl, maxMode: c.maxMode, allowCode: c.allowCode, canAccountPair: !!creatorLink(), hostname: hostname(),
+  const pub = () => { const c = conf(); return { paired: !!c.token, enabled: c.enabled, connected: st.connected, since: st.since, lastError: st.lastError, name: c.name || hostname(), user: c.user, baseUrl: c.baseUrl, maxMode: c.maxMode, allowCode: c.allowCode, aiSource: c.aiSource, aiMax: c.aiMax, aiModels: c.aiModels, aiRun: { running: aiRun.n, served: aiRun.served, failed: aiRun.failed, last: aiRun.last }, canAccountPair: !!creatorLink(), hostname: hostname(),
     stationUrl: c.baseUrl ? c.baseUrl + '/station' : 'https://app.socin.org/station', log: st.log.slice(0, 30), running: [...busy.keys()].map((sid) => ({ sid, title: (sessions[sid] || {}).title || '' })),
     sessions: Object.entries(sessions).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0)).slice(0, 20).map(([sid, s]) => ({ sid, title: s.title, kind: s.kind, updated: s.updated, n: (s.messages || []).length })) }; };
 
@@ -345,6 +393,7 @@ module.exports = function station({ WS, cfg, json, body, ai, code, proj, fetchIm
     const r = u.pathname.slice(13); const post = req.method === 'POST';
     try {
       if (r === 'status') return json(res, 200, pub()), true;
+      if (r === 'ai-models') return json(res, 200, { models: (ai && ai.listModels ? await ai.listModels().catch(() => null) : null) || [] }), true;
       if (r === 'pair' && post) {
         const b = await body(req); const baseUrl = socinBase(b.baseUrl || conf().baseUrl || (creatorLink() || {}).baseUrl || 'https://app.socin.org');
         if (!okBase(baseUrl)) bad('Địa chỉ Socin phải là https://…');
@@ -360,6 +409,10 @@ module.exports = function station({ WS, cfg, json, body, ai, code, proj, fetchIm
         if (typeof b.enabled === 'boolean') patch.enabled = b.enabled;
         if (RANK[b.maxMode] !== undefined) patch.maxMode = b.maxMode;
         if (typeof b.allowCode === 'boolean') patch.allowCode = b.allowCode;
+        if (typeof b.aiSource === 'boolean') patch.aiSource = b.aiSource;
+        if (b.aiMax !== undefined) { const n = Number(b.aiMax); if (!Number.isInteger(n) || n < 1 || n > 4) bad('Số lượt AI cùng lúc 1–4'); patch.aiMax = n; }
+        if (Array.isArray(b.aiModels)) patch.aiModels = b.aiModels.filter((m) => typeof m === 'string' && AI_MODEL_RE.test(m)).slice(0, 30);
+        if (patch.aiSource !== undefined && patch.aiSource !== conf().aiSource) note(patch.aiSource ? 'Đã cho Socin dùng model trên máy này làm nguồn AI cho dự án.' : 'Đã tắt nguồn AI cho Socin.');
         const was = conf().enabled; saveConf(patch);
         if (patch.enabled === false) { for (const x of busy.values()) x.stop = true; denyAll(); note('Đã tắt máy trạm: không nhận việc từ máy khác.'); }
         if (patch.enabled !== undefined && patch.enabled !== was) kick(); // bật/tắt: nối lại hoặc ngắt

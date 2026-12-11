@@ -3,10 +3,10 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const api = async (method, p, data) => { const r = await fetch(p, { method, headers: { 'content-type': 'application/json' }, body: data ? JSON.stringify(data) : undefined }); let j = {}; try { j = await r.json(); } catch {} if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status); return j; };
 const hm = (t) => new Date(t).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-let S = null, busy = false;
+let S = null, busy = false, AIM = [];
 const MODES = { read: 'Chỉ xem (không thao tác)', edit: 'Xem và thao tác (lệnh lớn vẫn hỏi)', full: 'Đầy đủ (lệnh lớn vẫn hỏi)' };
 
-async function load() { S = await api('GET', '/api/station/status'); render(); }
+async function load() { S = await api('GET', '/api/station/status'); AIM = S.aiSource ? (await api('GET', '/api/station/ai-models').catch(() => ({ models: [] }))).models : []; render(); }
 function render() {
   const p = $('pill');
   p.textContent = !S.paired ? 'Chưa ghép cặp' : !S.enabled ? 'Đang tắt' : S.connected ? 'Đang kết nối' : 'Đang nối lại…';
@@ -43,6 +43,11 @@ function render() {
       <label><span><input type="checkbox" id="en" ${S.enabled ? 'checked' : ''}> Nhận việc từ máy khác</span></label>
       <label>Quyền tối đa cho máy khác<select id="mx">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${k === S.maxMode ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label><span><input type="checkbox" id="ac" ${S.allowCode ? 'checked' : ''}> Cho máy khác dùng Socin Code (đọc, sửa file, chạy lệnh trong thư mục dự án; luôn hỏi trước)</span></label>
+      <label><span><input type="checkbox" id="ais" ${S.aiSource ? 'checked' : ''}> Cho Socin dùng model trên máy này làm nguồn AI cho các dự án (cổng API AI)</span></label>
+      ${S.aiSource ? `<div class="mut sm">Dự án gọi app.socin.org bằng khoá Socin cấp; Socin chuyển yêu cầu xuống đây, máy chạy bằng Ollama rồi trả chữ về. Không kèm lệnh, file hay dự án nào của máy này. Máy tắt hoặc bận thì Socin chuyển nhà cung cấp dự phòng.</div>
+      <label>Số yêu cầu cùng lúc<select id="aimx">${[1, 2, 3, 4].map((n) => `<option ${n === S.aiMax ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <div class="sm" id="aimods">${AIM.length ? AIM.map((m) => `<label><span><input type="checkbox" data-aim="${esc(m)}" ${!S.aiModels.length || S.aiModels.includes(m) ? 'checked' : ''}> ${esc(m)}</span></label>`).join('') : '<span class="mut">Chưa thấy model nào trong Ollama.</span>'}</div>
+      <div class="mut sm">Đã phục vụ ${S.aiRun.served} yêu cầu${S.aiRun.failed ? `, lỗi ${S.aiRun.failed}` : ''}${S.aiRun.running ? `, đang chạy ${S.aiRun.running}` : ''}${S.aiRun.last ? ` · lần cuối ${esc(S.aiRun.last.model)} ${(S.aiRun.last.ms / 1000).toFixed(1)} giây` : ''}.</div>` : ''}
       <div class="row"><button class="ghost sm" id="unpair">Gỡ ghép cặp</button></div></div>
     <div class="box"><b>Đang làm</b>${S.running.length ? `<ul class="log">${S.running.map((r) => `<li><span class="flex">⏳ ${esc(r.title || r.sid)}</span><button class="ghost sm" data-stop="${esc(r.sid)}">Dừng</button></li>`).join('')}</ul>` : '<p class="mut sm">Không có việc nào đang chạy.</p>'}
       <b>Cuộc trò chuyện từ xa</b>${S.sessions.length ? `<ul class="log">${S.sessions.map((s) => `<li><time>${s.updated ? hm(s.updated) : ''}</time><span>${s.kind === 'code' ? '⌨️ ' : '💬 '}${esc(s.title || s.sid)}</span></li>`).join('')}</ul>` : '<p class="mut sm">Chưa có.</p>'}</div>
@@ -51,6 +56,9 @@ function render() {
   $('en').onchange = (e) => act(() => api('POST', '/api/station/config', { enabled: e.target.checked }));
   $('mx').onchange = (e) => act(() => api('POST', '/api/station/config', { maxMode: e.target.value }));
   $('ac').onchange = (e) => act(() => api('POST', '/api/station/config', { allowCode: e.target.checked }));
+  $('ais').onchange = (e) => act(() => api('POST', '/api/station/config', { aiSource: e.target.checked }));
+  if ($('aimx')) $('aimx').onchange = (e) => act(() => api('POST', '/api/station/config', { aiMax: Number(e.target.value) }));
+  root.querySelectorAll('[data-aim]').forEach((c) => { c.onchange = () => act(() => api('POST', '/api/station/config', { aiModels: [...root.querySelectorAll('[data-aim]')].filter((x) => x.checked).map((x) => x.dataset.aim) })); });
   $('unpair').onclick = () => { if (confirm('Gỡ ghép cặp? Máy khác sẽ không chat với máy này được nữa cho tới khi ghép lại.')) act(() => api('POST', '/api/station/unpair', {})); };
   root.querySelectorAll('[data-stop]').forEach((b) => { b.onclick = () => act(() => api('POST', '/api/station/stop', { sid: b.dataset.stop })); });
 }
