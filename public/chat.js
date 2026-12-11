@@ -1134,7 +1134,7 @@ function gwHttp(gw, kind, token) {
 async function renderPlugins() {
   const el = $('v-plugins');
   el.innerHTML = '<div class="page"><div class="pagein"><p class="mut">Đang tải…</p></div></div>';
-  const [cat, gw, dk, lib] = await Promise.all([api('GET', '/api/ai/plugins').catch(() => ({ plugins: [], servers: [], store: [] })), api('GET', '/api/ai/gateway').catch(() => null), api('GET', '/api/desktop/status').catch(() => null), api('GET', '/api/plugins').catch(() => ({ plugins: [], cats: {} }))]);
+  const [cat, gw, dk, lib] = await Promise.all([api('GET', '/api/ai/plugins').catch(() => ({ plugins: [], servers: [], store: [] })), api('GET', '/api/ai/gateway').catch((e) => ({ locked: true, error: e.message })), api('GET', '/api/desktop/status').catch(() => null), api('GET', '/api/plugins').catch(() => ({ plugins: [], cats: {} }))]);
   const servers = cat.servers || [];
   const instOf = (p) => servers.find((s) => s.pluginId === p.id);
   const a = S.account;
@@ -1158,7 +1158,8 @@ async function renderPlugins() {
         <div class="row" id="mxCmdL" hidden><label style="width:140px">Lệnh<input id="mxCmd" placeholder="npx"></label><label style="flex:1">Tham số<input id="mxArgs" placeholder="-y @scope/server"></label></div>
         <label>Mã khoá (tuỳ chọn, gửi dạng Bearer; lưu trên máy này)<input id="mxTok" type="password" autocomplete="off"></label>
         <div class="row"><span class="err" id="mxErr"></span><span class="flex"></span><button class="cta" id="mxAdd">Thêm</button></div></div></details></div>
-    ${gw ? `<h2>Cổng MCP của S Hub: cho Claude, ChatGPT, Cursor gọi vào các ứng dụng Socin</h2>
+    ${gw && gw.locked ? `<h2>Cổng MCP của S Hub</h2><div class="box sm">${esc(gw.error)} Đóng tab này rồi mở lại Studio từ app Socin Studio hoặc start.command.</div>` : ''}
+    ${gw && !gw.locked ? `<h2>Cổng MCP của S Hub: cho Claude, ChatGPT, Cursor gọi vào các ứng dụng Socin</h2>
     <div class="box form">
       <div class="row"><b style="flex:1">Cho AI khác kết nối</b><span class="tag ${gw.enabled ? 'ok' : ''}">${gw.enabled ? 'Đang bật' : 'Đang tắt'}</span><button class="${gw.enabled ? 'ghost' : 'cta'}" id="gwTog">${gw.enabled ? 'Tắt' : 'Bật'}</button></div>
       <label>Bộ lệnh đưa cho AI bên ngoài<select id="gwSet"><option value="all" ${gw.toolset === 'all' ? 'selected' : ''}>Đủ: mọi lệnh như trước (tốn token nhất)</option><option value="lean" ${gw.toolset === 'lean' ? 'selected' : ''}>Vừa: lệnh lõi + plugin đang dùng, plugin khác gọi qua thư viện</option><option value="compact" ${gw.toolset === 'compact' ? 'selected' : ''}>Gọn: 4 lệnh gốc (socin_find, socin_run…), ít token nhất</option></select></label>
@@ -1197,7 +1198,7 @@ async function renderPlugins() {
   q('[data-libtog]').forEach((b) => { b.onclick = async () => { b.disabled = true; try { await api('POST', '/api/plugins/toggle', { id: b.dataset.libtog, enabled: b.dataset.on === '1' }); await loadTools(); } catch (e) { alert(e.message); } renderPlugins(); }; });
   $('mxKind').onchange = () => { const st = $('mxKind').value === 'mcp-stdio'; $('mxUrlL').hidden = st; $('mxCmdL').hidden = !st; };
   $('mxAdd').onclick = async () => { try { await api('POST', '/api/ai/mcp/servers', { name: $('mxName').value, kind: $('mxKind').value, url: $('mxUrl').value, command: $('mxCmd').value, args: $('mxArgs').value, token: $('mxTok').value }); await loadTools(); renderPlugins(); } catch (e) { $('mxErr').textContent = e.message; } };
-  if (gw) {
+  if (gw && !gw.locked) {
     $('gwTog').onclick = async () => { await api('POST', '/api/ai/gateway', { enabled: !gw.enabled }); renderPlugins(); };
     $('gwMode').onchange = async (e) => { await api('POST', '/api/ai/gateway', { mode: e.target.value }); };
     $('gwSet').onchange = async (e) => { await api('POST', '/api/ai/gateway', { toolset: e.target.value }); };

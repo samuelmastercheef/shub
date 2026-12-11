@@ -9,7 +9,7 @@ const T = fs.mkdtempSync(path.join(os.tmpdir(), 'shubai-')); const WS = path.joi
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : (fail++, console.log('FAIL', m)); if (c) console.log('ok  ', m); };
 const SPCR = 'spcr_chat_key_0123456789abcdef';
 const P = PORT_4793;
-const req = (p, o, headers = {}) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o !== undefined ? 'POST' : 'GET', headers: { ...(o !== undefined ? { Origin: 'http://127.0.0.1:' + P, 'content-type': 'application/json' } : {}), ...headers } }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, t: d, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o !== undefined ? JSON.stringify(o) : undefined); });
+const req = (p, o, headers = {}) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: P, path: p, method: o !== undefined ? 'POST' : 'GET', headers: { ...(o !== undefined ? { Origin: 'http://127.0.0.1:' + P, 'content-type': 'application/json' } : {}), ...headers } }, (r) => { let d = ''; r.on('data', (x) => (d += x)); r.on('end', () => res({ s: r.statusCode, h: r.headers, t: d, j: (() => { try { return JSON.parse(d || '{}'); } catch { return {}; } })() })); }); rq.end(o !== undefined ? JSON.stringify(o) : undefined); });
 
 // ---- lõi (thuần) ----
 (async () => {
@@ -101,7 +101,18 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
   fs.writeFileSync(cfgFile, JSON.stringify({ port: P, workspace: WS }));
   srv = spawn(process.execPath, ['server.js'], { cwd: __dirname, env: { ...process.env, SHUB_CONFIG: cfgFile, SDRAW_USERDATA: path.join(T, 'no-sdraw'), SHUB_GEMINI_HOME: path.join(T, 'gh'), CODEX_HOME: path.join(T, 'codex') }, stdio: ['ignore', 'pipe', 'inherit'] });
   for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 200)); if ((await req('/api/env').catch(() => ({}))).s === 200) break; }
+  // mã giao diện (uiauth.js): server tạo ở <workspace>/socin-studio/ui-key, giao diện gửi qua cookie
+  const UIK = fs.readFileSync(path.join(WS, 'socin-studio', 'ui-key'), 'utf8').trim();
+  const UH = { 'x-socin-ui': UIK };
   try {
+    ok(/^[A-Za-z0-9_-]{43}$/.test(UIK) && (fs.statSync(path.join(WS, 'socin-studio', 'ui-key')).mode & 0o777) === 0o600, 'mã giao diện: 32 byte ngẫu nhiên, tệp mode 600');
+    ok((await req('/api/ai/gateway')).s === 401 && (await req('/api/ai/gateway', { enabled: true, mode: 'full' })).s === 401, 'không có mã giao diện: không đọc hay đổi được cổng MCP');
+    ok((await req('/api/ai/gateway', { enabled: true }, { 'x-socin-ui': 'sai' + UIK.slice(3) })).s === 401 && (await req('/api/ai/gateway/claude-code', {})).s === 401, 'mã sai cũng bị chặn, cả các nút thêm vào IDE');
+    ok((await req('/api/ai/mcp/servers', { name: 'X', kind: 'mcp-stdio', command: 'touch', args: ['/tmp/x'] })).s === 401 && (await req('/api/ai/mcp/toggle', { id: 'sdraw', enabled: false })).s === 401 && (await req('/api/ai/mcp/remove', { id: 'sdraw' })).s === 401, 'không có mã: không thêm, bật tắt, gỡ máy chủ MCP (lệnh chạy trên máy)');
+    ok((await req('/api/ai/mcp/servers')).s === 200, 'xem danh sách máy chủ MCP không cần mã');
+    const lk = await req('/?k=' + UIK + '&p=1'); ok(lk.s === 302 && lk.h.location === '/?p=1' && new RegExp('^socin_ui=' + UIK + '; Path=/; HttpOnly; SameSite=Strict').test(String(lk.h['set-cookie'])), 'mở /?k=<mã>: đặt cookie HttpOnly SameSite=Strict, bỏ k khỏi địa chỉ');
+    const lk2 = await req('/?k=sai'); ok(lk2.s === 200 && !lk2.h['set-cookie'], 'mở bằng mã sai: không đặt cookie');
+    ok((await req('/api/ai/gateway', undefined, { cookie: 'a=1; socin_ui=' + UIK })).s === 200, 'giao diện có cookie: xem được cổng MCP');
     const home = await req('/'); ok(home.s === 200 && /Socin Studio/.test(home.t) && /chat\.js/.test(home.t), 'trang chính là Socin Studio');
     ok((await req('/apps.html')).t.includes('CATS'), 'trang Ứng dụng (S Hub cũ) vẫn còn');
     let tools = (await req('/api/ai/tools')).j.tools.map((t) => t.name);
@@ -170,7 +181,7 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
     ok(pl.source === 'socin' && pl.store[0].name === 'Gói AI' && pl.servers.some((s) => s.id === 'sdraw'), 'kho plugin từ Socin + Store, S Draw có sẵn');
 
     // máy chủ MCP khác
-    ok((await req('/api/ai/mcp/servers', { name: 'Fake', kind: 'mcp-http', url: MCPURL, token: 'tok_fake_1234' })).j.server.hasToken, 'thêm máy chủ MCP HTTP (mã khoá không trả về)');
+    ok((await req('/api/ai/mcp/servers', { name: 'Fake', kind: 'mcp-http', url: MCPURL, token: 'tok_fake_1234' }, UH)).j.server.hasToken, 'thêm máy chủ MCP HTTP (mã khoá không trả về)');
     ok(!(await req('/api/ai/mcp/servers')).t.includes('tok_fake_1234'), 'mã khoá máy chủ MCP không lộ ra trình duyệt');
     const tst = (await req('/api/ai/mcp/test', { id: 'fake' })).j;
     ok(tst.ok && tst.tools.length === 2 && mcpAuth === 'Bearer tok_fake_1234', 'thử máy chủ MCP: initialize + phiên + tools/list qua SSE');
@@ -179,24 +190,24 @@ socin.listen(0, () => fakeMcp.listen(0, async () => {
     ok(echo && echo.access === 'read' && wipe && wipe.access === 'files', 'lệnh MCP vào sổ lệnh, quyền theo annotations');
     ok((await req('/api/ai/call', { name: 'mcp_fake__echo', input: { text: 'xin chào' } })).j.text === 'echo: xin chào', 'gọi lệnh MCP HTTP');
     ok((await req('/api/ai/call', { name: 'mcp_fake__wipe', input: {} })).j.isError, 'lệnh MCP phá huỷ phải hỏi trước');
-    ok((await req('/api/ai/mcp/servers', { name: 'Calc', kind: 'mcp-stdio', command: process.execPath, args: [STDIO] })).j.server.id === 'calc', 'thêm máy chủ MCP stdio');
+    ok((await req('/api/ai/mcp/servers', { name: 'Calc', kind: 'mcp-stdio', command: process.execPath, args: [STDIO] }, UH)).j.server.id === 'calc', 'thêm máy chủ MCP stdio');
     ok((await req('/api/ai/call', { name: 'mcp_calc__add', input: { a: 2, b: 3 } })).j.text === '5', 'gọi lệnh MCP stdio');
     const sd = (await req('/api/ai/mcp/test', { id: 'sdraw' })).j;
     ok(!sd.ok && /S Draw chưa mở/.test(sd.error), 'S Draw chưa bật cổng → báo rõ');
 
     // cổng MCP của S Hub
     ok((await req('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize' })).s === 503, 'cổng MCP mặc định tắt');
-    const gw = (await req('/api/ai/gateway', { enabled: true })).j;
+    const gw = (await req('/api/ai/gateway', { enabled: true }, UH)).j;
     ok(gw.enabled && gw.token.length >= 24 && /\/mcp$/.test(gw.url), 'bật cổng MCP, sinh mã khoá');
     ok((await req('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize' })).s === 401, 'cổng MCP cần mã khoá');
     ok(/^claude mcp add socin --scope user -e SHUB_WORKSPACE=\S+ -- \S+ \S*mcp-stdio\.js$/.test(gw.claudeCodeCmd) && !gw.claudeCodeCmd.includes(gw.token), 'lệnh cài cho Claude Code: stdio, phạm vi user, không chứa mã khoá');
     fs.mkdirSync(path.join(T, 'gh', '.gemini'), { recursive: true }); fs.writeFileSync(path.join(T, 'gh', '.gemini', 'settings.json'), JSON.stringify({ theme: 'Dracula', mcpServers: { khac: { command: 'x' } } }));
-    const gm = (await req('/api/ai/gateway/gemini', {})).j; const gj = JSON.parse(fs.readFileSync(path.join(T, 'gh', '.gemini', 'settings.json'), 'utf8'));
+    const gm = (await req('/api/ai/gateway/gemini', {}, UH)).j; const gj = JSON.parse(fs.readFileSync(path.join(T, 'gh', '.gemini', 'settings.json'), 'utf8'));
     ok(gm.ok && gj.theme === 'Dracula' && gj.mcpServers.khac && /mcp-stdio\.js$/.test(gj.mcpServers.socin.args[0]) && gj.mcpServers.socin.env.SHUB_WORKSPACE && !JSON.stringify(gj).includes(gw.token) && fs.existsSync(path.join(T, 'gh', '.gemini', 'settings.json.bak-shub')), 'Thêm vào Gemini CLI: giữ cấu hình cũ, stdio, không chứa mã khoá, có sao lưu');
     fs.mkdirSync(path.join(T, 'codex'), { recursive: true }); fs.writeFileSync(path.join(T, 'codex', 'config.toml'), 'model = "gpt-5"\n\n[mcp_servers.socin]\ncommand = "cu"\n\n[mcp_servers.socin.env]\nA = "1"\n\n[mcp_servers.khac]\ncommand = "y"\n');
-    await req('/api/ai/gateway/codex', {}); const cx = (await req('/api/ai/gateway/codex', {})).j; const ct = fs.readFileSync(path.join(T, 'codex', 'config.toml'), 'utf8');
+    await req('/api/ai/gateway/codex', {}, UH); const cx = (await req('/api/ai/gateway/codex', {}, UH)).j; const ct = fs.readFileSync(path.join(T, 'codex', 'config.toml'), 'utf8');
     ok(cx.ok && /^model = "gpt-5"/.test(ct) && /\[mcp_servers\.khac\]\ncommand = "y"/.test(ct) && (ct.match(/\[mcp_servers\.socin\]/g) || []).length === 1 && !ct.includes('"cu"') && !ct.includes('mcp_servers.socin.env') && /args = \[".*mcp-stdio\.js"\]/.test(ct) && /env = \{ SHUB_WORKSPACE = "/.test(ct) && !ct.includes(gw.token), 'Thêm vào Codex: thay bảng socin cũ (kể cả bảng con), giữ phần khác, bấm 2 lần không nhân đôi');
-    const gw2 = (await req('/api/ai/gateway')).j; ok(gw2.gemini.added && gw2.codex.added, 'cổng MCP báo đã nối Gemini CLI + Codex');
+    const gw2 = (await req('/api/ai/gateway', undefined, UH)).j; ok(gw2.gemini.added && gw2.codex.added, 'cổng MCP báo đã nối Gemini CLI + Codex');
     const H = { Authorization: 'Bearer ' + gw.token };
     const ini = await req('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, H);
     ok(ini.j.result.serverInfo.name === 'socin-hub', 'initialize qua cổng MCP');
