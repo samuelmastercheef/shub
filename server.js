@@ -44,6 +44,9 @@ for (const id of ['github', 'files', 'claude', 'creator', 'xpub', 'zoom', 'remot
 { const i = APPS.findIndex((a) => a.id === 'terminal' && a.type === 'launch' && /Terminal Socin/.test(String(a.command || ''))); if (i >= 0) APPS[i] = DEFAULT_APPS.find((a) => a.id === 'terminal'); }
 const appById = (id) => APPS.find((a) => a.id === id);
 const WS = expand(cfg.workspace);
+// Mã giao diện: chỉ giao diện Studio (mở từ app desktop/start.command) mới quản lý được cổng MCP, máy chủ MCP (uiauth.js)
+const UiAuth = require('./uiauth');
+const UI_KEY = UiAuth.loadKey(path.join(WS, 'socin-studio'));
 const REPOS = path.join(WS, 'repos');
 const REPORTS = path.join(WS, 'reports');
 fs.mkdirSync(REPOS, { recursive: true });
@@ -414,6 +417,9 @@ const server = http.createServer(async (req, res) => {
   const extOk = !!origin && /^(chrome|moz)-extension:\/\/[a-z0-9-]{10,64}$/i.test(origin) && browserHandle.extPath(u.pathname);
   const originOk = !origin || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin) || extOk;
   if (!hostOk || (req.method !== 'GET' && !originOk) || (origin && /-extension:/.test(origin) && !extOk)) return json(res, 403, { error: 'forbidden' });
+  // Mở trang kèm ?k=<mã giao diện> (app desktop, start.command): đặt cookie rồi chuyển về địa chỉ sạch
+  if (req.method === 'GET') { const clean = UiAuth.fromLaunchUrl(u, UI_KEY); if (clean) { res.writeHead(302, { Location: clean, 'Set-Cookie': UiAuth.setCookie(UI_KEY), 'Cache-Control': 'no-store' }); return res.end(); } }
+  if (UiAuth.protectedPath(u.pathname, req.method) && !UiAuth.authorized(req.headers, UI_KEY)) return json(res, 401, { error: UiAuth.NEED, code: 'ui_key' });
   try {
     if (await vpsHandle(req, res, u)) return;
     if (await ghHandle(req, res, u)) return;
@@ -529,8 +535,9 @@ function listen(port, tries) {
     if (server.address().port !== port) return; // callback của lần thử cổng trước (bận) cũng chạy khi lần sau mở được
     cfg.port = port;
     aiHandle.onListen(port);
-    if (process.send) try { process.send({ type: 'listening', port, workspace: WS }); } catch {} // app desktop (desktop/main.js) đợi tin này
-    console.log(`\nSocin Studio (S Hub) chạy tại http://127.0.0.1:${port}\nWorkspace: ${WS}\n(Giữ cửa sổ này mở. Nhấn Ctrl+C để tắt.)`);
+    if (process.send) try { process.send({ type: 'listening', port, workspace: WS, uiKey: UI_KEY }); } catch {} // app desktop (desktop/main.js) đợi tin này, đặt cookie mã giao diện
+    // Bản desktop ghi stdout vào tệp log nên không in mã; chạy tay (start.command, node server.js) thì in địa chỉ có mã để mở
+    console.log(`\nSocin Studio (S Hub) chạy tại http://127.0.0.1:${port}${process.env.SOCIN_DESKTOP ? '' : `\nMở giao diện (có mã quản lý cổng MCP): http://127.0.0.1:${port}/?k=${UI_KEY}`}\nWorkspace: ${WS}\n(Giữ cửa sổ này mở. Nhấn Ctrl+C để tắt.)`);
   });
 }
 listen(cfg.port, 10);

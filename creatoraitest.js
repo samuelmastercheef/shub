@@ -56,7 +56,7 @@ socin.listen(0, async () => {
     ok(s.j.ok && s.j.project.script.scenes.length === 2 && s.j.project.ai === 'socin', 'chỉ AI Socin: viết kịch bản');
 
     // ---- lệnh creator_* qua cổng MCP (trợ lý, agent, Flow dùng chung sổ lệnh này) ----
-    const gw = (await req('/api/ai/gateway', { enabled: true, mode: 'full' })).j; const H = { authorization: 'Bearer ' + gw.token };
+    const gw = (await req('/api/ai/gateway', { enabled: true, mode: 'full' }, { 'x-socin-ui': fs.readFileSync(path.join(WS, 'socin-studio', 'ui-key'), 'utf8').trim() })).j; const H = { authorization: 'Bearer ' + gw.token };
     const call = async (name, args) => (await req('/mcp', { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } }, H)).j.result;
     const list = (await req('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, H)).j.result.tools;
     const want = ['creator_projects', 'creator_project', 'creator_create', 'creator_ideas', 'creator_script', 'creator_render', 'creator_schedule'];

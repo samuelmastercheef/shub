@@ -2,6 +2,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const http = require('http');
 const { spawnSync } = require('child_process');
 
@@ -78,8 +79,15 @@ function api(port, method, p, body, timeout = 4000) {
 }
 
 // Có Socin Studio (S Hub) nào đang chạy ở cổng này chưa (ví dụ bản mở bằng start.command)?
-async function probeStudio(port) {
-  try { const r = await api(port, 'GET', '/api/env', null, 1500); return r.status === 200 && !!(r.json && r.json.workspace); } catch { return false; }
+// withEnv: trả về thông tin /api/env (có workspace) thay vì true, để đọc mã giao diện của bản đó.
+async function probeStudio(port, withEnv = false) {
+  try { const r = await api(port, 'GET', '/api/env', null, 1500); const ok = r.status === 200 && !!(r.json && r.json.workspace); return ok && withEnv ? r.json : ok; } catch { return false; }
+}
+
+// Mã giao diện của Studio (<workspace>/socin-studio/ui-key, mode 600, server tạo); không có thì chuỗi rỗng.
+function readUiKey(workspace) {
+  if (!workspace) return '';
+  try { const k = fs.readFileSync(path.join(String(workspace).replace(/^~(?=$|[\/\\])/, os.homedir()), 'socin-studio', 'ui-key'), 'utf8').trim(); return /^[A-Za-z0-9_-]{32,}$/.test(k) ? k : ''; } catch { return ''; }
 }
 
 // Server chết bất thường thì khởi động lại, nhưng không quá 5 lần trong 2 phút.
@@ -114,4 +122,4 @@ function releasePage(publish) {
   return p ? `https://github.com/${p.owner}/${p.repo}/releases/latest` : 'https://socin.org';
 }
 
-module.exports = { serverDir, ensureConfig, readConfig, loginShellPath, augmentPath, linuxAutostartFile, setLinuxAutostart, linuxAutostartOn, api, probeStudio, shouldRestart, openLog, loadPrefs, savePrefs, stationLabel, releasePage };
+module.exports = { serverDir, ensureConfig, readConfig, loginShellPath, augmentPath, linuxAutostartFile, setLinuxAutostart, linuxAutostartOn, api, probeStudio, readUiKey, shouldRestart, openLog, loadPrefs, savePrefs, stationLabel, releasePage };

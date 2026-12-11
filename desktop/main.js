@@ -24,12 +24,14 @@ const LOG_FILE = path.join(USER_DATA, 'logs', 'server.log');
 let prefs = core.loadPrefs(PREFS_FILE);
 
 let win = null, tray = null, child = null, port = 0, external = false, quitting = false;
-let restartHistory = [], serverError = '', station = null;
+let restartHistory = [], serverError = '', station = null, uiKey = '';
 let upd = { phase: 'none', version: '', current: app.getVersion(), percent: 0, reason: '' };
 let updater = null, manualCheck = false;
 
 const logLine = (s) => { try { fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true }); fs.appendFileSync(LOG_FILE, s + '\n'); } catch {} };
 const url = (p = '/') => `http://127.0.0.1:${port}${p}`;
+// Mở trang kèm mã giao diện (?k=, server đặt cookie rồi bỏ k khỏi địa chỉ): giao diện mới quản lý được cổng MCP (uiauth.js)
+const openUrl = (p = '/') => url(p) + (uiKey ? (p.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(uiKey) : '');
 
 // ---------- Server nền ----------
 function fixPath() {
@@ -41,7 +43,8 @@ async function startServer() {
   const cfgFile = core.ensureConfig({ userData: USER_DATA, srvDir: SRV_DIR, platform: process.platform });
   const want = Number(core.readConfig(cfgFile).port) || 4777;
   // Đã có Socin Studio chạy (ví dụ mở bằng start.command): dùng luôn, tránh hai máy trạm tranh một khoá.
-  if (await core.probeStudio(want)) { port = want; external = true; serverError = ''; refreshTray(); return; }
+  const ext = await core.probeStudio(want, true);
+  if (ext) { port = want; external = true; uiKey = core.readUiKey(ext.workspace); serverError = ''; refreshTray(); return; }
   external = false;
   const log = core.openLog(LOG_FILE);
   log.write(`\n=== ${new Date().toISOString()} Socin Studio ${app.getVersion()} khởi động server (${SRV_DIR}) ===\n`);
@@ -54,7 +57,7 @@ async function startServer() {
   child.stderr.on('data', (d) => log.write(d.toString()));
   const ready = new Promise((resolve) => {
     const t = setTimeout(() => resolve(false), 30000);
-    child.on('message', (m) => { if (m && m.type === 'listening') { port = m.port; clearTimeout(t); resolve(true); } });
+    child.on('message', (m) => { if (m && m.type === 'listening') { port = m.port; uiKey = String(m.uiKey || ''); clearTimeout(t); resolve(true); } });
     child.once('exit', () => { clearTimeout(t); resolve(false); });
   });
   const me = child;
@@ -64,7 +67,7 @@ async function startServer() {
     child = null;
     if (quitting) return;
     const r = core.shouldRestart(restartHistory, Date.now()); restartHistory = r.history;
-    if (r.ok) { serverError = 'Server dừng bất ngờ, đang chạy lại…'; refreshTray(); setTimeout(() => startServer().then(() => win && win.loadURL(url())).catch(() => {}), 2000); }
+    if (r.ok) { serverError = 'Server dừng bất ngờ, đang chạy lại…'; refreshTray(); setTimeout(() => startServer().then(() => win && win.loadURL(openUrl())).catch(() => {}), 2000); }
     else { serverError = 'Server dừng nhiều lần. Xem nhật ký để biết lỗi.'; refreshTray(); }
   });
   if (await ready) { serverError = ''; refreshTray(); }
@@ -86,7 +89,7 @@ function showWindow(p = '/') {
   if (!port) return;
   if (IS_MAC && app.dock) app.dock.show();
   if (win && !win.isDestroyed()) {
-    if (p !== '/' || !win.webContents.getURL().startsWith(url())) win.loadURL(url(p));
+    if (p !== '/' || !win.webContents.getURL().startsWith(url())) win.loadURL(openUrl(p));
     win.show(); win.focus(); return;
   }
   win = new BrowserWindow({
@@ -110,7 +113,7 @@ function showWindow(p = '/') {
     if (IS_MAC && app.dock) app.dock.hide();
     if (!prefs.toldTray) { prefs.toldTray = true; core.savePrefs(PREFS_FILE, prefs); notify('Socin Studio vẫn chạy nền', 'Máy trạm vẫn nhận việc. Mở lại hoặc thoát từ biểu tượng trên ' + (IS_MAC ? 'thanh menu.' : 'khay hệ thống.')); }
   });
-  win.loadURL(url(p));
+  win.loadURL(openUrl(p));
 }
 
 function notify(title, body, onClick) {
@@ -139,7 +142,7 @@ async function pollStation() {
   if (!port) return;
   try { const r = await core.api(port, 'GET', '/api/station/status'); station = r.status === 200 ? r.json : null; } catch { station = null; }
   // Đang dùng bản mở sẵn (start.command) mà bản đó đã tắt: tự chạy server riêng.
-  if (external && !station && !(await core.probeStudio(port))) { external = false; port = 0; await startServer(); if (win && !win.isDestroyed() && port) win.loadURL(url()); }
+  if (external && !station && !(await core.probeStudio(port))) { external = false; port = 0; await startServer(); if (win && !win.isDestroyed() && port) win.loadURL(openUrl()); }
   refreshTray();
 }
 async function toggleStation() {
