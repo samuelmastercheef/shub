@@ -24,7 +24,7 @@ const a = (s) => ({ role: 'assistant', content: txt(s) });
   ok(R.pick('lead', { roles: { lead: 'jcode' } }, all).engines.every((e) => R.ENGINES[e].chat), 'Điều phối không nhận lõi chỉ làm việc trọn gói');
   ok(R.pick('lead', { roles: { lead: 'gemini' } }, all).engines[0] === 'gemini', 'chọn tay Gemini làm Điều phối');
   ok(/chưa dùng được/.test(R.pick('lead', { roles: { lead: 'gemini' } }, { ...all, gemini: false }).reason), 'lõi chọn tay chưa dùng được thì báo lý do');
-  ok(R.cleanConfig({ roles: { lead: 'xx' }, compressAt: 5, gemini: { model: 'a b' } }).roles.lead === 'auto' && R.cleanConfig({ compressAt: 5 }).compressAt === 3000 && R.cleanConfig({ gemini: { model: 'a b' } }).gemini.model === 'gemini-2.5-flash', 'làm sạch cấu hình');
+  ok(R.cleanConfig({ roles: { lead: 'xx' }, compressAt: 5, gemini: { model: 'a b' } }).roles.lead === 'auto' && R.cleanConfig({ compressAt: 5 }).compressAt === 3000 && R.cleanConfig({ gemini: { model: 'a b' } }).gemini.model === 'gemini-3.8-flash', 'làm sạch cấu hình');
 
   // ---- lõi lỗi thì tạm nghỉ ----
   ok(R.failClass({ status: 429 }) === 'quota' && R.failClass({ status: 401 }) === 'auth' && R.failClass({ offline: true }) === 'network' && R.failClass({ status: 529 }) === 'server' && R.failClass({ error: 'Not logged in' }) === 'auth' && R.failClass({ status: 400, error: 'Thiếu tin nhắn' }) === 'other', 'phân loại lỗi lõi');
@@ -35,6 +35,17 @@ const a = (s) => ({ role: 'assistant', content: txt(s) });
   ok(R.noteFail({}, 'gemini', { status: 400, error: 'yêu cầu sai' }).gemini === undefined, 'lỗi do yêu cầu không cho nghỉ');
   ok(R.coolMs('server', 1) === 60000 && R.coolMs('server', 3) === 240000 && R.coolMs('network', 9) === 900000, 'mất kết nối/quá tải: nghỉ 1 phút tăng dần tới 15 phút');
 
+
+  // ---- Gemini: model mới, đọc rộng, giá ----
+  ok(R.cleanConfig({ gemini: { model: 'gemini-2.5-pro', wideModel: 'gemini-2.0-flash' } }).gemini.model === 'gemini-3.8-flash' && R.cleanConfig({ gemini: { wideModel: 'gemini-1.5-pro' } }).gemini.wideModel === 'gemini-3.8-flash', 'model Gemini đã ngừng (2.5/2.0/1.5) tự đổi sang 3.8 Flash');
+  ok(R.cleanConfig({}).gemini.reviewModel === 'gemini-4-carbon' && R.GEMINI_MODELS.includes('gemini-4-carbon') && !R.GEMINI_MODELS.some((m) => /2\.5/.test(m)), 'mặc định rà bảo mật bằng Gemini 4 Carbon, danh sách không còn 2.5');
+  ok(R.cleanConfig({ gemini: { wideAt: 5, wideBudget: 5e6 } }).gemini.wideAt === 10000 && R.cleanConfig({ gemini: { wideBudget: 5e6 } }).gemini.wideBudget === 950000, 'ngưỡng và ngân sách đọc rộng bị kẹp trong giới hạn');
+  ok(R.wideSkip('node_modules/a/index.js') && R.wideSkip('web/dist/app.js') && R.wideSkip('img/logo.png') && R.wideSkip('package-lock.json') && R.wideSkip('a.min.js') && !R.wideSkip('src/app.ts') && !R.wideSkip('README.md'), 'đọc rộng bỏ thư mục build, ảnh, lockfile, file nén');
+  const wp = R.widePick([{ path: 'src/deep/big.js', tokens: 700 }, { path: 'a.js', tokens: 300 }, { path: 'src/b.js', tokens: 400 }], 800);
+  ok(wp.take.map((f) => f.path).join() === 'a.js,src/b.js' && wp.skipped.length === 1 && wp.tokens === 700, 'đọc rộng chọn file vừa ngân sách, gần gốc và nhỏ trước');
+  ok(R.geminiCost('gemini-4-carbon', 500000, 10000) === 2.2 && R.geminiCost('gemini-3.8-flash', 1e6, 0) === 0.75 && R.geminiCost('khong-co', 1, 1) === null, 'ước tính chi phí Gemini theo bảng giá');
+  ok(R.shouldWide(60000, R.cleanConfig({})) && !R.shouldWide(20000, R.cleanConfig({})), 'trên 50.000 token thì giao Gemini đọc');
+  ok(/===== FILE: src\/a\.js =====\nx/.test(R.widePack([{ path: 'src/a.js', text: 'x' }])) && /CÂU HỎI: luồng đăng nhập/.test(R.widePrompt('luồng đăng nhập', { root: 'social', count: 3 })), 'gói đọc rộng có tiêu đề file và câu hỏi');
   // ---- nén lịch sử ----
   const long = []; for (let i = 0; i < 20; i++) { long.push(u('việc ' + i + ' ' + 'x'.repeat(3000))); long.push({ role: 'assistant', content: [{ type: 'tool_use', id: 't' + i, name: 'read_file', input: { path: 'a' + i + '.js' } }] }); long.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 't' + i, content: txt('nội dung') }] }); long.push(a('xong ' + i)); }
   const plan = R.compressPlan(long, {});
@@ -93,8 +104,27 @@ const a = (s) => ({ role: 'assistant', content: txt(s) });
   await roles.health(true);
   r = await roles.ask({ role: 'lead', messages: hist, tools: [{ name: 'read_file', description: 'đọc', input_schema: { type: 'object', properties: {} } }], context: 'ngữ cảnh' });
   const gb = calls[calls.length - 1][1];
-  ok(r.ok && r.engine === 'gemini' && gb.model === 'gemini-2.5-flash' && gb.messages[0].role === 'system' && gb.tools[0].function.name === 'read_file', 'Gemini làm Điều phối qua cổng OpenAI, có lệnh');
+  ok(r.ok && r.engine === 'gemini' && gb.model === 'gemini-3.8-flash' && gb.messages[0].role === 'system' && gb.tools[0].function.name === 'read_file', 'Gemini làm Điều phối qua cổng OpenAI, có lệnh');
   fs.writeFileSync(path.join(WS, 'socin-studio', 'roles.json'), JSON.stringify({}));
+
+  // đọc rộng: gom repo (bỏ .env, node_modules, file ngoài thư mục), gửi Gemini, trả tóm tắt
+  const WR = path.join(T, 'wide'); fs.mkdirSync(path.join(WR, 'src'), { recursive: true }); fs.mkdirSync(path.join(WR, 'node_modules', 'x'), { recursive: true });
+  fs.writeFileSync(path.join(WR, 'src', 'login.js'), 'function login() { return 1 }\n'); fs.writeFileSync(path.join(WR, 'README.md'), '# Dự án\n');
+  fs.writeFileSync(path.join(WR, '.env'), 'SECRET=abc\n'); fs.writeFileSync(path.join(WR, 'node_modules', 'x', 'i.js'), 'bỏ\n'); fs.writeFileSync(path.join(WR, 'logo.png'), 'PNG');
+  calls.length = 0;
+  let wr = await roles.wideRead({ path: WR }, { question: 'luồng đăng nhập ở đâu?' });
+  const wb = calls.find((c) => c[0] === 'gemini')[1]; const sent = wb.messages[1].content;
+  ok(!wr.isError && /Gemini trả lời/.test(wr.text) && /Đọc rộng: gemini-3\.8-flash · 2 file/.test(wr.text) && /1 file bí mật/.test(wr.text), 'đọc rộng: gửi Gemini 3.8 Flash, báo số file và file bí mật đã bỏ');
+  ok(/FILE: src\/login\.js/.test(sent) && /FILE: README\.md/.test(sent) && !/SECRET=abc/.test(sent) && !/node_modules/.test(sent) && !/logo\.png/.test(sent), 'đọc rộng không gửi .env, node_modules, ảnh');
+  calls.length = 0;
+  wr = await roles.wideRead({ path: WR }, { question: 'chỉ src', paths: ['src'], model: 'gemini-4-carbon' });
+  ok(!wr.isError && /gemini-4-carbon · 1 file/.test(wr.text) && calls[0][1].model === 'gemini-4-carbon', 'đọc rộng chỉ thư mục chọn, đổi được model');
+  wr = await roles.wideRead({ path: WR }, { question: 'x', paths: ['../ngoai'] }).catch((e) => ({ isError: true, text: e.message }));
+  ok(wr.isError && /ngoài thư mục/.test(wr.text), 'đọc rộng không cho đọc ngoài thư mục dự án');
+  ok((await roles.wideRead({ path: WR }, {})).isError, 'đọc rộng thiếu câu hỏi thì báo lỗi');
+  calls.length = 0;
+  const sr = await roles.securityReview({ prompt: 'BẢO MẬT diff' });
+  ok(sr.ok && sr.model === 'gemini-4-carbon' && calls[0][1].model === 'gemini-4-carbon' && typeof sr.cost === 'number', 'rà bảo mật PR dùng Gemini 4 Carbon, có ước tính chi phí');
   calls.length = 0;
   const c = await roles.compress(long);
   ok(c.compressed && c.by === 'device' && /mục tiêu/.test(c.messages[0].content[0].text) && c.saved > 10000 && calls[0][0] === 'device', 'thư ký trên máy tóm tắt lịch sử, đỡ hơn 10.000 token');
@@ -252,4 +282,6 @@ const a = (s) => ({ role: 'assistant', content: txt(s) });
   ok(rc.ok && rc.engine === 'socin' && /Claude Code .*lỗi .*đăng nhập/.test(rc.reason || ''), 'Claude Code lỗi thì tự chuyển sang lõi kế tiếp và nói lý do');
   fs.rmSync(path.join(T, '.cc-nologin'));
   ok((await rolesCC.testClaude()).ok, 'nút Thử: Claude Code trả lời được');
+  fs.writeFileSync(path.join(WS, 'socin-studio', 'roles-keys.json'), '{}'); await roles.health(true);
+  ok(/Chưa nhập khoá Gemini/.test((await roles.wideRead({ path: WR }, { question: 'x' })).text), 'chưa có khoá Gemini: đọc rộng báo cần khoá trả phí');
 })().catch((e) => { fail++; console.log('FAIL lỗi', e.stack); }).finally(() => { console.log(`\n${pass} đạt, ${fail} lỗi`); fs.rmSync(T, { recursive: true, force: true }); process.exit(fail ? 1 : 0); });

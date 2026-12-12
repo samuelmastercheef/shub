@@ -59,14 +59,15 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
   const markOffline = () => { if (healthCache) healthCache.h = { ...healthCache.h, online: false, socin: false }; };
 
   // ---------- gọi từng lõi ----------
-  const systemFor = (profile, context) => [profile === 'code' ? CodeCore.CODE_SYSTEM : AI.SYSTEM, context ? String(context).slice(0, 24000) : ''].filter(Boolean).join('\n\n');
+  // Gemini đọc được 1 triệu token nên ngữ cảnh gửi Gemini được dài hơn nhiều (lõi khác giữ 24.000 ký tự).
+  const systemFor = (profile, context, limit = 24000) => [profile === 'code' ? CodeCore.CODE_SYSTEM : AI.SYSTEM, context ? String(context).slice(0, limit) : ''].filter(Boolean).join('\n\n');
   async function callGemini(messages, tools, context, profile) {
     const key = geminiKey(); if (!key) return { ok: false, error: 'Chưa nhập khoá Gemini.' };
     const c = config();
     let r;
     try {
       r = await doFetch(GEMINI_URL, { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, signal: AbortSignal.timeout(170000),
-        body: JSON.stringify({ model: c.gemini.model, messages: R.toOpenAI(AI.trimHistory(messages), systemFor(profile, context)), ...(tools && tools.length ? { tools: R.toOpenAITools(AI.pickTools(tools, messages)) } : {}) }) });
+        body: JSON.stringify({ model: c.gemini.model, messages: R.toOpenAI(AI.trimHistory(messages), systemFor(profile, context, 400000)), ...(tools && tools.length ? { tools: R.toOpenAITools(AI.pickTools(tools, messages)) } : {}) }) });
     } catch (e) { return { ok: false, error: 'Không gọi được Gemini (mất mạng?)', offline: true }; }
     const d = await r.json().catch(() => ({}));
     const err = Array.isArray(d) ? d[0] && d[0].error : d.error;
@@ -445,11 +446,90 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
   }
   const killDelegate = (session) => { const s = String(session || ''); let n = 0; for (const [k, p] of running) if (k === s || k.startsWith(s + '#')) { p.kill2('người dùng bấm Dừng'); n++; } return n > 0; };
 
+  // ---------- Gemini đọc rộng + rà bảo mật ----------
+  /** Gọi Gemini một lượt, không lệnh, không lịch sử. Trả { ok, text, usage, cost, model }. */
+  async function geminiOnce(model, system, user, timeoutMs = 600000) {
+    const key = geminiKey(); if (!key) return { ok: false, error: 'Chưa nhập khoá Gemini (Vai trò model → Gemini).' };
+    let r;
+    try {
+      r = await doFetch(GEMINI_URL, { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) });
+    } catch (e) { markOffline(); return { ok: false, error: 'Không gọi được Gemini (mất mạng hoặc quá giờ chờ).', offline: true }; }
+    const d = await r.json().catch(() => ({}));
+    const err = Array.isArray(d) ? d[0] && d[0].error : d.error;
+    if (!r.ok || err) return { ok: false, error: 'Gemini: ' + ((err && err.message) || 'HTTP ' + r.status), quota: r.status === 429 };
+    const ch = d.choices && d.choices[0]; const text = String((ch && ch.message && ch.message.content) || '').trim();
+    const input = (d.usage && d.usage.prompt_tokens) || R.tokens(system) + R.tokens(user); const output = (d.usage && d.usage.completion_tokens) || R.tokens(text);
+    record({ engine: 'gemini', input, output });
+    return { ok: true, text, model, usage: { input, output }, cost: R.geminiCost(model, input, output) };
+  }
+  /** Liệt kê file trong thư mục dự án: repo git thì theo git (tôn trọng .gitignore), không thì đi cây thư mục. */
+  function listProjectFiles(root) {
+    const g = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8', env: ENV, maxBuffer: 64 * 1024 * 1024 });
+    if (g.status === 0) return g.stdout.split('\0').filter(Boolean).slice(0, 50000);
+    const out = []; const walk = (dir, rel) => {
+      if (out.length >= 20000) return;
+      let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of ents) { const r = rel ? rel + '/' + e.name : e.name; if (e.isDirectory()) { if (!R.wideSkip(r + '/')) walk(path.join(dir, e.name), r); } else if (e.isFile()) out.push(r); }
+    };
+    walk(root, ''); return out;
+  }
+  /** Gom mã dự án (bỏ bí mật, build, nhị phân, file > 300KB) trong ngân sách token. paths: chỉ lấy các thư mục/file này. */
+  function gatherWide(root, paths, budget) {
+    const base = fs.realpathSync(root);
+    const want = (Array.isArray(paths) ? paths : []).map((p) => String(p || '').replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/\/+$/, '')).filter((p) => p && p !== '.');
+    for (const p of want) { const abs = path.resolve(base, p); if (abs !== base && !abs.startsWith(base + path.sep)) bad(`"${p}" nằm ngoài thư mục dự án.`); }
+    let secret = 0, big = 0; const cand = [];
+    for (const f of listProjectFiles(base)) {
+      if (want.length && !want.some((p) => f === p || f.startsWith(p + '/'))) continue;
+      if (CodeCore.isSecretPath(f)) { secret++; continue; }
+      if (R.wideSkip(f)) continue;
+      let st; try { st = fs.lstatSync(path.join(base, f)); } catch { continue; }
+      if (!st.isFile()) continue;
+      if (st.size > 300 * 1024) { big++; continue; }
+      if (st.size === 0) continue;
+      cand.push({ path: f, tokens: Math.ceil(st.size / 3) });
+    }
+    const pick = R.widePick(cand, budget);
+    const files = [];
+    for (const f of pick.take) {
+      let text = ''; try { text = fs.readFileSync(path.join(base, f.path), 'utf8'); } catch { continue; }
+      if (text.includes('\u0000')) continue; // nhị phân
+      files.push({ path: f.path, text });
+    }
+    return { files, skipped: pick.skipped.length, secret, big, tokens: files.reduce((n, f) => n + R.tokens(f.text), 0), total: cand.length };
+  }
+  /** Lệnh wide_read của Socin Code: Gemini đọc cả repo (hoặc vài thư mục) rồi trả tóm tắt ≤ 4.000 ký tự cho Điều phối. */
+  async function wideRead(w, a) {
+    const q = String((a && a.question) || '').trim(); if (!q) return { text: 'Thiếu câu hỏi (question).', isError: true };
+    const c = config(); const h = await health();
+    if (!h.gemini) return { text: 'Chưa nhập khoá Gemini nên chưa đọc rộng được. Vào Vai trò model → Gemini để nhập khoá trả phí (gói miễn phí Google dùng dữ liệu để cải thiện sản phẩm, không nên gửi mã nguồn).', isError: true };
+    if (!h.online) return { text: 'Đang mất mạng nên không gọi được Gemini. Đọc từng file bằng read_file/search, hoặc nhờ model trên máy.', isError: true };
+    const budget = Math.min(c.gemini.wideBudget, Number(a.budget) > 0 ? Number(a.budget) : c.gemini.wideBudget);
+    const pack = gatherWide(w.path, a.paths, budget);
+    if (!pack.files.length) return { text: 'Không có file nào để đọc (đã bỏ file bí mật, build, nhị phân).', isError: true };
+    const model = a.model && R.GEMINI_MODELS.includes(a.model) ? a.model : c.gemini.wideModel;
+    const r = await geminiOnce(model, R.widePrompt(q, { root: path.basename(w.path), count: pack.files.length, skipped: pack.skipped }), R.widePack(pack.files));
+    if (!r.ok) return { text: r.error, isError: true };
+    const note = [`[Đọc rộng: ${model} · ${pack.files.length} file · ~${Math.round(r.usage.input / 1000)}k token vào${r.cost !== null ? ` · ~$${r.cost}` : ''}]`,
+      pack.secret ? `Đã bỏ ${pack.secret} file bí mật (.env, khoá).` : '', pack.skipped ? `${pack.skipped} file không vừa ngân sách, chưa đọc: thu hẹp bằng paths nếu cần.` : '', pack.big ? `${pack.big} file > 300KB bị bỏ.` : ''].filter(Boolean).join(' ');
+    const body = r.text.length > 4000 ? r.text.slice(0, 4000) + '\n… (cắt bớt, hỏi hẹp hơn nếu cần chi tiết)' : r.text;
+    return { text: `${note}\n${body}`, meta: { kind: 'wide', model, files: pack.files.length, tokens: r.usage.input, cost: r.cost } };
+  }
+  /** Rà bảo mật diff PR bằng Gemini (mặc định Gemini 4 Carbon). Chỉ báo cáo, không chặn merge. */
+  async function securityReview({ title = '', files = [], diff = '', prompt } = {}) {
+    const c = config(); const h = await health();
+    if (!h.gemini) return { ok: false, error: 'Chưa nhập khoá Gemini' };
+    const model = c.gemini.reviewModel;
+    const r = await geminiOnce(model, 'Bạn là chuyên gia rà bảo mật mã nguồn. Chỉ đọc, không sửa mã. Trả lời tiếng Việt.', prompt || `PR: ${title}\nFile: ${files.join(', ')}\n${diff}`);
+    return r.ok ? { ok: true, text: r.text, model, cost: r.cost } : { ok: false, error: r.error };
+  }
+
   async function status(force) {
     const c = config(); const h = await health(force);
     const picks = {}; for (const r of R.ROLE_IDS) { const p = R.pick(r, c, h, cool); picks[r] = { engine: p.engines[0] || '', label: p.engines[0] ? R.ENGINES[p.engines[0]].label : 'chưa có', reason: p.reason }; }
     const deviceModels = (ai.listModels ? await ai.listModels().catch(() => null) : null) || [];
-    return { config: c, health: h, picks, deviceModels, machine: ai.machine ? ai.machine() : null, roles: R.ROLES, engines: R.ENGINES, geminiModels: R.GEMINI_MODELS, claudeModels: R.CLAUDE_MODELS, geminiKey: !!geminiKey(), usage: R.usageSummary(usage(), 7),
+    return { config: c, health: h, picks, deviceModels, machine: ai.machine ? ai.machine() : null, roles: R.ROLES, engines: R.ENGINES, geminiModels: R.GEMINI_MODELS, geminiPrice: R.GEMINI_PRICE, claudeModels: R.CLAUDE_MODELS, geminiKey: !!geminiKey(), usage: R.usageSummary(usage(), 7),
       cooling: Object.entries(cool).filter(([e]) => R.cooling(cool, e)).map(([e, x]) => ({ engine: e, label: (R.ENGINES[e] || {}).label || e, why: R.COOL_LABEL[x.cls], error: x.error, secondsLeft: Math.round((x.until - Date.now()) / 1000) })),
       switches: switches().slice(0, 20) };
   }
@@ -481,6 +561,6 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       return json(res, 404, { error: 'not found' }), true;
     } catch (e) { return json(res, [413, 404].includes(e.code) ? e.code : 400, { error: String(e.message || e) }), true; }
   };
-  handler.ask = ask; handler.compress = compress; handler.delegate = delegate; handler.killDelegate = killDelegate; handler.health = health; handler.status = status; handler.journalAdd = journalAdd; handler.journalRead = journalRead; handler.testClaude = testClaude; handler.lessons = lessons; handler.lessonsRead = lessonsRead; handler.attempts = () => config().team.attempts;
+  handler.ask = ask; handler.wideRead = wideRead; handler.securityReview = securityReview; handler.gatherWide = gatherWide; handler.compress = compress; handler.delegate = delegate; handler.killDelegate = killDelegate; handler.health = health; handler.status = status; handler.journalAdd = journalAdd; handler.journalRead = journalRead; handler.testClaude = testClaude; handler.lessons = lessons; handler.lessonsRead = lessonsRead; handler.attempts = () => config().team.attempts;
   return handler;
 };

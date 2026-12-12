@@ -235,25 +235,49 @@
     return '';
   }
   /** Cấu hình kiểm định trong .socin-ci.yml (khối review:). */
+  /** Lời nhờ Gemini (mặc định Gemini 4 Carbon) rà bảo mật diff PR. Chỉ báo cáo, không quyết định merge. */
+  function securityPrompt({ title = '', files = [], diff = '' } = {}) {
+    return [
+      'Rà BẢO MẬT diff PR dưới đây (người rà thứ hai, sau agent Kiểm định). Không sửa mã, không khen.',
+      'Tìm: lộ khoá/token, SQL hoặc lệnh shell ghép từ đầu vào, thiếu kiểm quyền/xác thực, IDOR, XSS, SSRF, đường dẫn thoát khỏi thư mục, giải mã/ký sai, so sánh bí mật không hằng thời gian, ghi log dữ liệu nhạy cảm, phụ thuộc lạ, lỗi logic tiền/hạn mức.',
+      'Dòng ĐẦU TIÊN đúng một trong hai: "BẢO MẬT: SẠCH" hoặc "BẢO MẬT: N VẤN ĐỀ" (N là số). Sau đó tối đa 10 dòng, mỗi dòng "[CAO|VỪA|THẤP] file:dòng: vấn đề, cách sửa ngắn". Chỉ nêu vấn đề có thật trong diff.',
+      title ? 'PR: ' + String(title).slice(0, 200) : '',
+      files.length ? 'File đổi: ' + files.slice(0, 100).join(', ') : '',
+      'DIFF:\n' + String(diff || '').slice(0, 1500000),
+    ].filter(Boolean).join('\n');
+  }
+  /** Đọc kết quả rà bảo mật: { clean, count, high } (count null nếu không đọc được). */
+  function parseSecurity(text) {
+    const t = String(text || '').normalize('NFC');
+    const head = t.slice(0, 300);
+    const high = (t.match(/\[\s*CAO\s*\]/gi) || []).length;
+    const items = (t.match(/^\s*[-*•]?\s*\[\s*(CAO|V[ỪU]A|TH[ẤA]P)\s*\]/gim) || []).length;
+    if (/B[ẢA]O\s*M[ẬA]T\s*:\s*S[ẠA]CH/i.test(head)) return { clean: true, count: 0, high: 0 };
+    const m = head.match(/B[ẢA]O\s*M[ẬA]T\s*:\s*(\d+)/i);
+    if (m) return { clean: +m[1] === 0, count: +m[1], high };
+    return { clean: false, count: items || null, high };
+  }
   function reviewConfig(c) {
     const r = c && typeof c === 'object' && c.review && typeof c.review === 'object' ? c.review : {};
     const bool = (v, d) => (v === undefined || v === null || v === '' ? d : v === true || /^(true|yes|on|1)$/i.test(String(v)));
-    return { enabled: bool(r.enabled, true), scope: cleanScope(r.scope), ai: bool(r.ai, true), aiBlock: bool(r.ai_block !== undefined ? r.ai_block : r.aiBlock, false), maxFileLines: Number(r.max_file_lines || r.maxFileLines) || 3000 };
+    return { enabled: bool(r.enabled, true), scope: cleanScope(r.scope), ai: bool(r.ai, true), security: r.security === undefined || r.security === null || r.security === '' ? null : bool(r.security, false), aiBlock: bool(r.ai_block !== undefined ? r.ai_block : r.aiBlock, false), maxFileLines: Number(r.max_file_lines || r.maxFileLines) || 3000 };
   }
   /** Mô tả ngắn (≤139 ký tự) cho commit status. */
-  function statusLine(g, ai) {
+  function statusLine(g, ai, sec) {
     const parts = [];
     parts.push(g.block ? `${g.block} lỗi chặn` : 'Không lỗi chặn');
     if (g.warn) parts.push(`${g.warn} cảnh báo`);
     if (ai === 'pass') parts.push('AI duyệt: đạt'); else if (ai === 'fail') parts.push('AI duyệt: chưa đạt');
+    if (sec) parts.push(sec.clean ? 'Bảo mật: sạch' : `Bảo mật: ${sec.count === null ? 'có ghi chú' : sec.count + ' vấn đề'}`);
     return parts.join(' · ').slice(0, 139);
   }
   /** Bình luận PR (markdown) tóm tắt kết quả kiểm định. */
-  function commentMd({ g, ai, aiText, ok }) {
+  function commentMd({ g, ai, aiText, ok, sec, secText, secModel }) {
     const rows = g.findings.slice(0, 30).map((f) => `- ${f.level === 'block' ? '⛔' : '⚠️'} \`${f.file}${f.line ? ':' + f.line : ''}\` ${f.msg}`);
-    return [`### Socin Kiểm định: ${ok ? 'ĐẠT ✅' : 'CHƯA ĐẠT ⛔'}`, '', statusLine(g, ai), '', ...(rows.length ? rows : ['Không thấy vấn đề trong diff.']),
-      ...(aiText ? ['', '<details><summary>Ý kiến AI duyệt</summary>', '', String(aiText).slice(0, 6000), '', '</details>'] : []), '', '_Socin CI · Kiểm định tự động, chỉ đọc. Merge vẫn do người bấm._'].join('\n');
+    return [`### Socin Kiểm định: ${ok ? 'ĐẠT ✅' : 'CHƯA ĐẠT ⛔'}`, '', statusLine(g, ai, sec), '', ...(rows.length ? rows : ['Không thấy vấn đề trong diff.']),
+      ...(aiText ? ['', '<details><summary>Ý kiến AI duyệt</summary>', '', String(aiText).slice(0, 6000), '', '</details>'] : []),
+      ...(secText ? ['', `<details><summary>Rà bảo mật (${String(secModel || 'Gemini')})</summary>`, '', String(secText).slice(0, 6000), '', '</details>'] : []), '', '_Socin CI · Kiểm định tự động, chỉ đọc. Merge vẫn do người bấm._'].join('\n');
   }
 
-  return { LIMITS, cleanScope, inScope, outOfScope, scopeText, scopeRule, cleanTasks, overlaps, stripSql, readOnlySql, pgEnv, maskUrl, cleanDb, isSecretFile, parseDiff, fromGithubFiles, guard, reviewPrompt, parseVerdict, reviewConfig, statusLine, commentMd };
+  return { LIMITS, cleanScope, inScope, outOfScope, scopeText, scopeRule, cleanTasks, overlaps, stripSql, readOnlySql, pgEnv, maskUrl, cleanDb, isSecretFile, parseDiff, fromGithubFiles, guard, reviewPrompt, parseVerdict, securityPrompt, parseSecurity, reviewConfig, statusLine, commentMd };
 });

@@ -46,12 +46,16 @@
     'Xong thì dừng gọi lệnh và trả lời ngắn bằng tiếng Việt: đã sửa file nào, vì sao, còn điều gì chưa chắc.',
   ].join('\n');
 
-  const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'];
+  // Model Gemini đang mở cho khoá mới (12/2026). Dòng 2.5 Google chỉ mở cho người đã dùng từ trước, 2.0/1.5 đã tắt.
+  const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-carbon', 'gemini-4-argon'];
+  const GEMINI_RETIRED = /^gemini-(1\.|2\.0|pro$|2\.5-)/;
+  /** Giá tham khảo (USD / 1 triệu token, gói trả phí, 12/2026) để ước tính chi phí. Google có thể đổi giá. */
+  const GEMINI_PRICE = { 'gemini-3.8-flash': [0.75, 3.75], 'gemini-3.5-flash-lite': [0.3, 2.5], 'gemini-4-carbon': [4, 20], 'gemini-4-argon': [4, 20] };
   // Model cho lõi Claude Code ('' = mặc định của Claude Code; tên ngắn sonnet/opus/haiku hoặc mã đầy đủ claude-…)
   const CLAUDE_MODELS = ['', 'sonnet', 'opus', 'haiku'];
   // device: model Ollama riêng cho từng vai ('' = model chung ở nút Model). team: đội model tại máy
   // (design = Claude chỉ thiết kế + duyệt, thợ tại máy code; verify = lệnh kiểm tra mặc định; rounds = số lần thợ tự sửa khi test đỏ; steps = số bước tối đa).
-  const DEFAULTS = { roles: { lead: 'auto', clerk: 'auto', worker: 'auto' }, gemini: { model: 'gemini-2.5-flash' }, jcode: { provider: 'auto', model: '' }, claude: { model: '' }, codex: { oss: false }, device: { lead: '', clerk: '', worker: '' }, team: { design: false, verify: '', rounds: 2, steps: 40, attempts: 1, review: 'auto', memory: true }, compressAt: 12000, keepRecent: 8, offlineAuto: true };
+  const DEFAULTS = { roles: { lead: 'auto', clerk: 'auto', worker: 'auto' }, gemini: { model: 'gemini-3.8-flash', wideModel: 'gemini-3.8-flash', reviewModel: 'gemini-4-carbon', wideAt: 50000, wideBudget: 800000 }, jcode: { provider: 'auto', model: '' }, claude: { model: '' }, codex: { oss: false }, device: { lead: '', clerk: '', worker: '' }, team: { design: false, verify: '', rounds: 2, steps: 40, attempts: 1, review: 'auto', memory: true }, compressAt: 12000, keepRecent: 8, offlineAuto: true };
   // Soát chéo: '' = tắt, 'auto' = model khác thợ (Claude Code → Gemini → AI Socin → Thư ký trên máy), hoặc chọn hẳn một lõi
   const REVIEW_OPTS = ['', 'auto', 'claude', 'gemini', 'socin', 'device'];
   const REVIEW_ORDER = ['claude', 'gemini', 'socin', 'device'];
@@ -65,7 +69,10 @@
     const roles = {};
     for (const r of ROLE_IDS) { const v = x.roles && x.roles[r]; roles[r] = v === 'auto' || ROLES[r].engines.includes(v) ? v : 'auto'; }
     const num = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.max(lo, Math.min(hi, Math.round(+v))) : d);
-    const gm = x.gemini && typeof x.gemini.model === 'string' && /^[\w.-]{3,60}$/.test(x.gemini.model) ? x.gemini.model : DEFAULTS.gemini.model;
+    const g = x.gemini && typeof x.gemini === 'object' ? x.gemini : {};
+    const gname = (v, d) => (typeof v === 'string' && /^[\w.-]{3,60}$/.test(v) && !GEMINI_RETIRED.test(v) ? v : d);
+    const gm = gname(g.model, DEFAULTS.gemini.model);
+    const gemini = { model: gm, wideModel: gname(g.wideModel, DEFAULTS.gemini.wideModel), reviewModel: gname(g.reviewModel, DEFAULTS.gemini.reviewModel), wideAt: num(g.wideAt, 10000, 900000, DEFAULTS.gemini.wideAt), wideBudget: num(g.wideBudget, 20000, 950000, DEFAULTS.gemini.wideBudget) };
     const jp = x.jcode && typeof x.jcode.provider === 'string' && /^[\w-]{2,40}$/.test(x.jcode.provider) ? x.jcode.provider : 'auto';
     const jm = x.jcode && typeof x.jcode.model === 'string' && /^[\w.:\/-]{0,80}$/.test(x.jcode.model) ? x.jcode.model : '';
     const cm = x.claude && typeof x.claude.model === 'string' && /^(|[a-z][\w.\[\]-]{1,60})$/.test(x.claude.model) ? x.claude.model : '';
@@ -73,7 +80,7 @@
     const tm = x.team && typeof x.team === 'object' ? x.team : {};
     const team = { design: !!tm.design, verify: cleanVerify(tm.verify), rounds: num(tm.rounds, 0, 5, DEFAULTS.team.rounds), steps: num(tm.steps, 5, 120, DEFAULTS.team.steps),
       attempts: num(tm.attempts, 1, 3, DEFAULTS.team.attempts), review: REVIEW_OPTS.includes(tm.review) ? tm.review : DEFAULTS.team.review, memory: tm.memory !== false };
-    return { roles, gemini: { model: gm }, jcode: { provider: jp, model: jm }, claude: { model: cm }, codex: { oss: !!(x.codex && x.codex.oss) }, device: dv, team, compressAt: num(x.compressAt, 3000, 200000, DEFAULTS.compressAt), keepRecent: num(x.keepRecent, 2, 40, DEFAULTS.keepRecent), offlineAuto: x.offlineAuto !== false };
+    return { roles, gemini, jcode: { provider: jp, model: jm }, claude: { model: cm }, codex: { oss: !!(x.codex && x.codex.oss) }, device: dv, team, compressAt: num(x.compressAt, 3000, 200000, DEFAULTS.compressAt), keepRecent: num(x.keepRecent, 2, 40, DEFAULTS.keepRecent), offlineAuto: x.offlineAuto !== false };
   }
 
   /** Lõi nào đang dùng được. health: { online, socin, device, gemini, jcode, codex } (true/false). */
@@ -213,6 +220,39 @@
       'VIỆC: ' + String(task || '').slice(0, 8000),
     ].filter(Boolean).join('\n');
   }
+
+  // ---------- đọc rộng (Gemini 1 triệu token) ----------
+  // Claude giữ việc lập kế hoạch và sửa mã; việc ĐỌC nhiều (cả repo, nhiều thư mục, tài liệu > ~50.000 token) giao Gemini đọc rồi chỉ trả tóm tắt ngắn.
+  const WIDE_SKIP_DIR = /(^|\/)(node_modules|\.git|dist|build|out|coverage|vendor|\.next|\.nuxt|\.cache|\.venv|venv|__pycache__|target|Pods|DerivedData|\.turbo|\.parcel-cache|tmp)(\/|$)/;
+  const WIDE_SKIP_FILE = /(\.(png|jpe?g|gif|webp|ico|icns|bmp|tiff?|psd|mp[34]|mov|wav|ogg|m4a|webm|zip|gz|tgz|bz2|xz|7z|rar|dmg|pkg|exe|dll|so|dylib|a|o|class|jar|wasm|pdf|woff2?|ttf|otf|eot|glb|gltf|fbx|obj|blend|bin|dat|db|sqlite3?|pem|key|p12|pfx|crt|cer|min\.js|min\.css|map)$)|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|poetry\.lock|composer\.lock|Gemfile\.lock|go\.sum)$/i;
+  /** File có nên bỏ khi gom cho Gemini (thư mục build, file nhị phân, khoá, lockfile). Kiểm file bí mật (.env…) làm riêng bằng isSecretPath. */
+  const wideSkip = (p) => { const f = String(p || '').replace(/\\/g, '/'); return !f || WIDE_SKIP_DIR.test(f) || WIDE_SKIP_FILE.test(f); };
+  /** Chọn file vừa ngân sách token: file nhỏ, gần gốc trước (đọc được nhiều file nhất). files: [{ path, tokens }]. */
+  function widePick(files, budget) {
+    const list = (files || []).filter((f) => f && f.path && f.tokens > 0).slice().sort((a, b) => (a.path.split('/').length - b.path.split('/').length) || a.tokens - b.tokens || (a.path < b.path ? -1 : 1));
+    const take = [], skipped = []; let used = 0;
+    for (const f of list) { if (used + f.tokens <= budget) { take.push(f); used += f.tokens; } else skipped.push(f); }
+    take.sort((a, b) => (a.path < b.path ? -1 : 1));
+    return { take, skipped, tokens: used };
+  }
+  /** Gói nội dung gửi Gemini: mỗi file có tiêu đề đường dẫn để Gemini trích được file:dòng. */
+  const widePack = (files) => (files || []).map((f) => `===== FILE: ${f.path} =====\n${String(f.text || '')}`).join('\n\n');
+  function widePrompt(question, { root = '', count = 0, skipped = 0 } = {}) {
+    return [
+      'Bạn là trợ lý ĐỌC RỘNG cho một agent lập trình (Claude). Agent không đủ chỗ đọc hết mã nên nhờ bạn đọc toàn bộ các file dưới đây rồi trả lời câu hỏi.',
+      'Trả lời bằng tiếng Việt, NGẮN và CỤ THỂ (tối đa khoảng 600 từ): nêu đường dẫn file (và tên hàm/dòng nếu có) cho từng ý để agent tự mở ra đọc kỹ. Không chép lại cả đoạn mã dài. Không bịa file không có trong gói.',
+      'Nếu gói thiếu file cần thiết để trả lời chắc chắn, nói rõ cần đọc thêm thư mục nào.',
+      root ? `Dự án: ${String(root).slice(0, 120)} · ${count} file trong gói${skipped ? `, ${skipped} file bị bỏ vì vượt ngân sách` : ''}.` : '',
+      'CÂU HỎI: ' + String(question || '').slice(0, 4000),
+    ].filter(Boolean).join('\n');
+  }
+  /** Ước tính chi phí (USD) một lượt gọi Gemini theo bảng giá tham khảo. */
+  function geminiCost(model, input, output) {
+    const p = GEMINI_PRICE[model]; if (!p) return null;
+    return Math.round(((Number(input) || 0) * p[0] + (Number(output) || 0) * p[1]) / 1e6 * 10000) / 10000;
+  }
+  /** Có nên giao việc đọc cho Gemini không: ước tính token cần đọc vượt ngưỡng wideAt. */
+  const shouldWide = (tokens, cfg) => Number(tokens) >= ((cfg && cfg.gemini && cfg.gemini.wideAt) || DEFAULTS.gemini.wideAt);
 
   // ---------- đổi định dạng tin nhắn ----------
   /** Kiểu Anthropic (Socin) → kiểu OpenAI chat (Gemini qua cổng OpenAI, Ollama /v1). */
@@ -394,5 +434,5 @@
     return `- ${ts} · ${who}: ${tag}${String(text).replace(/\s+/g, ' ').trim().slice(0, 600)}`;
   }
 
-  return { failClass, coolMs, COOL_LABEL, noteFail, noteOk, cooling, byHealth, ENGINES, ROLES, ROLE_IDS, GEMINI_MODELS, CLAUDE_MODELS, CC_TOOL_RULE, claudeCodePrompt, parseClaudeCode, REVIEW_OPTS, diffSize, pickBest, reviewEngine, reviewPrompt, parseReview, lessonLine, relevantLessons, DEFAULTS, TEAM_RULE, WORKER_SYSTEM, TEAM_WORKER_ORDER, cleanVerify, cleanConfig, usable, pick, tokens, msgText, historyTokens, safeCut, compressPlan, compressPrompt, roughSummary, applySummary, classify, workerPrompt, toOpenAI, toOpenAITools, fromOpenAI, addUsage, usageSummary, journalLine };
+  return { failClass, coolMs, COOL_LABEL, noteFail, noteOk, cooling, byHealth, ENGINES, ROLES, ROLE_IDS, GEMINI_MODELS, GEMINI_RETIRED, GEMINI_PRICE, wideSkip, widePick, widePack, widePrompt, geminiCost, shouldWide, CLAUDE_MODELS, CC_TOOL_RULE, claudeCodePrompt, parseClaudeCode, REVIEW_OPTS, diffSize, pickBest, reviewEngine, reviewPrompt, parseReview, lessonLine, relevantLessons, DEFAULTS, TEAM_RULE, WORKER_SYSTEM, TEAM_WORKER_ORDER, cleanVerify, cleanConfig, usable, pick, tokens, msgText, historyTokens, safeCut, compressPlan, compressPrompt, roughSummary, applySummary, classify, workerPrompt, toOpenAI, toOpenAITools, fromOpenAI, addUsage, usageSummary, journalLine };
 });

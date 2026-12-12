@@ -146,6 +146,7 @@ module.exports = function socinCode({ WS, json, body }) {
   // ---------- chạy lệnh ----------
   const running = new Map(); // phiên → tiến trình
   let delegateFn = null, killDelegate = null, lessonsFn = null, cfgAttempts = null; // thợ phụ + trí nhớ đội (socinroles.js) gắn sau
+  let wideFn = null; // đọc rộng bằng Gemini (socinroles.js) gắn sau
   function runCommand(w, sid, command, timeoutSec) {
     const cmd = String(command || '').trim(); if (!cmd) bad('Thiếu lệnh.');
     const t = Math.min(600, Math.max(5, Number(timeoutSec) || 120)) * 1000;
@@ -319,6 +320,8 @@ module.exports = function socinCode({ WS, json, body }) {
       } },
     { name: 'db_query', title: 'Truy vấn CSDL (chỉ đọc)', access: 'query', description: 'Chạy MỘT câu SQL chỉ đọc (SELECT / WITH / EXPLAIN / SHOW / PRAGMA đọc) trên cơ sở dữ liệu người dùng đã gắn cho thư mục này (SQLite hoặc Postgres, cài ở bảng Thợ). Câu ghi/xoá/sửa bảng bị chặn; kết nối mở ở chế độ chỉ đọc. Trả tối đa 200 dòng. Luôn hỏi người dùng trước vì dữ liệu có thể nhạy cảm.', inputSchema: obj({ sql: str('câu SQL chỉ đọc'), limit: { type: 'number', description: 'số dòng tối đa, mặc định 50, tối đa 200' } }, ['sql']),
       run: (w, a) => dbQuery(w, a) },
+    { name: 'wide_read', title: 'Đọc rộng (Gemini)', access: 'run', description: 'Nhờ Gemini (ngữ cảnh 1 triệu token) đọc cả dự án hoặc vài thư mục rồi trả lời ngắn kèm đường dẫn file. Dùng khi cần đọc nhiều hơn khoảng 50.000 token: hiểu kiến trúc, lần luồng dữ liệu qua nhiều thư mục, tìm mọi chỗ dùng một khái niệm, tóm tắt tài liệu dài. Đỡ token hơn đọc từng file. Tự bỏ file bí mật (.env, khoá), build, nhị phân. Mã được gửi sang Google nên luôn hỏi người dùng trước. Sau đó vẫn read_file đúng chỗ trước khi sửa.', inputSchema: obj({ question: str('câu hỏi cụ thể cần Gemini trả lời'), paths: { type: 'array', items: { type: 'string' }, description: 'chỉ đọc các thư mục/file này (bỏ trống = cả dự án)' }, model: str('bỏ trống = model đọc rộng trong Vai trò model') }, ['question']),
+      run: async (w, a) => (wideFn ? wideFn(w, a) : { text: 'Chưa bật đọc rộng (Vai trò model).', isError: true }) },
     { name: 'todo_write', title: 'Kế hoạch', access: 'read', description: 'Ghi/cập nhật danh sách việc của nhiệm vụ hiện tại (thay cả danh sách). status: todo, doing, done. Chỉ một việc "doing" một lúc.', inputSchema: obj({ todos: { type: 'array', items: obj({ content: str('việc cần làm'), status: str('todo | doing | done', { enum: ['todo', 'doing', 'done'] }) }, ['content', 'status']) } }, ['todos']),
       run(w, a) { const t = C.cleanTodos(a.todos); return { text: `Đã cập nhật kế hoạch: ${t.filter((x) => x.status === 'done').length}/${t.length} việc xong.`, meta: { kind: 'todos', todos: t } }; } },
   ];
@@ -344,6 +347,7 @@ module.exports = function socinCode({ WS, json, body }) {
     const w = wsById(ws);
     if (name === 'edit_file' || name === 'write_file') { const p = editPreview(w, input || {}, name); return { kind: 'diff', file: p.rel, diff: p.diff, added: p.added, removed: p.removed, isNew: p.isNew }; }
     if (name === 'run_command') return { kind: 'term', command: String((input || {}).command || '') };
+    if (name === 'wide_read') { const i = input || {}; return { kind: 'wide', question: String(i.question || '').slice(0, 2000), paths: Array.isArray(i.paths) ? i.paths.map(String).slice(0, 30) : [] }; }
     if (name === 'delegate_task') {
       const i = input || {}; const tasks = T.cleanTasks(i.tasks);
       const ov = tasks.length > 1 ? T.overlaps(tasks) : [];
@@ -443,6 +447,7 @@ module.exports = function socinCode({ WS, json, body }) {
   };
   handler.WT = WT; handler.dbQuery = dbQuery; handler.callTool = callTool; handler.workspaces = workspaces; handler.addWorkspace = addWorkspace; handler.createWorkspace = createWorkspace; handler.projRoot = projRoot; handler.preview = preview; handler.undo = undo; handler.context = context; handler.TOOLS = TOOLS;
   handler.setDelegate = (fn, kill, lessons, attempts) => { delegateFn = fn; killDelegate = kill; lessonsFn = lessons || null; cfgAttempts = attempts || null; };
+  handler.setWide = (fn) => { wideFn = typeof fn === 'function' ? fn : null; };
   handler.codeTools = CT;
   return handler;
 };

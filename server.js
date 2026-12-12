@@ -388,8 +388,11 @@ const flowHandle = require('./socinflow')({ WS, json, body, ai: aiHandle });
 const codeHandle = require('./socincode')({ WS, json, body });
 const rolesHandle = require('./socinroles')({ WS, json, body, ai: aiHandle });
 codeHandle.setDelegate(rolesHandle.delegate, rolesHandle.killDelegate, rolesHandle.lessons, rolesHandle.attempts);
+codeHandle.setWide(rolesHandle.wideRead);
 // Socin CI: agent Kiểm định PR dùng vai Điều phối (Claude…) để đọc diff, chỉ đọc
 ciHandle.setReviewer(rolesHandle.ask);
+// Người rà thứ hai: Gemini (mặc định Gemini 4 Carbon) rà bảo mật diff PR, chỉ báo cáo
+ciHandle.setSecurityReviewer(rolesHandle.securityReview);
 // Trí nhớ về người dùng (chung cho mọi cuộc trò chuyện): thư ký tự rút, người dùng xem/sửa/xoá
 const memoryHandle = require('./socinmemory')({ WS, json, body, ai: aiHandle, roles: rolesHandle });
 // Ngữ cảnh dự án kiểu Claude (hướng dẫn, trí nhớ, tệp, artifacts), luồng chạy song song và việc định kỳ
