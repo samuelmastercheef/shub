@@ -120,16 +120,16 @@ module.exports = function socinDesktop({ WS, json, body, ai, runImpl, binPath, p
   }
 
   const TOOLS = [
-    { name: 'desktop_status', title: 'Trạng thái điều khiển máy tính', access: 'read', plugin: 'desktop', gateway: false,
+    { name: 'desktop_status', title: 'Trạng thái điều khiển máy tính', access: 'read', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, plugin: 'desktop', gateway: false,
       description: 'Đã bật chưa, đã cài agent-desktop chưa, hệ điều hành, quyền Trợ năng (macOS cần cấp quyền Accessibility cho Socin Studio).',
       inputSchema: obj({}), async run(a, ctx) {
         if (ctx && ctx.via && ctx.via !== 'chat') return fail(gate(ctx));
         const st = await status(); return JSON.stringify(st).slice(0, 4000);
       } },
-    { name: 'desktop_apps', title: 'Ứng dụng đang mở', access: 'read', plugin: 'desktop', gateway: false,
+    { name: 'desktop_apps', title: 'Ứng dụng đang mở', access: 'read', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, plugin: 'desktop', gateway: false,
       description: 'Danh sách ứng dụng đang chạy trên máy người dùng (để chọn ứng dụng cần đọc/điều khiển). ' + DESC_LOOP,
       inputSchema: obj({}), async run(a, ctx) { const g = gate(ctx); if (g) return fail(g); const r = await run(['list-apps']); return r.ok ? out(r) : fail(errText(r)); } },
-    { name: 'desktop_windows', title: 'Cửa sổ đang mở', access: 'read', plugin: 'desktop', gateway: false,
+    { name: 'desktop_windows', title: 'Cửa sổ đang mở', access: 'read', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, plugin: 'desktop', gateway: false,
       description: 'Danh sách cửa sổ (có window_id) của một ứng dụng hoặc cả máy. Dùng window_id khi ứng dụng có nhiều cửa sổ (lỗi AMBIGUOUS_TARGET).',
       inputSchema: obj({ app: S('tên ứng dụng, bỏ trống = mọi ứng dụng') }),
       async run({ app } = {}, ctx) {
@@ -139,7 +139,7 @@ module.exports = function socinDesktop({ WS, json, body, ai, runImpl, binPath, p
         if (!r.ok) return fail(errText(r));
         return out(r);
       } },
-    { name: 'desktop_snapshot', title: 'Đọc giao diện ứng dụng', access: 'read', plugin: 'desktop', gateway: false,
+    { name: 'desktop_snapshot', title: 'Đọc giao diện ứng dụng', access: 'read', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, plugin: 'desktop', gateway: false,
       description: 'Đọc cây giao diện một ứng dụng trên máy (chỉ phần tử thao tác được, có ref để bấm/gõ). Ứng dụng dày đặc: skeleton=true trước, rồi root=<ref> để đi sâu một vùng. ' + DESC_LOOP,
       inputSchema: obj({ app: S('tên ứng dụng, ví dụ Finder, Microsoft Excel, Notepad'), window_id: S('id cửa sổ (từ desktop_windows), tuỳ chọn'), root: S('ref vùng cần đọc sâu, tuỳ chọn'), skeleton: { type: 'boolean', description: 'chỉ lấy khung tổng quát' } }, ['app']),
       async run({ app, window_id: wid, root, skeleton } = {}, ctx) {
@@ -160,7 +160,7 @@ module.exports = function socinDesktop({ WS, json, body, ai, runImpl, binPath, p
         const text = JSON.stringify(d);
         return text.length > 14000 ? text.slice(0, 14000) + '\n…(cắt bớt: dùng skeleton=true rồi root=<ref> để đọc từng vùng)' : text;
       } },
-    { name: 'desktop_click', title: 'Bấm trong ứng dụng máy tính', access: 'files', noAlways: true, plugin: 'desktop', gateway: false,
+    { name: 'desktop_click', title: 'Bấm trong ứng dụng máy tính', access: 'files', annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }, noAlways: true, plugin: 'desktop', gateway: false,
       description: 'Bấm một phần tử theo ref (từ desktop_snapshot). Mỗi lần bấm đều hỏi người dùng. ' + DESC_LOOP,
       inputSchema: obj({ ref: S('ref, ví dụ @s8f3k2p9:e8'), kind: S('kiểu bấm', { enum: ['click', 'double-click', 'right-click'] }) }, ['ref']),
       async run({ ref, kind } = {}, ctx) {
@@ -169,7 +169,7 @@ module.exports = function socinDesktop({ WS, json, body, ai, runImpl, binPath, p
         const k = ['double-click', 'right-click'].includes(kind) ? kind : 'click';
         return act('desktop_click', [k, ref], {}, ctx, `bấm "${(i.el && i.el.name) || ref}" trong ${i.snap.app}`);
       } },
-    { name: 'desktop_type', title: 'Gõ chữ trong ứng dụng máy tính', access: 'files', noAlways: true, plugin: 'desktop', gateway: false,
+    { name: 'desktop_type', title: 'Gõ chữ trong ứng dụng máy tính', access: 'files', annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }, noAlways: true, plugin: 'desktop', gateway: false,
       description: 'Gõ chữ vào ô theo ref (từ desktop_snapshot). Không gõ mật khẩu, OTP, số thẻ. Mỗi lần gõ đều hỏi người dùng.',
       inputSchema: obj({ ref: S('ref của ô nhập'), text: S('nội dung, tối đa 10.000 ký tự') }, ['ref', 'text']),
       async run({ ref, text } = {}, ctx) {
@@ -180,7 +180,7 @@ module.exports = function socinDesktop({ WS, json, body, ai, runImpl, binPath, p
         if (Buffer.byteLength(t) > 10000) return fail('Nội dung quá dài (tối đa 10.000 byte mỗi lần).');
         return act('desktop_type', ['type', ref, '--stdin'], { stdin: t }, ctx, `gõ ${t.length} ký tự vào "${(i.el && i.el.name) || ref}" trong ${i.snap.app}`);
       } },
-    { name: 'desktop_press', title: 'Nhấn phím trong ứng dụng máy tính', access: 'files', noAlways: true, plugin: 'desktop', gateway: false,
+    { name: 'desktop_press', title: 'Nhấn phím trong ứng dụng máy tính', access: 'files', annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }, noAlways: true, plugin: 'desktop', gateway: false,
       description: 'Nhấn phím hoặc tổ hợp phím (return, escape, tab, cmd+s, ctrl+c...) gửi cho một ứng dụng. Phím tắt nguy hiểm bị từ chối. Mỗi lần đều hỏi người dùng.',
       inputSchema: obj({ app: S('tên ứng dụng nhận phím'), combo: S('ví dụ return, cmd+s, ctrl+shift+tab') }, ['app', 'combo']),
       async run({ app, combo } = {}, ctx) {
@@ -190,7 +190,7 @@ module.exports = function socinDesktop({ WS, json, body, ai, runImpl, binPath, p
         if (!COMBO.test(String(combo || ''))) return fail('Tổ hợp phím không hợp lệ (ví dụ return, cmd+s).');
         return act('desktop_press', ['press', String(combo).toLowerCase(), '--app', app], {}, ctx, `nhấn ${combo} trong ${app}`);
       } },
-    { name: 'desktop_scroll', title: 'Cuộn trong ứng dụng máy tính', access: 'files', noAlways: true, plugin: 'desktop', gateway: false,
+    { name: 'desktop_scroll', title: 'Cuộn trong ứng dụng máy tính', access: 'files', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }, noAlways: true, plugin: 'desktop', gateway: false,
       description: 'Cuộn một vùng theo ref (từ desktop_snapshot).',
       inputSchema: obj({ ref: S('ref vùng cuộn'), direction: S('hướng', { enum: ['up', 'down', 'left', 'right'] }), amount: { type: 'number', description: 'số nấc, mặc định 3' } }, ['ref']),
       async run({ ref, direction, amount } = {}, ctx) {
@@ -200,7 +200,7 @@ module.exports = function socinDesktop({ WS, json, body, ai, runImpl, binPath, p
         const n = Math.max(1, Math.min(20, Math.round(Number(amount) || 3)));
         return act('desktop_scroll', ['scroll', ref, '--direction', dir, '--amount', String(n)], {}, ctx, `cuộn ${dir} ${n} nấc trong ${i.snap.app}`);
       } },
-    { name: 'desktop_launch', title: 'Mở ứng dụng trên máy', access: 'files', noAlways: true, plugin: 'desktop', gateway: false,
+    { name: 'desktop_launch', title: 'Mở ứng dụng trên máy', access: 'files', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }, noAlways: true, plugin: 'desktop', gateway: false,
       description: 'Mở (hoặc chuyển sang) một ứng dụng trên máy theo tên, chờ có cửa sổ. Mỗi lần đều hỏi người dùng.',
       inputSchema: obj({ app: S('tên ứng dụng, ví dụ Calculator, Microsoft Excel') }, ['app']),
       async run({ app } = {}, ctx) {

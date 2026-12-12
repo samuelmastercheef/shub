@@ -194,7 +194,7 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
   const PROJ = { project: { type: 'string', description: 'id hoặc tên dự án (bỏ trống = dự án của cuộc trò chuyện)' } };
   const wrap = (fn) => async (args, ctx) => { try { return await fn(args || {}, ctx || {}); } catch (e) { return { text: e.message, isError: true }; } };
   ai.register([
-    { name: 'project_memory', title: 'Ghi nhớ của dự án', access: 'edit', plugin: 'studio',
+    { name: 'project_memory', title: 'Ghi nhớ của dự án', access: 'edit', annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, plugin: 'studio',
       description: 'Ghi, sửa hoặc xoá một điều cần nhớ lâu dài trong dự án (sở thích, quyết định, thông tin cố định người dùng vừa cho biết). Mỗi mục một câu ngắn, viết lại bằng lời của mình. Không ghi khoá, mật khẩu, dữ liệu nhạy cảm. Mục đã có trong "Trí nhớ dự án" của ngữ cảnh thì không ghi lại.',
       inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'update', 'remove'] }, text: { type: 'string', description: 'nội dung (add/update)' }, id: { type: 'string', description: 'id mục (update/remove), hoặc dùng match' }, match: { type: 'string', description: 'một đoạn chữ của mục cần sửa/xoá' }, ...PROJ }, required: ['action'] },
       run: wrap(async (a, ctx) => {
@@ -205,11 +205,11 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
         if (r.changed) update(pid, (x) => ({ ...x, memory: r.memory }));
         return { text: `${r.note}${r.id ? ` (id ${r.id})` : ''}.`, isError: !r.changed && r.note !== 'Đã có trong trí nhớ', meta: { memory: r.changed ? a.action : '' } };
       }) },
-    { name: 'project_files_search', title: 'Tìm trong tệp dự án', access: 'read', plugin: 'studio',
+    { name: 'project_files_search', title: 'Tìm trong tệp dự án', access: 'read', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, plugin: 'studio',
       description: 'Tìm các đoạn liên quan trong tệp của dự án (tài liệu, PDF, Word, trang web đã nạp, quy trình, dữ liệu khách...) bằng tìm kiếm lai từ khoá + ngữ nghĩa. Trả đoạn kèm nguồn [tệp §đoạn tr.trang] để trích dẫn.',
       inputSchema: { type: 'object', properties: { q: { type: 'string', description: 'câu hỏi hoặc từ khoá' }, ...PROJ }, required: ['q'] },
       run: wrap(async (a, ctx) => { const pid = need(a, ctx); const hits = await search(pid, a.q, 6); return hits.length ? hits.map((h) => `[${h.cite}] (điểm ${h.score})\n${h.text}`).join('\n\n---\n\n').slice(0, 9000) + '\n\nKhi dùng nội dung trên, ghi nguồn trong ngoặc vuông như [tên tệp §n].' : 'Không thấy đoạn nào khớp. Thử từ khoá khác hoặc project_file_read để đọc cả tệp.'; }) },
-    { name: 'project_file_read', title: 'Đọc tệp dự án', access: 'read', plugin: 'studio',
+    { name: 'project_file_read', title: 'Đọc tệp dự án', access: 'read', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, plugin: 'studio',
       description: 'Đọc nội dung một tệp của dự án theo tên hoặc id (dài thì đọc từng phần, part bắt đầu từ 1).',
       inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'tên hoặc id tệp' }, part: { type: 'number' }, ...PROJ }, required: ['name'] },
       run: wrap(async (a, ctx) => {
@@ -219,15 +219,15 @@ module.exports = function socinProject({ WS, json, ai, fetchImpl, ollamaUrl = AI
         const t = readFile(pid, f.id); const size = 8000; const parts = Math.max(1, Math.ceil(t.length / size)); const i = Math.min(parts, Math.max(1, Number(a.part) || 1));
         return `${f.name} (phần ${i}/${parts}):\n${t.slice((i - 1) * size, i * size)}`;
       }) },
-    { name: 'artifact_create', title: 'Tạo artifact', access: 'edit', plugin: 'studio',
+    { name: 'artifact_create', title: 'Tạo artifact', access: 'edit', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }, plugin: 'studio',
       description: 'Tạo một sản phẩm hoàn chỉnh để người dùng xem và dùng lại: tài liệu (markdown), trang HTML (một file, CSS/JS nội tuyến), mã nguồn, dữ liệu JSON, hình SVG, sơ đồ Mermaid (kind mermaid: quy trình, sơ đồ tổ chức, luồng), thành phần React một file (kind react: export default function App, chỉ dùng React, không import thư viện khác). Dùng cho nội dung dài hoặc sẽ sửa tiếp (bài viết, kế hoạch, báo cáo, trang giới thiệu, script); câu trả lời ngắn thì trả lời thường. Người dùng thấy bản xem trước ở khung bên.',
       inputSchema: { type: 'object', properties: { title: { type: 'string' }, content: { type: 'string', description: 'toàn bộ nội dung' }, kind: { type: 'string', enum: Object.keys(P.ART_KINDS) }, lang: { type: 'string', description: 'ngôn ngữ lập trình nếu là mã' }, ...PROJ }, required: ['title', 'content'] },
       run: wrap(async (a, ctx) => { const pid = pidOf(a, ctx); const m = createArt(pid, { ...a, chatId: ctx.chatId, by: 'ai' }); return { text: `Đã tạo artifact "${m.title}" (id ${m.id}, ${P.ART_KINDS[m.kind]}, v1)${pid ? '' : ' trong cuộc trò chuyện'}. ${ctx.remote ? 'Người dùng đang chat từ máy khác (app.socin.org/station): artifact hiện ngay trong khung chat, không có khung bên.' : 'Người dùng đang xem ở khung bên.'}`, artifact: { projectId: pid || NONE, ...m }, meta: { artifact: { projectId: pid || NONE, ...m } } }; }) },
-    { name: 'artifact_update', title: 'Sửa artifact', access: 'edit', plugin: 'studio',
+    { name: 'artifact_update', title: 'Sửa artifact', access: 'edit', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }, plugin: 'studio',
       description: 'Sửa artifact đã có, tạo phiên bản mới. Sửa nhỏ: old (đoạn cũ, đúng một lần) + new. Viết lại: content. Luôn ghi note ngắn nói đã đổi gì.',
       inputSchema: { type: 'object', properties: { id: { type: 'string' }, content: { type: 'string' }, old: { type: 'string' }, new: { type: 'string' }, title: { type: 'string' }, note: { type: 'string' }, ...PROJ }, required: ['id'] },
       run: wrap(async (a, ctx) => { const pid = pidOf(a, ctx); const r = editArt(pid, a.id, { ...a, by: 'ai' }); return { text: r.same ? 'Nội dung không đổi.' : `Đã lưu "${r.meta.title}" bản v${r.meta.version}.`, artifact: { projectId: pid || NONE, ...r.meta }, meta: { artifact: { projectId: pid || NONE, ...r.meta } } }; }) },
-    { name: 'artifact_read', title: 'Xem artifact', access: 'read', plugin: 'studio',
+    { name: 'artifact_read', title: 'Xem artifact', access: 'read', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, plugin: 'studio',
       description: 'Đọc nội dung một artifact (bản mới nhất hoặc version chỉ định) trước khi sửa.',
       inputSchema: { type: 'object', properties: { id: { type: 'string' }, version: { type: 'number' }, ...PROJ }, required: ['id'] },
       run: wrap(async (a, ctx) => { const pid = pidOf(a, ctx); const x = readArt(pid || NONE, a.id) || bad('Không thấy artifact ' + a.id, 404); const v = x.versions.find((y) => y.v === Number(a.version)) || x.versions[x.versions.length - 1]; return `${x.title} (v${v.v}/${x.versions.length}, ${P.ART_KINDS[x.kind]}):\n${v.content.slice(0, 16000)}`; }) },

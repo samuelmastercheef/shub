@@ -26,7 +26,7 @@ module.exports = function socinCode({ WS, json, body }) {
   const wj = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v)); };
   const bad = (m, code = 400) => { const e = new Error(m); e.code = code; throw e; };
   const ENV = { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin`, FORCE_COLOR: '0', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0', PAGER: 'cat', GIT_PAGER: 'cat', TERM: 'dumb' };
-  const has = (b) => spawnSync('sh', ['-c', `command -v ${b}`], { env: ENV }).status === 0;
+  const has = (b) => !!require('./syscmd').whichBin(b, { PATH: ENV.PATH });
   const RG = has('rg');
 
   // ---------- thư mục dự án ----------

@@ -210,19 +210,19 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
   const wrap = (fn) => async (a, ctx) => { try { return await fn(a || {}, ctx || {}); } catch (e) { return { text: e.message, isError: true }; } };
   const findT = (k) => { const s = String(k || '').trim(); return threads.get(s) || [...threads.values()].reverse().find((t) => P.norm(t.title) === P.norm(s)) || [...threads.values()].reverse().find((t) => s && P.norm(t.title).includes(P.norm(s))); };
   ai.register([
-    { name: 'thread_start', title: 'Mở luồng mới', access: 'edit', plugin: 'thread',
+    { name: 'thread_start', title: 'Mở luồng mới', access: 'edit', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, plugin: 'thread',
       description: 'Tách một việc lớn hoặc chạy lâu (nhiều bước, kiểm thử, soạn tài liệu dài, triển khai...) thành LUỒNG riêng chạy song song; khung chính vẫn trò chuyện tiếp. Kết quả luồng tự báo về khung chính. Mỗi luồng một việc rõ ràng; nhiều việc độc lập thì mở nhiều luồng.',
       inputSchema: { type: 'object', properties: { title: { type: 'string', description: 'tên ngắn 3-6 chữ, bắt đầu bằng động từ' }, task: { type: 'string', description: 'mô tả đầy đủ việc cần làm, kèm thông tin cần thiết' } }, required: ['title', 'task'] },
       run: wrap(async (a, ctx) => { if (ctx.threadId) return { text: 'Đang ở trong một luồng, không mở luồng lồng nhau.', isError: true }; const th = start({ title: a.title, task: a.task, projectId: ctx.projectId, parentId: ctx.chatId, via: 'chat', mode: ctx.mode }); return { text: `Đã mở luồng "${th.title}" (id ${th.id}), đang chạy song song. Kết quả sẽ báo về khung này.`, thread: brief(th), meta: { thread: { id: th.id, title: th.title } } }; }) },
-    { name: 'thread_message', title: 'Gửi việc vào luồng', access: 'edit', plugin: 'thread',
+    { name: 'thread_message', title: 'Gửi việc vào luồng', access: 'edit', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, plugin: 'thread',
       description: 'Gửi thêm yêu cầu hoặc thông tin vào một luồng đã có (theo id hoặc tên) khi người dùng nói về việc của luồng đó.',
       inputSchema: { type: 'object', properties: { thread: { type: 'string', description: 'id hoặc tên luồng' }, text: { type: 'string' } }, required: ['thread', 'text'] },
       run: wrap(async (a) => { const th = findT(a.thread); if (!th) return { text: `Không thấy luồng "${a.thread}". Dùng thread_list.`, isError: true }; message(th.id, a.text); return { text: `Đã chuyển vào luồng "${th.title}".`, thread: brief(th), meta: { thread: { id: th.id, title: th.title } } }; }) },
-    { name: 'thread_list', title: 'Danh sách luồng', access: 'read', plugin: 'thread',
+    { name: 'thread_list', title: 'Danh sách luồng', access: 'read', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, plugin: 'thread',
       description: 'Các luồng gần đây: tên, trạng thái (đang làm, chờ bạn, xong, lỗi), tóm tắt kết quả.',
       inputSchema: { type: 'object', properties: {} },
       run: wrap(async (a, ctx) => JSON.stringify([...threads.values()].reverse().filter((t) => !ctx.projectId || t.projectId === ctx.projectId).slice(0, 15).map((t) => ({ id: t.id, title: t.title, status: P.THREAD_STATUS[t.status], via: t.via, summary: t.summary || t.error })), null, 1)) },
-    { name: 'schedule_create', title: 'Đặt việc định kỳ', access: 'files', plugin: 'thread',
+    { name: 'schedule_create', title: 'Đặt việc định kỳ', access: 'files', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, plugin: 'thread',
       description: 'Đặt một việc lặp lại cho AI Socin (mỗi lần chạy mở một luồng mới, báo kết quả về khung chính). when là câu tiếng Việt ("8h sáng hằng ngày", "thứ 2 và thứ 6 lúc 9:30", "mỗi 30 phút", "mỗi giờ") hoặc cron 5 trường. Việc có thể là yêu cầu (prompt), một flow hoặc một agent.',
       inputSchema: { type: 'object', properties: { name: { type: 'string' }, when: { type: 'string' }, prompt: { type: 'string', description: 'yêu cầu cho AI mỗi lần chạy' }, flow: { type: 'string', description: 'id/tên flow (thay cho prompt)' }, agent: { type: 'string', description: 'id/tên agent (thay cho prompt)' } }, required: ['name', 'when'] },
       run: wrap(async (a, ctx) => {
@@ -233,7 +233,7 @@ module.exports = function socinThreads({ WS, json, body, ai, proj, flow, now = (
         const s = saveSchedule({ name: a.name, projectId: ctx.projectId, parentId: ctx.chatId, when: P.parseWhen(a.when), target: f ? { kind: 'flow', flowId: f.id, prompt: a.prompt } : ag ? { kind: 'agent', agentId: ag.id, prompt: a.prompt } : { kind: 'prompt', prompt: a.prompt || a.name }, mode: ctx.mode });
         return `Đã đặt "${s.name}": ${s.desc}. Lần tới: ${s.next ? new Date(s.next).toLocaleString('vi-VN') : 'không có'}. Sửa ở menu Định kỳ.`;
       }) },
-    { name: 'schedule_list', title: 'Việc định kỳ', access: 'read', plugin: 'thread',
+    { name: 'schedule_list', title: 'Việc định kỳ', access: 'read', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, plugin: 'thread',
       description: 'Các việc định kỳ đã đặt (lịch, lần chạy tới, kết quả lần gần nhất) và lịch trong Flow.',
       inputSchema: { type: 'object', properties: {} },
       run: wrap(async () => JSON.stringify({ schedules: schedules().map(pubSched).map((s) => ({ id: s.id, name: s.name, when: s.desc, enabled: s.enabled, next: s.next ? new Date(s.next).toLocaleString('vi-VN') : '', last: s.lastStatus })), flows: flowSchedules() }, null, 1)) },

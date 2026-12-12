@@ -80,7 +80,7 @@ module.exports = function init({ WS, cfg, json, body }) {
   const pub = () => { const s = getSet(); return { link: link() ? { baseUrl: link().baseUrl, enabled: s.useLink !== false, ok: linkState.ok, error: linkState.error, at: linkState.at || null } : null, effectiveSocinUrl: socinOf(s), settings: { useLink: s.useLink !== false, socinUrl: s.socinUrl, workerId: s.workerId, concurrency: s.concurrency, rejoinMax: s.rejoinMax, chromePath: s.chromePath, workerDir: s.workerDir, autoStart: !!s.autoStart, autoRestart: !!s.autoRestart, hasToken: !!s.token }, worker: workerInfo(), running: !!proc, pid: proc ? proc.pid : null, startedAt: startedAt || null, lastExit, health: health(), job: job && { kind: job.kind, running: job.running, ok: job.ok, error: job.error }, tools: { git: has('git'), npm: has('npm'), node: process.version } }; };
 
   // ---- cài / cập nhật mã worker ----
-  const ghToken = () => { if (cfg.githubToken) return cfg.githubToken; const r = spawnSync('gh auth token', { shell: true, encoding: 'utf8', timeout: 5000 }); return r.status === 0 ? r.stdout.trim() : ''; };
+  const ghToken = () => { if (cfg.githubToken) return cfg.githubToken; return require('./syscmd').ghToken(); };
   const run = (cmd, args, opts = {}) => new Promise((resolve) => {
     log('shub', '$ ' + [cmd, ...args].join(' '));
     const p = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });

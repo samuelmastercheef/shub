@@ -77,7 +77,7 @@ module.exports = function socinPlugins({ WS, ROOT, json, body, ai, now = () => D
   };
   const summary = () => { const o = off(); return [...plugins.values()].filter((p) => !o.has(p.id)).map((p) => `${p.name} (${p.id})`).join(', '); };
   ai.register([
-    { name: 'socin_find', title: 'Tìm lệnh trong thư viện', access: 'read', plugin: 'studio', root: true,
+    { name: 'socin_find', title: 'Tìm lệnh trong thư viện', access: 'read', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, plugin: 'studio', root: true,
       get description() { return `Tìm lệnh trong Thư viện Socin theo việc cần làm, trả tên lệnh, mô tả và tham số để gọi bằng socin_run. Plugin có trong thư viện: ${summary() || 'chưa có'}. Lệnh của plugin không nằm sẵn trong danh sách, hãy tìm ở đây trước khi nói là không làm được.`; },
       inputSchema: { type: 'object', properties: { q: { type: 'string', description: 'việc cần làm, ví dụ "xem log vps", "chạy test repo"' }, plugin: { type: 'string', description: 'tuỳ chọn: chỉ tìm trong một plugin (id)' } } },
       async run(a) {
@@ -90,7 +90,7 @@ module.exports = function socinPlugins({ WS, ROOT, json, body, ai, now = () => D
         for (const x of hits.slice(0, 3)) if (x.p) lastUse.set(x.p.id, now()); // chỉ mở plugin của vài kết quả đầu
         return JSON.stringify(hits.map(({ d, p }) => ({ name: d.name, title: d.title, plugin: p ? p.id : 'lõi', access: d.access, description: String(d.description || '').slice(0, 240), input: d.inputSchema })), null, 1).slice(0, 12000);
       } },
-    { name: 'socin_run', title: 'Gọi lệnh trong thư viện', access: 'edit', plugin: 'studio', root: true,
+    { name: 'socin_run', title: 'Gọi lệnh trong thư viện', access: 'edit', annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }, plugin: 'studio', root: true,
       description: 'Gọi một lệnh trong Thư viện Socin theo tên (lấy từ socin_find), arguments là tham số JSON của lệnh đó. Lệnh lớn vẫn hỏi người dùng như gọi thẳng. Kết quả dài được cắt 4.000 ký tự; đọc tiếp bằng offset.',
       inputSchema: { type: 'object', properties: { name: { type: 'string' }, arguments: { type: 'object' }, offset: { type: 'number', description: 'đọc tiếp kết quả từ ký tự này' } }, required: ['name'] },
       async run(a, ctx) {

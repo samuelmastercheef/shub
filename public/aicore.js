@@ -66,6 +66,15 @@ Quy tắc:
   // ---------- Quyền ----------
   /** read: chỉ xem · edit: thao tác thường · files: thay đổi lớn (hỏi trước) · paid: tốn phí (luôn hỏi) */
   const MODES = { read: 'Chỉ xem', edit: 'Xem và thao tác', full: 'Đầy đủ' };
+  /** Bốn chú thích MCP (readOnlyHint, destructiveHint, idempotentHint, openWorldHint) của một lệnh: lấy đúng giá trị khai báo ở lệnh;
+   *  lệnh chưa khai báo (plugin ngoài) thì suy ra thận trọng từ mức quyền (read: chỉ đọc; files: có thể phá huỷ; edit: có thể ra ngoài). */
+  const HINT_KEYS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'];
+  function toolHints(def) {
+    const a = def && def.annotations;
+    if (a && HINT_KEYS.every((k) => typeof a[k] === 'boolean')) return { readOnlyHint: a.readOnlyHint, destructiveHint: a.destructiveHint, idempotentHint: a.idempotentHint, openWorldHint: a.openWorldHint };
+    const ro = def && def.access === 'read';
+    return { readOnlyHint: ro, destructiveHint: !ro && def.access !== 'edit', idempotentHint: ro, openWorldHint: !ro };
+  }
   function allowedBy(mode, access) { return access === 'read' || (access === 'edit' ? mode !== 'read' : mode === 'full' || mode === 'edit'); }
   const needsAsk = (access) => access === 'files' || access === 'paid';
   // Duyệt quyền theo từng lệnh (học ý tưởng từ LibreChat, mã tự viết): người dùng đặt cho mỗi lệnh "Hỏi mỗi lần" (mặc định),
@@ -479,6 +488,6 @@ Quy tắc:
     return parts.join('\n').slice(0, LIMITS.contextChars);
   }
 
-  return { LIMITS, SYSTEM, MODES, pickTools, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, POLICIES, canAlways, decide, cleanPolicies, cleanGrants, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn, unwrapRun, capText, RUN_CAP,
+  return { LIMITS, SYSTEM, MODES, HINT_KEYS, toolHints, pickTools, textOf, titleFrom, trimHistory, appendUser, imageBlock, toolUseId, allowedBy, needsAsk, POLICIES, canAlways, decide, cleanPolicies, cleanGrants, norm, parseArgs, matchApp, localPlan, mentionAgent, runTurn, unwrapRun, capText, RUN_CAP,
     LOCAL_MODELS, DEFAULT_LOCAL_MODEL, OLLAMA_URL, LOCAL_NUM_CTX, CTX_CHOICES, MACHINE_PROFILES, machineProfile, isLocalUrl, cleanOllamaUrl, llmLimits, cleanLlmConfig, localTools, toOllama, fromOllama, ollamaBody, ollamaStreamAcc, liveVisible, streamPost, cleanChats, cleanProjects, contextText };
 });

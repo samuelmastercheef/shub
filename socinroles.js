@@ -25,7 +25,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
   const doFetch = fetchImpl || fetch;
   const bad = (m, code = 400) => { const e = new Error(m); e.code = code; throw e; };
   const ENV = { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin:${path.join(os.homedir(), '.local', 'bin')}:${path.join(os.homedir(), '.jcode', 'bin')}`, NO_COLOR: '1', FORCE_COLOR: '0', TERM: 'dumb' };
-  const which = (b) => { if (bins && b in bins) return bins[b]; const r = spawnSync('sh', ['-c', `command -v ${b}`], { encoding: 'utf8', env: ENV }); return r.status === 0 ? r.stdout.trim() : ''; };
+  const which = (b) => { if (bins && b in bins) return bins[b]; return require('./syscmd').whichBin(b, { PATH: ENV.PATH }); };
 
   const config = () => R.cleanConfig(rj(F.cfg, {}));
   const geminiKey = () => String((rj(F.keys, {}).gemini) || '');
