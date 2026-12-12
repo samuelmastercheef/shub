@@ -1,9 +1,9 @@
 // Nhiều model theo vai trò cho Socin Studio (lõi thuần ở public/rolecore.js):
-// - Điều phối (Claude qua AI Socin, dự phòng Gemini rồi model trên máy), Thư ký (Ollama trên máy), Thợ phụ (Gemini, jcode, Codex).
+// - Điều phối (Claude qua AI Socin, dự phòng Gemini rồi model trên máy), Thư ký (Ollama trên máy), Thợ phụ (Gemini, DeepSeek, jcode, Codex).
 // - Tự kiểm tra mạng: mất mạng thì mọi vai chuyển sang lõi trên máy; có mạng lại thì quay về như cũ.
 // - Thư ký tóm tắt lịch sử dài trước khi gửi Claude (đỡ token), ghi nhật ký dự án ở <workspace>/socin-studio/journal/ (đọc được khi mất mạng).
 // - Thợ phụ jcode/Codex nhận việc trọn gói qua dòng lệnh, chạy trong thư mục dự án (Socin Code hỏi người dùng trước khi giao).
-// Dữ liệu: roles.json (cấu hình), roles-keys.json (khoá Gemini, mode 600), roles-usage.json (sổ token), journal/<dự án>.md.
+// Dữ liệu: roles.json (cấu hình), roles-keys.json (khoá Gemini/DeepSeek, mode 600), roles-usage.json (sổ token), journal/<dự án>.md.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -14,6 +14,8 @@ const CodeCore = require('./public/codecore.js');
 const T = require('./public/tiercore.js');
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+// DeepSeek: cổng chuẩn OpenAI (api-docs.deepseek.com), khoá lấy ở platform.deepseek.com/api_keys.
+const DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
 
 module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
   const DIR = path.join(WS, 'socin-studio');
@@ -29,6 +31,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
 
   const config = () => R.cleanConfig(rj(F.cfg, {}));
   const geminiKey = () => String((rj(F.keys, {}).gemini) || '');
+  const deepseekKey = () => String((rj(F.keys, {}).deepseek) || '');
   const usage = () => rj(F.usage, {});
   const record = (u) => { try { wj(F.usage, R.addUsage(usage(), u)); } catch {} };
 
@@ -37,16 +40,16 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
   let cool = {}; // lõi đang tạm nghỉ sau khi lỗi: { engine: { cls, fails, until, at, error } }
   async function health(force) {
     if (!force && healthCache && Date.now() - healthCache.at < 15000) return healthCache.h;
-    const c = config(); const key = geminiKey();
+    const c = config(); const key = geminiKey(); const dsKey = deepseekKey();
     const [socinUp, models] = await Promise.all([ai.socinPing ? ai.socinPing() : Promise.resolve(false), ai.listModels ? ai.listModels() : Promise.resolve(null)]);
     // Có mạng không: tới được Socin là có; chưa đăng nhập Socin thì thử trang kiểm tra công khai của Socin hoặc Google.
     let online = socinUp;
-    for (const probe of online ? [] : [key ? 'https://generativelanguage.googleapis.com/' : '', 'https://app.socin.org/healthz'].filter(Boolean)) {
+    for (const probe of online ? [] : [key ? 'https://generativelanguage.googleapis.com/' : '', dsKey ? 'https://api.deepseek.com/' : '', 'https://app.socin.org/healthz'].filter(Boolean)) {
       try { await doFetch(probe, { method: 'HEAD', signal: AbortSignal.timeout(3000) }); online = true; break; } catch {}
     }
     let device = false;
     if (models) { try { const st = await ai.llmStatus(); device = !!st.ready; } catch { device = models.length > 0; } }
-    const h = { online, socin: socinUp && (!ai.socinLinked || ai.socinLinked()), device, gemini: !!key, claude: !!which('claude'), jcode: !!which('jcode'), opencode: !!which('opencode'), codex: !!which('codex'), codexOss: c.codex.oss };
+    const h = { online, socin: socinUp && (!ai.socinLinked || ai.socinLinked()), device, gemini: !!key, deepseek: !!dsKey, claude: !!which('claude'), jcode: !!which('jcode'), opencode: !!which('opencode'), codex: !!which('codex'), codexOss: c.codex.oss };
     healthCache = { at: Date.now(), h };
     // Có mạng lại: lõi đám mây đang nghỉ vì mất kết nối được thử lại ngay (lỗi khoá/hạn mức vẫn nghỉ đủ giờ)
     if (online) for (const [e, x] of Object.entries(cool)) if (x.cls === 'network' && h[e]) cool = R.noteOk(cool, e);
@@ -60,20 +63,23 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
 
   // ---------- gọi từng lõi ----------
   const systemFor = (profile, context) => [profile === 'code' ? CodeCore.CODE_SYSTEM : AI.SYSTEM, context ? String(context).slice(0, 24000) : ''].filter(Boolean).join('\n\n');
-  async function callGemini(messages, tools, context, profile) {
-    const key = geminiKey(); if (!key) return { ok: false, error: 'Chưa nhập khoá Gemini.' };
-    const c = config();
+  /** Gọi một cổng chuẩn OpenAI (Gemini, DeepSeek) bằng khoá riêng của người dùng. */
+  async function callOpenAICompat({ name, url, key, model, extra }, messages, tools, context, profile) {
+    if (!key) return { ok: false, error: `Chưa nhập khoá ${name}.` };
     let r;
     try {
-      r = await doFetch(GEMINI_URL, { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, signal: AbortSignal.timeout(170000),
-        body: JSON.stringify({ model: c.gemini.model, messages: R.toOpenAI(AI.trimHistory(messages), systemFor(profile, context)), ...(tools && tools.length ? { tools: R.toOpenAITools(AI.pickTools(tools, messages)) } : {}) }) });
-    } catch (e) { return { ok: false, error: 'Không gọi được Gemini (mất mạng?)', offline: true }; }
+      r = await doFetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, signal: AbortSignal.timeout(170000),
+        body: JSON.stringify({ model, messages: R.toOpenAI(AI.trimHistory(messages), systemFor(profile, context)), ...(tools && tools.length ? { tools: R.toOpenAITools(AI.pickTools(tools, messages)) } : {}), ...(extra || {}) }) });
+    } catch (e) { return { ok: false, error: `Không gọi được ${name} (mất mạng?)`, offline: true }; }
     const d = await r.json().catch(() => ({}));
     const err = Array.isArray(d) ? d[0] && d[0].error : d.error;
-    if (!r.ok || err) return { ok: false, error: 'Gemini: ' + ((err && err.message) || 'HTTP ' + r.status), quota: r.status === 429 };
+    if (!r.ok || err) return { ok: false, error: `${name}: ` + ((err && err.message) || 'HTTP ' + r.status), status: r.status, quota: r.status === 429 || r.status === 402 };
     const ch = d.choices && d.choices[0];
     return { ok: true, content: R.fromOpenAI(ch && ch.message), usage: d.usage ? { input: d.usage.prompt_tokens, output: d.usage.completion_tokens } : null };
   }
+  const callGemini = (messages, tools, context, profile) => callOpenAICompat({ name: 'Gemini', url: GEMINI_URL, key: geminiKey(), model: config().gemini.model }, messages, tools, context, profile);
+  // DeepSeek V4 mặc định bật "suy nghĩ"; khi gọi lệnh ở chế độ đó phải gửi lại reasoning_content từng lượt, nên tắt đi cho gọn và rẻ.
+  const callDeepseek = (messages, tools, context, profile) => callOpenAICompat({ name: 'DeepSeek', url: DEEPSEEK_URL, key: deepseekKey(), model: config().deepseek.model, extra: { thinking: { type: 'disabled' } } }, messages, tools, context, profile);
   // Claude Code: `claude -p` với gói Claude của người dùng. Tắt mọi công cụ sẵn có và MCP của Claude Code (--tools "", --strict-mcp-config),
   // chạy trong thư mục trống; lệnh của Studio đi qua thẻ <tool_call> (xem RoleCore.claudeCodePrompt) để Studio vẫn hỏi trước khi sửa/chạy.
   const CC_DIR = path.join(DIR, 'claude-lead');
@@ -122,6 +128,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     if (engine === 'socin') { const r = await ai.socinAgent({ messages, tools, context: profile === 'code' ? String(context || '').slice(0, 22000) : CodeCore.socinContext(String(context || '')), profile }); if (r.offline) markOffline(); return r; }
     if (engine === 'claude') { const r = await callClaudeCode(messages, tools, context, profile); if (r.offline) markOffline(); return r; }
     if (engine === 'gemini') { const r = await callGemini(messages, tools, context, profile); if (r.offline) markOffline(); return r; }
+    if (engine === 'deepseek') { const r = await callDeepseek(messages, tools, context, profile); if (r.offline) markOffline(); return r; }
     if (engine === 'device') { const m = role && config().device[role]; return ai.llmChat(messages, tools, context, profile === 'code' || profile === 'browser' ? profile : '', undefined, undefined, m || undefined); }
     return { ok: false, error: `${(R.ENGINES[engine] || {}).label || engine} chỉ nhận việc trọn gói (lệnh delegate_task), không trò chuyện từng bước.` };
   }
@@ -130,7 +137,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
   async function ask({ role = 'lead', messages = [], tools = [], context = '', profile = '' }) {
     const h = await health();
     const p = R.pick(role, config(), h, cool);
-    if (!p.engines.length) return { ok: false, offline: p.offline, error: p.offline ? 'Mất mạng và chưa có model trên máy. Cài Ollama và tải model ở nút Model để làm việc offline.' : 'Chưa có lõi nào dùng được cho vai này. Đăng nhập Socin, nhập khoá Gemini hoặc cài model trên máy.' };
+    if (!p.engines.length) return { ok: false, offline: p.offline, error: p.offline ? 'Mất mạng và chưa có model trên máy. Cài Ollama và tải model ở nút Model để làm việc offline.' : 'Chưa có lõi nào dùng được cho vai này. Đăng nhập Socin, nhập khoá Gemini/DeepSeek hoặc cài model trên máy.' };
     // Claude chỉ thiết kế: vai Điều phối ở Socin Code nhận thêm luật chia việc cho thợ tại máy
     if (role === 'lead' && profile === 'code' && config().team.design) context = R.TEAM_RULE + (context ? '\n\n' + context : '');
     const tried = [];
@@ -314,7 +321,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const h = await health(); const c = config();
     let engine = String(a.engine || 'auto');
     if (engine === 'auto') engine = R.pick('worker', c, h, cool).engines[0] || '';
-    if (!engine) return { text: 'Chưa có thợ phụ nào dùng được. Nhập khoá Gemini, cài jcode hoặc Codex, hoặc cài model trên máy.', isError: true };
+    if (!engine) return { text: 'Chưa có thợ phụ nào dùng được. Nhập khoá Gemini hoặc DeepSeek, cài jcode hoặc Codex, hoặc cài model trên máy.', isError: true };
     if (!R.usable(engine, h)) return { text: `${(R.ENGINES[engine] || {}).label || engine} chưa dùng được trên máy này${!h.online ? ' (đang mất mạng)' : ''}.`, isError: true };
     const scope = T.cleanScope(a.scope && (Array.isArray(a.scope) ? a.scope.length : String(a.scope).trim()) ? a.scope : w.scope);
     const cli = engine === 'jcode' || engine === 'codex' || engine === 'opencode';
@@ -368,7 +375,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
         text += `\nKiểm tra: ${verified ? '✓' : '✗'} ${verifyCmd} → ${v.killed ? 'dừng (' + v.killed + ')' : 'mã thoát ' + v.code}${verified ? '' : '\n' + vout.split('\n').slice(-15).join('\n')}`;
       }
     } else {
-      // Lõi trò chuyện (Gemini, model trên máy, AI Socin) làm thợ phụ: chỉ trả lời/đề xuất mã, Điều phối sẽ tự sửa file.
+      // Lõi trò chuyện (Gemini, DeepSeek, model trên máy, AI Socin) làm thợ phụ: chỉ trả lời/đề xuất mã, Điều phối sẽ tự sửa file.
       const r = await callEngine(engine, { messages: [{ role: 'user', content: [{ type: 'text', text: prompt + '\nTrả về mã đề xuất (khối ``` kèm đường dẫn file), không tự sửa file.' }] }], tools: [], context: '', profile: 'code' });
       ok = !!r.ok; text = r.ok ? (r.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n') : r.error;
       if (r.ok) record({ engine, input: R.tokens(prompt), output: R.tokens(text) });
@@ -449,7 +456,7 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
     const c = config(); const h = await health(force);
     const picks = {}; for (const r of R.ROLE_IDS) { const p = R.pick(r, c, h, cool); picks[r] = { engine: p.engines[0] || '', label: p.engines[0] ? R.ENGINES[p.engines[0]].label : 'chưa có', reason: p.reason }; }
     const deviceModels = (ai.listModels ? await ai.listModels().catch(() => null) : null) || [];
-    return { config: c, health: h, picks, deviceModels, machine: ai.machine ? ai.machine() : null, roles: R.ROLES, engines: R.ENGINES, geminiModels: R.GEMINI_MODELS, claudeModels: R.CLAUDE_MODELS, geminiKey: !!geminiKey(), usage: R.usageSummary(usage(), 7),
+    return { config: c, health: h, picks, deviceModels, machine: ai.machine ? ai.machine() : null, roles: R.ROLES, engines: R.ENGINES, geminiModels: R.GEMINI_MODELS, claudeModels: R.CLAUDE_MODELS, geminiKey: !!geminiKey(), deepseekModels: R.DEEPSEEK_MODELS, deepseekKey: !!deepseekKey(), usage: R.usageSummary(usage(), 7),
       cooling: Object.entries(cool).filter(([e]) => R.cooling(cool, e)).map(([e, x]) => ({ engine: e, label: (R.ENGINES[e] || {}).label || e, why: R.COOL_LABEL[x.cls], error: x.error, secondsLeft: Math.round((x.until - Date.now()) / 1000) })),
       switches: switches().slice(0, 20) };
   }
@@ -465,8 +472,9 @@ module.exports = function socinRoles({ WS, json, body, ai, fetchImpl, bins }) {
       if (r === 'status' && !post) return json(res, 200, await status(u.searchParams.get('refresh') === '1')), true;
       if (r === 'config' && post) {
         const b = await body(req);
-        wj(F.cfg, R.cleanConfig({ ...config(), ...b, roles: { ...config().roles, ...(b.roles || {}) }, gemini: { ...config().gemini, ...(b.gemini || {}) }, jcode: { ...config().jcode, ...(b.jcode || {}) }, claude: { ...config().claude, ...(b.claude || {}) }, codex: { ...config().codex, ...(b.codex || {}) }, device: { ...config().device, ...(b.device || {}) }, team: { ...config().team, ...(b.team || {}) } }));
+        wj(F.cfg, R.cleanConfig({ ...config(), ...b, roles: { ...config().roles, ...(b.roles || {}) }, gemini: { ...config().gemini, ...(b.gemini || {}) }, deepseek: { ...config().deepseek, ...(b.deepseek || {}) }, jcode: { ...config().jcode, ...(b.jcode || {}) }, claude: { ...config().claude, ...(b.claude || {}) }, codex: { ...config().codex, ...(b.codex || {}) }, device: { ...config().device, ...(b.device || {}) }, team: { ...config().team, ...(b.team || {}) } }));
         if (typeof b.geminiKey === 'string') { const k = b.geminiKey.trim(); if (k && !/^[\w-]{20,120}$/.test(k)) bad('Khoá Gemini không đúng dạng (lấy ở aistudio.google.com/apikey).'); wj(F.keys, { ...rj(F.keys, {}), gemini: k }, 0o600); }
+        if (typeof b.deepseekKey === 'string') { const k = b.deepseekKey.trim(); if (k && !/^[\w-]{20,200}$/.test(k)) bad('Khoá DeepSeek không đúng dạng (lấy ở platform.deepseek.com/api_keys).'); wj(F.keys, { ...rj(F.keys, {}), deepseek: k }, 0o600); }
         healthCache = null;
         return json(res, 200, await status(true)), true;
       }
