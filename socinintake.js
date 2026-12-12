@@ -68,7 +68,7 @@ module.exports = function socinIntake({ WS, json, body, ai, fetchImpl }) {
   }
 
   if (ai && typeof ai.register === 'function') ai.register([
-    { name: 'studio_intake', title: 'Lễ tân: việc này nên giao ai', access: 'read', plugin: 'studio',
+    { name: 'studio_intake', title: 'Lễ tân: việc này nên giao ai', access: 'read', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, plugin: 'studio',
       description: 'Phân tích và phân loại một yêu cầu bằng model trên máy (lễ tân Socin): loại việc, độ khó 1-3, có dữ liệu riêng tư không, các bước gợi ý, và AI nên nhận việc (model trên máy / AI Socin / agent). Dùng khi cần quyết định giao việc cho ai trước khi làm.',
       inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'Yêu cầu cần phân loại' } }, required: ['text'] },
       async run(a) {

@@ -52,8 +52,8 @@ const REPORTS = path.join(WS, 'reports');
 fs.mkdirSync(REPOS, { recursive: true });
 fs.mkdirSync(REPORTS, { recursive: true });
 
-const sh = (cmd, opts = {}) => spawnSync(cmd, { shell: true, encoding: 'utf8', ...opts });
-const has = (bin) => sh(`command -v ${bin}`).status === 0;
+const Sys = require('./syscmd');
+const has = (bin) => !!Sys.whichBin(bin);
 const safeName = (s) => String(s).replace(/[^a-zA-Z0-9._-]/g, '_');
 
 // ---------- Danh sách repo ----------
@@ -72,7 +72,7 @@ async function listRepos() {
     return out;
   }
   if (has('gh')) {
-    const r = sh(`gh repo list ${cfg.owner || ''} --limit 100 --json nameWithOwner,url,isPrivate,pushedAt`);
+    const r = spawnSync('gh', ['repo', 'list', ...(cfg.owner ? [String(cfg.owner)] : []), '--limit', '100', '--json', 'nameWithOwner,url,isPrivate,pushedAt'], { encoding: 'utf8' });
     if (r.status === 0) {
       return JSON.parse(r.stdout).map((x) => ({ name: x.nameWithOwner, url: x.url + '.git', private: x.isPrivate, pushed: x.pushedAt }));
     }
@@ -81,9 +81,12 @@ async function listRepos() {
 }
 
 // ---------- Chạy lệnh có stream ----------
+// cmd là mảng [chương trình, ...tham số]: chạy thẳng, không qua shell (dùng khi có dữ liệu từ ngoài như URL, nhánh).
+// cmd là chuỗi: chỉ dùng cho lệnh cố định của Test Hub (npm/pnpm/pip/go), cần shell để chạy được npm.cmd trên Windows.
 function run(cmd, cwd, emit, { timeoutMs = cfg.timeoutMinutes * 60000, env = {} } = {}) {
   return new Promise((resolve) => {
-    const p = spawn(cmd, { shell: true, cwd, env: { ...process.env, CI: '1', FORCE_COLOR: '0', ...env }, detached: true });
+    const opt = { cwd, env: { ...process.env, CI: '1', FORCE_COLOR: '0', ...env }, detached: true };
+    const p = Array.isArray(cmd) ? spawn(cmd[0], cmd.slice(1), opt) : spawn(cmd, { shell: true, ...opt });
     let out = '';
     const feed = (d) => { const s = d.toString(); out += s; emit(s); };
     p.stdout.on('data', feed); p.stderr.on('data', feed);
@@ -213,12 +216,13 @@ async function runChecks(repo, id, opts) {
     step('Tải mã nguồn', 'running');
     let r;
     if (fs.existsSync(path.join(dir, '.git'))) {
-      r = await run(`git remote set-url origin '${url}' && git fetch --all --prune && git reset --hard ${opts.branch ? 'origin/' + opts.branch : '@{u}'} && git clean -fdx -e node_modules`, dir, emit);
+      // URL và nhánh đi dạng tham số riêng (không ghép vào chuỗi shell)
+      for (const a of [['remote', 'set-url', 'origin', url], ['fetch', '--all', '--prune'], ['reset', '--hard', opts.branch ? 'origin/' + opts.branch : '@{u}'], ['clean', '-fdx', '-e', 'node_modules']]) { r = await run(['git', ...a], dir, emit); if (r.code !== 0) break; }
     } else {
-      r = await run(`git clone --depth 50 ${opts.branch ? '-b ' + opts.branch : ''} '${url}' '${dir}'`, REPOS, emit);
+      r = await run(['git', 'clone', '--depth', '50', ...(opts.branch ? ['-b', opts.branch] : []), '--', url, dir], REPOS, emit);
     }
     if (r.code !== 0) { record('Tải mã nguồn', 'fail', 'git lỗi, kiểm tra quyền truy cập repo'); return; }
-    const head = sh('git log -1 --pretty=%h\\ %s', { cwd: dir }).stdout.trim();
+    const head = String(spawnSync('git', ['log', '-1', '--pretty=%h %s'], { cwd: dir, encoding: 'utf8' }).stdout || '').trim();
     record('Tải mã nguồn', 'pass', head);
 
     const info = detect(dir);
@@ -305,8 +309,7 @@ const summarize = (s) => (s.match(/(Tests?:.*|\d+ passed.*|ok\s+\S+.*)/i) || [''
 let scanCache = { at: 0, map: [] };
 async function scanLocalApps() {
   if (Date.now() - scanCache.at < 8000) return scanCache.map;
-  const r = sh('lsof -iTCP -sTCP:LISTEN -P -n 2>/dev/null | awk \'NR>1{print $9}\' | sed \'s/.*://\' | sort -un');
-  let ports = (r.stdout || '').split('\n').map(Number).filter((p) => p >= 1024 && p !== cfg.port).slice(0, 60);
+  let ports = Sys.scanListenPorts().filter((p) => p >= 1024 && p !== cfg.port).slice(0, 60);
   // SHUB_SCAN_PORTS (test): chỉ xét các cổng này, để app thật đang chạy trên máy (vd S Build Hub) không lẫn vào kết quả
   if (process.env.SHUB_SCAN_PORTS !== undefined) { const only = new Set(String(process.env.SHUB_SCAN_PORTS).split(',').map(Number).filter(Boolean)); ports = ports.filter((p) => only.has(p)); }
   const map = [];

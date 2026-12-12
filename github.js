@@ -11,7 +11,7 @@ module.exports = function init({ WS, cfg, json, body }) {
   const getToken = () => {
     if (cfg.githubToken) return cfg.githubToken;
     if (Date.now() - tokenCache.at < 60000) return tokenCache.v;
-    const r = spawnSync('gh auth token', { shell: true, encoding: 'utf8', timeout: 5000 });
+    const r = spawnSync('gh', ['auth', 'token'], { encoding: 'utf8', timeout: 5000 });
     tokenCache = { at: Date.now(), v: r.status === 0 ? r.stdout.trim() : '' };
     return tokenCache.v;
   };

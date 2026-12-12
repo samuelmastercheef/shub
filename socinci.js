@@ -47,7 +47,7 @@ module.exports = function init({ WS, cfg, json, body }) {
     if (cfg.githubToken) return cfg.githubToken;
     if (process.env.SHUB_CI_NO_GH_CLI) return '';
     if (Date.now() - ghCliCache.at < 300000) return ghCliCache.v;
-    const r = spawnSync('gh auth token', { shell: true, encoding: 'utf8', timeout: 5000 });
+    const r = spawnSync('gh', ['auth', 'token'], { encoding: 'utf8', timeout: 5000 });
     ghCliCache = { at: Date.now(), v: r.status === 0 ? r.stdout.trim() : '' }; return ghCliCache.v;
   };
   // Tài khoản: "main" = token chung của Socin Studio (S GitHub / gh auth), cộng các token thêm ở màn Socin CI
@@ -368,7 +368,7 @@ module.exports = function init({ WS, cfg, json, body }) {
   // ~/.cargo/bin: rustup cài cargo ở đây, nhưng Socin Studio mở từ Dock không đọc .zshrc nên PATH thường thiếu
   const COMMON_BIN = [...(PLATFORM === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : PLATFORM === 'linux' ? ['/usr/local/bin'] : []), path.join(os.homedir(), '.cargo', 'bin')];
   const pathWith = (extra) => [...extra, process.env.PATH || '', ...COMMON_BIN].filter(Boolean).join(path.delimiter);
-  const whichIn = (bin, extra) => { const r = spawnSync('sh', ['-c', `command -v ${bin}`], { encoding: 'utf8', env: { ...process.env, PATH: pathWith(extra) } }); return r.status === 0 ? r.stdout.trim().split('\n')[0] : ''; };
+  const whichIn = (bin, extra) => require('./syscmd').whichBin(bin, { PATH: pathWith(extra) });
   const verOf = (bin, extra) => { const r = spawnSync(bin, ['--version'], { encoding: 'utf8', env: { ...process.env, PATH: pathWith(extra) }, timeout: 20000 }); return r.status === 0 ? (String(r.stdout || r.stderr).match(/\d+\.\d+(\.\d+)?/) || [''])[0] : ''; };
   // pnpm: dùng bản workflow/packageManager yêu cầu. Thiếu hoặc khác bản thì tạo lệnh "pnpm" gọi đúng bản qua npx (npm có sẵn cùng Node).
   function ensurePnpm(dir, want, toolDir, extra, log) {

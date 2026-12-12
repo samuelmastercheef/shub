@@ -38,7 +38,7 @@ module.exports = function socinMemory({ WS, json, body, ai, roles }) {
   }
 
   if (ai && typeof ai.register === 'function') ai.register([
-    { name: 'user_memory', title: 'Trí nhớ về người dùng', access: 'edit', plugin: 'studio',
+    { name: 'user_memory', title: 'Trí nhớ về người dùng', access: 'edit', annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, plugin: 'studio',
       description: 'Ghi, sửa hoặc xoá một điều lâu dài về NGƯỜI DÙNG dùng cho mọi cuộc trò chuyện (khác project_memory là theo dự án). Dùng khi người dùng nhờ "nhớ giúp", "từ nay...", "quên ... đi", hoặc nói rõ sở thích / vai trò / cách làm. Mỗi điều một câu ngắn ngôi thứ ba. Không ghi mật khẩu, khoá, OTP, số thẻ. action list để xem danh sách kèm id.',
       inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'update', 'remove', 'list'] }, text: { type: 'string' }, cat: { type: 'string', enum: Object.keys(M.CATS), description: 'profile: về người dùng · preference: sở thích, cách làm · context: đang làm · fact: điều cần nhớ' }, id: { type: 'string', description: 'id (update/remove)' } }, required: ['action'] },
       async run(a, ctx) {
