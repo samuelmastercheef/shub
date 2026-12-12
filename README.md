@@ -152,6 +152,7 @@ Chỉ nghe ở 127.0.0.1. Kết quả lưu ở ~/TestHubWorkspace/reports/.
 
 ## S VPS (quản lý VPS)
 - Thêm server (IP, user, đường dẫn SSH key). Máy này phải ssh được vào VPS bằng key.
+- **Cài Docker** (VPS mới): thẻ Docker tự kiểm tra Docker Engine + Compose plugin, RAM/swap, quyền root. Thiếu thì bấm **Cài Docker + Compose** (hỏi xác nhận trước): Ubuntu/Debian cài từ kho apt chính thức của Docker (kho chưa hỗ trợ bản OS thì dùng gói docker.io + docker-compose-v2), distro khác dùng get.docker.com; tuỳ chọn thêm 2 GB swap, bật dịch vụ, chạy thử hello-world. Không gỡ gì đang có. Tổng quan cũng báo khi VPS chưa có Docker. Tự kiểm tra: `node dockerinstalltest.js`.
 - Thêm dự án: repo GitHub, nhánh, thư mục, cách chạy (PM2 / Docker Compose / systemd).
 - Repo private: bấm "Deploy key", thêm khóa vào GitHub (Settings → Deploy keys, chỉ đọc).
 - "Cài lần đầu / Cập nhật ngay": VPS tự clone/pull, cài thư viện, build, khởi động lại. Build lỗi thì mã tự về bản cũ.

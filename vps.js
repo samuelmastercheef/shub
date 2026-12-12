@@ -93,7 +93,7 @@ echo "CPUS=$(nproc 2>/dev/null)"
 free -m 2>/dev/null | awk '/Mem:/{print "MEM_USED="$3; print "MEM_TOTAL="$2}'
 df -P / 2>/dev/null | awk 'NR==2{gsub("%","",$5); print "DISK_PCT="$5; print "DISK_USED="$3; print "DISK_TOTAL="$2}'
 command -v pm2 >/dev/null 2>&1 && echo "PM2=$(pm2 jlist 2>/dev/null | grep -o '"status":"[a-z]*"' | sort | uniq -c | tr '\\n' ' ')"
-command -v docker >/dev/null 2>&1 && echo "DOCKER=$(docker ps -q 2>/dev/null | wc -l) container"
+if command -v docker >/dev/null 2>&1; then echo "DOCKER=$(DK ps -q 2>/dev/null | wc -l) container"; DK compose version >/dev/null 2>&1 && echo "COMPOSE=1" || echo "COMPOSE=0"; else echo "NODOCKER=1"; fi
 echo "CRON=$(crontab -l 2>/dev/null | grep -c '# shub')"
 for spec in $PROJECTS; do id="\${spec%%=*}"; d="\${spec#*=}"; d="\${d/#\\~/$HOME}"
   if [ -d "$d/.git" ]; then echo "PROJ_$id=$(git -C "$d" log -1 --pretty='%h|%s|%cr' 2>/dev/null)"; else echo "PROJ_$id=none"; fi
@@ -158,7 +158,9 @@ case "$PM" in
   pm2) command -v pm2 >/dev/null 2>&1 || { echo "Thiếu pm2 (npm i -g pm2)"; exit 31; }
        if pm2 describe "$NAME" >/dev/null 2>&1; then pm2 restart "$NAME" --update-env; else pm2 start bash --name "$NAME" -- -c "$START"; fi; pm2 save >/dev/null 2>&1 ;;
   systemd) asroot systemctl restart "$NAME" ;;
-  docker) docker compose up -d --build ;;
+  docker) command -v docker >/dev/null 2>&1 || fail "VPS chưa cài Docker: mở thẻ Docker trong S VPS, bấm Cài Docker rồi chạy lại"
+          DK compose version >/dev/null 2>&1 || fail "VPS thiếu Docker Compose plugin: mở thẻ Docker trong S VPS, bấm Cài Docker rồi chạy lại"
+          DK compose up -d --build || fail "docker compose up lỗi" ;;
   none) echo "(không quản lý tiến trình)" ;;
 esac
 rm -f .shub-failed
